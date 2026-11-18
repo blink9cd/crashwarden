@@ -1,0 +1,245 @@
+"""Freeze reports as evidence: copy them into a bug's evidence folder with a SHA256SUMS file.
+
+This is the copy-first rule made a command: under investigation, a report must not depend on
+macOS or crashkeep keeping it. Nothing is overwritten; a same-named file with other content is
+a conflict for the person to resolve. When the evidence root is missing (its volume is not
+mounted), capture refuses rather than writing somewhere else. A source is refused, also as a
+conflict, when its name holds a control character (a line break in it would forge a
+SHA256SUMS line), when it is a link or not a regular file, or when it is larger than the
+parser's report bound.
+
+The shared `atomic_write`, `stdio_utf8` and `ips_parse` libraries must already be
+importable: the caller installs them through `cs_libs.install` first.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import atomic_write
+import ips_parse
+import stdio_utf8
+from cs_store import is_slug
+
+SUMS_NAME = "SHA256SUMS"
+EVIDENCE_PARTS = ("evidence", "crash-reports")
+# Evidence can hold whatever a crash captured, so it is readable by its owner only.
+COPY_MODE = 0o600
+DIR_MODE = 0o700
+#: The largest source copied: the parser's report bound, so a `.hang`, which the sweep reads
+#: only a prefix of, is bounded like an `.ips`.
+MAX_REPORT_BYTES = ips_parse.MAX_BYTES
+#: Why a source whose name a terminal or a checksum line would misread is not copied.
+UNSAFE_NAME = "not copied: its name holds a control character"
+#: Why a file already in the folder has no SHA256SUMS line.
+UNSUMMABLE_NAME = "left out of SHA256SUMS: its name holds a control character no checksum line can hold"
+#: What GNU `sha256sum`, and macOS's `shasum -c`, read back from an escaped line's name.
+_GNU_ESCAPES = str.maketrans({"\\": "\\\\", "\n": "\\n"})
+
+
+class CaptureError(Exception):
+    """The destination cannot be used; the message says why."""
+
+
+@dataclass(frozen=True)
+class CaptureResult:
+    """File names copied, already present with the same content, and in conflict.
+
+    `refused` holds each source not copied, and each file left out of SHA256SUMS, as
+    (name, reason); each counts as a conflict.
+    """
+
+    copied: tuple[str, ...]
+    present: tuple[str, ...]
+    conflicts: tuple[str, ...]
+    refused: tuple[tuple[str, str], ...] = ()
+
+
+def destination(*, to: Path | None, root: Path | None, slug: str | None) -> Path:
+    """Where capture writes: `to` if given, else `<root>/<slug>/evidence/crash-reports`.
+
+    :raises CaptureError: neither `to` nor both `root` and `slug`, a slug that is not a
+        store slug (so it cannot leave the root), or `root` does not exist.
+    """
+    if to is not None:
+        return to
+    if root is None or slug is None:
+        raise CaptureError("give --to, or an evidence_root in the config plus --entry")
+    # The slug becomes a path under the root: an absolute one or one holding `..` would put
+    # the evidence outside it, which the root check below could not see.
+    if not is_slug(slug):
+        raise CaptureError(
+            f"the entry slug {slug!r} must be lowercase letters, digits and hyphens"
+        )
+    # A missing root most often means its volume is unmounted; creating it would write the
+    # evidence onto the startup disk, where nobody will look for it.
+    if not root.is_dir():
+        raise CaptureError(
+            f"the evidence root {root} does not exist: is its volume mounted?"
+        )
+    return root.joinpath(slug, *EVIDENCE_PARTS)
+
+
+def _digest(data: bytes) -> str:
+    """The hex SHA-256 of `data`."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_regular(path: Path) -> bool:
+    """True when `path` itself, not followed, is a regular file."""
+    return stat.S_ISREG(path.lstat().st_mode)
+
+
+def sums_line(digest: str, name: str) -> str | None:
+    r"""One SHA256SUMS line for `name`, as GNU `sha256sum` writes it; None if none can be.
+
+    A name holding a backslash or a line break is escaped (`\\`, `\n`) and its line starts
+    with a backslash, which GNU `sha256sum -c` and macOS's `shasum -a 256 -c` both undo, so
+    a line break can never forge a second line. Any other control character, or a lone
+    surrogate, has no escape either checker reads, so such a name gets no line.
+    """
+    if has_unsafe_name(name.replace("\n", "")):
+        return None
+    if "\\" in name or "\n" in name:
+        return f"\\{digest}  {name.translate(_GNU_ESCAPES)}\n"
+    return f"{digest}  {name}\n"
+
+
+def _write_sums(dest: Path) -> list[tuple[str, str]]:
+    """Rewrite `dest`'s SHA256SUMS over every regular file in it, sorted, `sha256sum` style.
+
+    A symbolic link in `dest` is skipped, not followed: it is not a captured copy.
+
+    :returns: (name, reason) for each file left out because no line can hold its name.
+    """
+    lines: list[str] = []
+    left_out: list[tuple[str, str]] = []
+    for path in sorted(dest.iterdir()):
+        if path.name == SUMS_NAME or not _is_regular(path):
+            continue
+        line = sums_line(_digest(path.read_bytes()), path.name)
+        if line is None:
+            left_out.append((path.name, UNSUMMABLE_NAME))
+        else:
+            lines.append(line)
+    atomic_write.replace_bytes(
+        dest / SUMS_NAME, "".join(lines).encode(), mode=COPY_MODE
+    )
+    return left_out
+
+
+def _refuse_links(dest: Path) -> None:
+    """Refuse a `dest`, or a SHA256SUMS in it, that is a symbolic link.
+
+    Writing through either would put evidence somewhere other than where the person
+    asked, or replace a file outside the evidence folder.
+
+    :raises CaptureError: naming the link.
+    """
+    for path in (dest, dest / SUMS_NAME):
+        if path.is_symlink():
+            raise CaptureError(
+                f"{path} is a symbolic link: refusing to write through it"
+            )
+
+
+def _matches(target: Path, data: bytes) -> bool | None:
+    """Compare what is at `target` with `data`, without following a link.
+
+    :returns: None when nothing is there (a dangling link counts as something), True
+        for a regular file holding exactly `data`, False for anything else.
+    """
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    return _digest(target.read_bytes()) == _digest(data)
+
+
+def _still_absent(target: Path) -> atomic_write.BeforeRename:
+    """A `before_rename` veto: True only while nothing at all is at `target`."""
+
+    def check(_staging: Path) -> bool:
+        return not os.path.lexists(target)
+
+    return check
+
+
+def has_unsafe_name(name: str) -> bool:
+    """True when `name` holds a character a terminal acts on or UTF-8 cannot encode."""
+    return stdio_utf8.spell_unsafe(stdio_utf8.printable(name)) != name
+
+
+def _read_source(source: Path) -> bytes | str:
+    """The bytes of `source`, or the reason it is refused.
+
+    Read without following a link and at most `MAX_REPORT_BYTES`, so a link, a pipe or an
+    endless file put among the reports is refused rather than followed or read for ever.
+
+    :raises FileNotFoundError: nothing is at `source`.
+    """
+    if has_unsafe_name(source.name):
+        return UNSAFE_NAME
+    try:
+        return atomic_write.read_bytes_nofollow(source, max_bytes=MAX_REPORT_BYTES).data
+    except atomic_write.ReadRefused as exc:
+        return f"not copied: {exc}"
+
+
+def _copy_new(source: Path, data: bytes, target: Path) -> bool:
+    """Copy `data` to the absent `target` with `source`'s times; False if it appeared."""
+    # The re-check runs just before the rename, so only the rename itself is unguarded:
+    # capture assumes it is the only writer into an evidence folder.
+    if not atomic_write.replace_bytes(
+        target, data, mode=COPY_MODE, before_rename=_still_absent(target)
+    ):
+        return False
+    # Keep the source's times: a report's modification time is part of its evidence.
+    info = source.stat()
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    return True
+
+
+def capture(files: Sequence[Path], dest: Path) -> CaptureResult:
+    """Copy each file into `dest`, never overwriting, then rewrite `dest`'s SHA256SUMS.
+
+    Anything already at a name, other than a regular file with the same bytes, is a
+    conflict and is left as it is; so is a source named like the checksum file. A source
+    `_read_source` refuses is not copied, and is listed in `refused` with its reason; so is
+    a file in the folder whose name no SHA256SUMS line can hold.
+
+    :raises CaptureError: `dest`, or its SHA256SUMS, is a symbolic link.
+    """
+    _refuse_links(dest)
+    dest.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
+    copied: list[str] = []
+    present: list[str] = []
+    conflicts: list[str] = []
+    refused: list[tuple[str, str]] = []
+    for source in files:
+        if source.name == SUMS_NAME:
+            conflicts.append(source.name)
+            continue
+        data = _read_source(source)
+        if isinstance(data, str):
+            refused.append((source.name, data))
+            continue
+        target = dest / source.name
+        same = _matches(target, data)
+        if same is None:
+            (copied if _copy_new(source, data, target) else conflicts).append(
+                source.name
+            )
+        else:
+            (present if same else conflicts).append(source.name)
+    refused += _write_sums(dest)
+    return CaptureResult(
+        tuple(copied), tuple(present), tuple(conflicts), tuple(refused)
+    )

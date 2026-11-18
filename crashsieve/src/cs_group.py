@@ -1,0 +1,135 @@
+"""Group rows into signatures, and into bursts that can reveal memory corruption.
+
+A signature is the process, exception, signal and the crashed thread's top three frames. A
+burst is reports from one binary build within a time window. Memory corruption crashes
+wherever the damaged memory is next touched, so one bug shows up as several signatures; the
+burst ties them together, and a burst spanning two or more signatures is flagged.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from cs_row import Row, capture_time
+
+#: Frames of the crashed thread a signature uses, top first.
+SIGNATURE_FRAMES = 3
+#: The longest gap between two reports of one build that still keeps them in one burst.
+DEFAULT_WINDOW = timedelta(minutes=10)
+#: Hex characters kept from a SHA-256 digest: short enough to type, long enough not to clash.
+_ID_LENGTH = 12
+
+#: A report's parsed capture time, paired with its row.
+_Timed = tuple[datetime, Row]
+
+
+def _short_hash(*parts: str) -> str:
+    """The first `_ID_LENGTH` hex characters of the SHA-256 of `parts`.
+
+    The parts are untrusted and their count varies, so they are hashed as a JSON array: a
+    joined string would let a separator inside one field mimic a field boundary. JSON's
+    ASCII-only escaping also turns a lone surrogate (what a report's JSON escape for U+D800
+    decodes to) into plain text, which a strict UTF-8 encode would refuse.
+    """
+    encoded = json.dumps(list(parts), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()[:_ID_LENGTH]
+
+
+def signature_id(row: Row) -> str:
+    """The row's signature as a short stable ID (12 hex characters)."""
+    return _short_hash(
+        row.process, row.exception, row.signal, *row.frames[:SIGNATURE_FRAMES]
+    )
+
+
+def by_signature(rows: Sequence[Row]) -> dict[str, list[Row]]:
+    """Rows grouped by signature ID, in first-seen order."""
+    groups: dict[str, list[Row]] = defaultdict(list)
+    for row in rows:
+        groups[signature_id(row)].append(row)
+    return dict(groups)
+
+
+@dataclass(frozen=True)
+class Burst:
+    """Reports from one binary build within one time window."""
+
+    id: str
+    process: str
+    build: str
+    start: str
+    end: str
+    files: tuple[str, ...]
+    signatures: tuple[str, ...]
+
+    @property
+    def suspect(self) -> bool:
+        """Two or more signatures in one burst: possibly one memory-corruption bug."""
+        return len(self.signatures) > 1
+
+
+def _burst(timed: list[_Timed]) -> Burst:
+    """One burst from its time-ordered reports; signatures in first-seen order."""
+    first, last = timed[0][1], timed[-1][1]
+    return Burst(
+        id=_short_hash(first.build, first.time),
+        process=first.process,
+        build=first.build,
+        start=first.time,
+        end=last.time,
+        files=tuple(r.file for _, r in timed),
+        signatures=tuple(dict.fromkeys(signature_id(r) for _, r in timed)),
+    )
+
+
+def _order(pair: _Timed) -> tuple[datetime, str]:
+    """Sort key: capture time, then file name, so equal times sort the same every run."""
+    return pair[0], pair[1].file
+
+
+def _timed_by_build(rows: Sequence[Row]) -> dict[str, list[_Timed]]:
+    """Rows with a parseable time and a build, grouped by build and sorted by `_order`."""
+    by_build: dict[str, list[_Timed]] = defaultdict(list)
+    for row in rows:
+        when = capture_time(row)
+        if when is not None and row.build:
+            by_build[row.build].append((when, row))
+    for timed in by_build.values():
+        timed.sort(key=_order)
+    return by_build
+
+
+def _split_on_gaps(timed: list[_Timed], window: timedelta) -> list[list[_Timed]]:
+    """Time-ordered reports split wherever a gap is longer than `window`.
+
+    A gap of exactly `window` keeps the reports together.
+    """
+    runs: list[list[_Timed]] = [[timed[0]]]
+    for pair in timed[1:]:
+        if pair[0] - runs[-1][-1][0] > window:
+            runs.append([])
+        runs[-1].append(pair)
+    return runs
+
+
+# fuzz-target
+def find_bursts(rows: Sequence[Row], window: timedelta = DEFAULT_WINDOW) -> list[Burst]:
+    """Bursts of two or more reports; a gap longer than `window` starts a new one.
+
+    A row without a parseable capture time or a build cannot be placed, so it is left out.
+    Bursts come out ordered by their first report (time, then file, then build), so the
+    result does not depend on the order `rows` arrived in.
+    """
+    runs = [
+        run
+        for timed in _timed_by_build(rows).values()
+        for run in _split_on_gaps(timed, window)
+        if len(run) > 1
+    ]
+    runs.sort(key=lambda run: (*_order(run[0]), run[0][1].build))
+    return [_burst(run) for run in runs]

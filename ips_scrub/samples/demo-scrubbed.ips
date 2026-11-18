@@ -1,0 +1,179 @@
+{"app_name": "demo_tool", "timestamp": "2001-02-03 04:05:06.00 -0500", "app_version": "", "slice_uuid": "00000000-0000-4000-8000-0000000000bb", "build_version": "", "platform": 1, "share_with_app_devs": 0, "is_first_party": 1, "bug_type": "309", "os_version": "macOS 99.1 (99A123)", "roots_installed": 0, "name": "demo_tool", "incident_id": "<redacted>"}
+{
+  "uptime": "<redacted>",
+  "procRole": "Unspecified",
+  "version": 2,
+  "userID": "<redacted>",
+  "deployVersion": 210,
+  "modelCode": "DemoModel1,1",
+  "coalitionID": "<redacted>",
+  "osVersion": {
+    "train": "macOS 99.1",
+    "build": "99A123",
+    "releaseType": "User",
+    "newNestedField": "<redacted>"
+  },
+  "captureTime": "2001-02-03 04:05:06.7890 -0500",
+  "codeSigningMonitor": "<redacted>",
+  "incident": "<redacted>",
+  "pid": 4321,
+  "translated": false,
+  "cpuType": "ARM-64",
+  "roots_installed": 0,
+  "bug_type": "309",
+  "procLaunch": "2001-02-03 04:05:05.1234 -0500",
+  "procStartAbsTime": "<redacted>",
+  "procExitAbsTime": "<redacted>",
+  "procName": "demo_tool",
+  "procPath": "<home>/*/demo_tool",
+  "parentProc": "<redacted>",
+  "parentPid": "<redacted>",
+  "coalitionName": "<redacted>",
+  "crashReporterKey": "<redacted>",
+  "responsiblePid": "<redacted>",
+  "responsibleProc": "<redacted>",
+  "codeSigningID": "demo_tool",
+  "codeSigningTeamID": "",
+  "codeSigningFlags": 570425857,
+  "codeSigningValidationCategory": 10,
+  "codeSigningTrustLevel": 4294967295,
+  "codeSigningAuxiliaryInfo": "<redacted>",
+  "chargingStatus": "<redacted>",
+  "instructionByteStream": {
+    "beforePC": "AAAA",
+    "atPC": "BBBB"
+  },
+  "bootSessionUUID": "<redacted>",
+  "sleepWakeUUID": "<redacted>",
+  "sip": "enabled",
+  "vmRegionInfo": "0xa is not in any region.  Bytes before following region: 4294967286\n      REGION TYPE                    START - END         [ VSIZE] PRT/MAX SHRMOD  REGION DETAIL\n      UNUSED SPACE AT START\n--->  \n      mapped file                 100000000-100004000    [   16K] r-x/r-x SM=COW  <temp-dir>/demo_volume/libdemo.dylib",
+  "exception": {
+    "codes": "0x0000000000000001, 0x000000000000000a",
+    "rawCodes": [
+      1,
+      10
+    ],
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS at 0x000000000000000a"
+  },
+  "termination": {
+    "flags": 0,
+    "code": 11,
+    "namespace": "SIGNAL",
+    "indicator": "Segmentation fault: 11",
+    "byProc": "exc handler",
+    "byPid": 4321
+  },
+  "vmregioninfo": "0xa is not in any region.",
+  "extMods": {
+    "warnings": 0
+  },
+  "faultingThread": 0,
+  "threads": [
+    {
+      "triggered": true,
+      "id": 77,
+      "threadState": {
+        "x": [
+          {
+            "value": 0
+          },
+          {
+            "value": 1
+          },
+          {
+            "value": 2
+          },
+          {
+            "value": 10
+          }
+        ],
+        "flavor": "ARM_THREAD_STATE64",
+        "fp": {
+          "value": 16
+        },
+        "lr": {
+          "value": 32
+        },
+        "sp": {
+          "value": 48
+        },
+        "pc": {
+          "value": 64
+        },
+        "far": {
+          "value": 10
+        },
+        "cpsr": {
+          "value": 0
+        },
+        "esr": {
+          "value": 0,
+          "description": "(Data Abort) byte read Translation fault"
+        }
+      },
+      "queue": "com.apple.main-thread",
+      "frames": [
+        {
+          "imageOffset": 100,
+          "symbol": "demo_crash",
+          "symbolLocation": 8,
+          "imageIndex": 0
+        },
+        {
+          "imageOffset": 200,
+          "imageIndex": 0
+        },
+        {
+          "imageOffset": 300,
+          "symbol": "start",
+          "symbolLocation": 4,
+          "imageIndex": 1
+        }
+      ]
+    }
+  ],
+  "usedImages": [
+    {
+      "source": "P",
+      "arch": "arm64",
+      "base": 4294967296,
+      "size": 16384,
+      "uuid": "00000000-0000-4000-8000-0000000000bb",
+      "path": "<home>/*/demo_tool",
+      "name": "demo_tool",
+      "CFBundleShortVersionString": "1.0",
+      "CFBundleVersion": "7"
+    },
+    {
+      "source": "P",
+      "arch": "arm64e",
+      "base": 6442450944,
+      "size": 655360,
+      "uuid": "00000000-0000-4000-8000-0000000000cc",
+      "path": "/usr/lib/dyld",
+      "name": "dyld"
+    },
+    {
+      "source": "A",
+      "base": 0,
+      "size": 0
+    }
+  ],
+  "sharedCache": {
+    "base": 1,
+    "size": 2,
+    "uuid": "00000000-0000-4000-8000-0000000000dd"
+  },
+  "vmSummary": "Writable regions: Total=1M\nMalloc                 1M   2\nStack                  1M   1\nOther                  1M   1\nTOTAL                  3M   4",
+  "legacyInfo": {
+    "threadTriggered": {
+      "queue": "com.apple.main-thread"
+    }
+  },
+  "logWritingSignature": "<redacted>",
+  "trialInfo": "<redacted>",
+  "trmStatus": 1,
+  "newFieldFromALaterMacOS": "<redacted>"
+}

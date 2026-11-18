@@ -1,0 +1,203 @@
+"""Tests for cs_config: crashsieve's optional config and crashkeep's archive path."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+import _cs_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
+import cs_config
+from cs_config import ConfigError, SieveConfig
+
+# crashkeep's own modules, from the sibling command's src/, so the test below compares
+# cs_config's restated run-record path with the rule crashkeep itself follows.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "crashkeep" / "src"))
+
+import ck_config  # noqa: E402 - found only through the sys.path append above
+import ck_state  # noqa: E402 - as above
+
+HOME = Path("/nonexistent-home")
+
+
+class SieveConfigTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.path = self.folder / "crashsieve.toml"
+
+    def test_default_path_uses_xdg_else_dot_config(self) -> None:
+        self.assertEqual(
+            cs_config.default_config_path({"XDG_CONFIG_HOME": "/x"}, HOME),
+            Path("/x/crashwarden/crashsieve.toml"),
+        )
+        self.assertEqual(
+            cs_config.default_config_path({}, HOME),
+            HOME / ".config" / "crashwarden" / "crashsieve.toml",
+        )
+
+    def test_an_empty_xdg_value_falls_back_to_dot_config(self) -> None:
+        self.assertEqual(
+            cs_config.default_config_path({"XDG_CONFIG_HOME": ""}, HOME),
+            HOME / ".config" / "crashwarden" / "crashsieve.toml",
+        )
+
+    def test_a_missing_optional_config_is_empty(self) -> None:
+        self.assertEqual(
+            cs_config.load_sieve_config(self.path, home=HOME, required=False),
+            SieveConfig(None, None, None),
+        )
+
+    def test_a_missing_required_config_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            cs_config.load_sieve_config(self.path, home=HOME, required=True)
+
+    def test_an_unreadable_config_raises(self) -> None:
+        self.path.mkdir()
+        with self.assertRaisesRegex(ConfigError, "cannot read"):
+            cs_config.load_sieve_config(self.path, home=HOME, required=False)
+
+    def test_a_config_that_is_not_utf8_raises(self) -> None:
+        self.path.write_bytes(b'store = "\xff"\n')
+        with self.assertRaisesRegex(ConfigError, "cannot read"):
+            cs_config.load_sieve_config(self.path, home=HOME, required=True)
+
+    def test_keys_resolve_relative_to_the_config_and_tilde_to_home(self) -> None:
+        # An absolute path taken from the temporary folder, so it is absolute on every
+        # platform: a drive-less "/e" is not absolute on Windows. A TOML literal string
+        # keeps a Windows path's backslashes as written.
+        evidence = self.folder / "e"
+        self.path.write_text(
+            f'store = "s.toml"\nledger = "~/l.md"\nevidence_root = \'{evidence}\'\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        got = cs_config.load_sieve_config(self.path, home=HOME, required=True)
+        self.assertEqual(
+            got, SieveConfig(self.folder / "s.toml", HOME / "l.md", evidence)
+        )
+
+    def test_unset_keys_stay_none(self) -> None:
+        self.path.write_text('ledger = "~"\n', encoding="utf-8", newline="\n")
+        got = cs_config.load_sieve_config(self.path, home=HOME, required=True)
+        self.assertEqual(got, SieveConfig(None, HOME, None))
+
+    def test_each_invalid_config_raises(self) -> None:
+        for text in (
+            "store = ",
+            "store = 1",
+            'store = ""',
+            "other = 'x'",
+            "store = "
+            + "[" * 5000
+            + "]" * 5000,  # nests past tomllib's recursion limit
+            'store = "/a\\u0000"',  # a NUL, which no file system path can hold
+        ):
+            with self.subTest(text=text[:40]):
+                self.path.write_text(text, encoding="utf-8", newline="\n")
+                with self.assertRaises(ConfigError):
+                    cs_config.load_sieve_config(self.path, home=HOME, required=True)
+
+    @given(st.text(max_size=200))
+    def test_fuzz_parse_sieve_config(self, text: str) -> None:
+        try:
+            cs_config.parse_sieve_config(text, home=HOME, base=self.folder)
+        except ConfigError:
+            pass
+
+
+class ResolveTest(unittest.TestCase):
+    def test_each_form_resolves(self) -> None:
+        base = Path("/base")
+        self.assertEqual(cs_config.resolve("~", home=HOME, base=base), HOME)
+        self.assertEqual(cs_config.resolve("~/a", home=HOME, base=base), HOME / "a")
+        self.assertEqual(cs_config.resolve("/abs", home=HOME, base=base), Path("/abs"))
+        self.assertEqual(
+            cs_config.resolve("rel/a", home=HOME, base=base), base / "rel/a"
+        )
+
+
+class CrashkeepArchiveTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.xdg = Path(tmp.name)
+        self.env = {"XDG_CONFIG_HOME": str(self.xdg)}
+
+    def _write(self, text: str) -> None:
+        (self.xdg / "crashkeep").mkdir(exist_ok=True)
+        (self.xdg / "crashkeep" / "config.toml").write_text(
+            text, encoding="utf-8", newline="\n"
+        )
+
+    def test_reads_the_archive_key_of_crashkeeps_config(self) -> None:
+        self._write('archive = "kept"\n')
+        got = cs_config.crashkeep_archive(self.env, HOME)
+        self.assertEqual(got, self.xdg / "crashkeep" / "kept")
+
+    def test_no_or_unusable_crashkeep_config_is_none(self) -> None:
+        self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME))
+        for text in (
+            "archive = 3\n",
+            'archive = ""\n',
+            "archive = \n",
+            "other = 1\n",
+            "archive = " + "[" * 5000 + "]" * 5000,  # nests past the recursion limit
+            'archive = "/a\\u0000"\n',  # a NUL, which no file system path can hold
+        ):
+            with self.subTest(text=text[:40]):
+                self._write(text)
+                self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME))
+
+    def test_without_xdg_it_reads_under_the_home_dot_config(self) -> None:
+        home = self.xdg / "home"
+        (home / ".config" / "crashkeep").mkdir(parents=True)
+        (home / ".config" / "crashkeep" / "config.toml").write_text(
+            'archive = "~/kept"\n', encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(cs_config.crashkeep_archive({}, home), home / "kept")
+
+
+class StatePathsTest(unittest.TestCase):
+    """crashsieve's own state folder, and where crashkeep records its last run."""
+
+    def test_the_state_folder_follows_xdg_state_home(self) -> None:
+        self.assertEqual(
+            cs_config.default_state_dir({"XDG_STATE_HOME": "/xs"}, HOME),
+            Path("/xs/crashwarden"),
+        )
+
+    def test_the_state_folder_falls_back_under_the_home_folder(self) -> None:
+        for env in ({}, {"XDG_STATE_HOME": ""}):
+            with self.subTest(env=env):
+                self.assertEqual(
+                    cs_config.default_state_dir(env, HOME),
+                    HOME / ".local" / "state" / "crashwarden",
+                )
+
+    def test_crashkeeps_run_record_is_in_its_own_state_folder(self) -> None:
+        self.assertEqual(
+            cs_config.crashkeep_last_run({"XDG_STATE_HOME": "/xs"}, HOME),
+            Path("/xs/crashkeep/last.json"),
+        )
+        self.assertEqual(
+            cs_config.crashkeep_last_run({}, HOME),
+            HOME / ".local" / "state" / "crashkeep" / "last.json",
+        )
+
+    def test_crashkeeps_run_record_matches_crashkeeps_own_rule(self) -> None:
+        for env in ({"XDG_STATE_HOME": "/xs"}, {}):
+            with self.subTest(env=env):
+                self.assertEqual(
+                    cs_config.crashkeep_last_run(env, HOME),
+                    ck_config.default_state_dir(env, HOME) / ck_state.LAST_RUN_NAME,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

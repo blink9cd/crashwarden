@@ -1,0 +1,3 @@
+# Sample crashkeep config: relative paths resolve against this file's folder.
+archive = "out/archive"
+sources = ["reports"]

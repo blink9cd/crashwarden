@@ -1,0 +1,55 @@
+{"bug_type": "309", "app_name": "samplecrash", "name": "samplecrash"}
+{
+  "captureTime": "2021-03-04 05:07:00.0000 +0000",
+  "procName": "samplecrash",
+  "procPath": "/opt/sample/bin/samplecrash",
+  "parentProc": "sampleshell",
+  "responsibleProc": "sampleterm",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS"
+  },
+  "termination": {
+    "indicator": "Segmentation fault: 11"
+  },
+  "faultingThread": 1,
+  "threads": [
+    {
+      "id": 0,
+      "frames": []
+    },
+    {
+      "id": 1,
+      "name": "worker",
+      "frames": [
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "sample_free"
+        },
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "sample_unref"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "main"
+        }
+      ],
+      "triggered": true
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "samplecrash",
+      "uuid": "00000000-0000-0000-0000-00000000000a"
+    },
+    {
+      "name": "libsample.dylib",
+      "uuid": "00000001-0000-0000-0000-000000000000"
+    }
+  ]
+}

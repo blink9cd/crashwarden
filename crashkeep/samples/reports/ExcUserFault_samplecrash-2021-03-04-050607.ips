@@ -1,0 +1,9 @@
+{"app_name": "samplecrash", "bug_type": "309", "name": "samplecrash", "os_version": "macOS 0.0"}
+{
+  "procName": "samplecrash",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV"
+  },
+  "isSimulated": 1
+}

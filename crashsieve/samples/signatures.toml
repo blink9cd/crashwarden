@@ -1,0 +1,10 @@
+# crashsieve's known-signature store: written by crashsieve --mode record.
+
+[[entry]]
+slug = "sample-tool-overflow"
+label = "samplecrash overflows a sample buffer"
+verdict = "fixed-upstream"
+first_seen = "2021-03-05"
+summary = "an invented heap overflow, fixed in a later invented release"
+link = "https://example.com/samplecrash/issues/1"
+signatures = ["6af7910a9b63"]

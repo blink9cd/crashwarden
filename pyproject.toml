@@ -1,0 +1,85 @@
+# Declared so that `pip install .` and `pip install ".[test]"` are the only install steps
+# the README gives. With no backend named, pip falls back to an implicit setuptools it
+# fetches unasked.
+[build-system]
+# 77 is the first setuptools to accept the SPDX `license` string in [project] (PEP 639).
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crashwarden"
+version = "0.1.0"
+description = "Keep, triage and scrub macOS crash reports."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+# The oldest interpreter the suite is written and type-checked for, not the newest one on
+# the machine that built it: a newer target silently accepts syntax and APIs that crash
+# on an older one. The commands read TOML with the standard library's tomllib and use
+# 3.12 typing forms.
+requires-python = ">=3.12"
+# Standard library only at run time: the shared libraries ship beside the commands.
+dependencies = []
+
+[project.optional-dependencies]
+# The test-only tools, which nothing at runtime imports. hypothesis drives the property
+# tests (MPL-2.0); mypy is the type checker the README's type check runs (MIT), pinned to
+# the release the code was checked with.
+test = ["hypothesis==6.165.10", "mypy==2.3.1"]
+
+[tool.setuptools]
+# Deliberately empty. Each command is run directly and puts its own src/ folder and the
+# shared libraries beside it on sys.path, so nothing here is imported from an installed
+# location: installing this distribution installs its metadata and test tools, never code.
+# Left to auto-discovery, setuptools refuses this flat layout of sibling folders.
+packages = []
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+# E4/E7/E9/F are ruff's classic default set, written out so the enabled rules are a
+# function of this file rather than of whichever ruff release is installed. PGH003/PGH004
+# require every suppression to carry a rule code. D adds the docstring rules (pep257),
+# minus D401's imperative-mood opinion, which rewords valid noun-phrase summaries.
+select = ["E4", "E7", "E9", "F", "PGH003", "PGH004", "D"]
+ignore = ["D401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+# Test method names self-document; a docstring per test would be noise.
+"**/test_*.py" = ["D"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+# The commands, and their suites, reach the shared libraries at this repository's root,
+# and their own src/ and tests/ folders, through sys.path inserts at run time. mypy cannot
+# see a runtime insert, so these entries are what make those imports resolve.
+mypy_path = [
+  "$MYPY_CONFIG_FILE_DIR/stdio_utf8",
+  "$MYPY_CONFIG_FILE_DIR/help_formatter",
+  "$MYPY_CONFIG_FILE_DIR/atomic_write",
+  "$MYPY_CONFIG_FILE_DIR/run_lock",
+  "$MYPY_CONFIG_FILE_DIR/bounded_run",
+  # bounded_run.py puts its private src/ on sys.path at load time, which mypy cannot see
+  # either, so `import boundedrun_drain` needs its own entry or it is import-not-found.
+  "$MYPY_CONFIG_FILE_DIR/bounded_run/src",
+  # The cleanup bounded_run's live grandchild-fixture tests import.
+  "$MYPY_CONFIG_FILE_DIR/live_pid_guard",
+  "$MYPY_CONFIG_FILE_DIR/os_schedule_gen",
+  # os_schedule_gen puts its own src/ on sys.path at load time, as bounded_run does.
+  "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent",
+  # Each command's private src/, which its entry point and its suites put on sys.path,
+  # and its tests/, whose shared fixtures its suites import the same way. crashsieve also
+  # imports ips_parse from ips_scrub's src/.
+  "$MYPY_CONFIG_FILE_DIR/crashsieve/src",
+  "$MYPY_CONFIG_FILE_DIR/crashsieve/tests",
+  "$MYPY_CONFIG_FILE_DIR/crashkeep/src",
+  "$MYPY_CONFIG_FILE_DIR/crashkeep/tests",
+  "$MYPY_CONFIG_FILE_DIR/ips_scrub/src",
+  "$MYPY_CONFIG_FILE_DIR/ips_scrub/tests",
+]

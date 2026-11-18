@@ -1,0 +1,8 @@
+{"app_name": "JetsamEvent", "bug_type": "298", "name": "JetsamEvent", "os_version": "macOS 0.0"}
+{
+  "procName": "JetsamEvent",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV"
+  }
+}

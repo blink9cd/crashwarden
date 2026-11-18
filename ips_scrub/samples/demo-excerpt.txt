@@ -1,0 +1,51 @@
+Original crash: <home>/*/demo_tool on macOS 99.1, excerpt of the macOS crash report.
+Machine, account, session, and device identifiers are removed, and the
+parent process is not named. Values are copied from the report; frames it
+gives no symbol for are shown by their offset in the image.
+
+Process:          demo_tool
+Path:             <home>/*/demo_tool
+Code Signing ID:  demo_tool
+Code Type:        ARM-64 (Native)
+Binary UUID:      00000000-0000-4000-8000-0000000000bb (arm64)
+Hardware Model:   DemoModel1,1
+OS Version:       macOS 99.1 (99A123)
+Launch Time:      2001-02-03 04:05:05.1234 -0500
+Date/Time:        2001-02-03 04:05:06.7890 -0500
+
+Triggered by Thread:  0
+Exception Type:       EXC_BAD_ACCESS (SIGSEGV)
+Exception Subtype:    KERN_INVALID_ADDRESS at 0x000000000000000a
+Termination Reason:   Namespace SIGNAL, Code 11, Segmentation fault: 11
+ESR:                  (Data Abort) byte read Translation fault
+
+VM Region Info:
+  0xa is not in any region.  Bytes before following region: 4294967286
+        REGION TYPE                    START - END         [ VSIZE] PRT/MAX SHRMOD  REGION DETAIL
+        UNUSED SPACE AT START
+  --->  
+        mapped file                 100000000-100004000    [   16K] r-x/r-x SM=COW  <temp-dir>/demo_volume/libdemo.dylib
+
+Thread 0 Crashed:: Dispatch queue: com.apple.main-thread
+0   demo_tool                    demo_crash + 8
+1   demo_tool                    (image offset 200)
+2   dyld                         start + 4
+
+Thread 0 crashed with ARM Thread State (64-bit):
+  x0: 0x0000000000000000  x1: 0x0000000000000001  x2: 0x0000000000000002
+  x3: 0x000000000000000a
+  fp: 0x0000000000000010
+  lr: 0x0000000000000020
+  sp: 0x0000000000000030
+  pc: 0x0000000000000040
+  far: 0x000000000000000a
+
+Binary Images (each image on the crashing thread's stack):
+  demo_tool                    1.0 (7)              <00000000-0000-4000-8000-0000000000bb>
+  dyld                         -                    <00000000-0000-4000-8000-0000000000cc>
+
+VM summary (excerpt):
+  Writable regions: Total=1M
+  Malloc                 1M   2
+  Stack                  1M   1
+  TOTAL                  3M   4

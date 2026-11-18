@@ -1,0 +1,2 @@
+# The ledger command writes its output beside the samples; never commit it.
+samples/out-*
