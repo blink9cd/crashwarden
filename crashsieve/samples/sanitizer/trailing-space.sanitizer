@@ -1,0 +1,7 @@
+==1313==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f10 in read_cell /<build>/src/trail.c:5:7   
+    #1 0x100108a10  (/<build>/lib/libtrail.1.dylib:arm64+0x8a10)	
+    #2 0x100003c50 in main /<build>/src/main.c:3:3 	 
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /<build>/src/trail.c:5:7 in read_cell

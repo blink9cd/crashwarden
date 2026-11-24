@@ -6,12 +6,13 @@ before that happens, groups the copies into known and new causes, and removes id
 data from a report before it is shared. Everything runs on your own Mac, and nothing it
 reads or writes is sent anywhere.
 
-It is a suite of three commands, one folder each:
+It is a suite of four commands, one folder each:
 
 | Command | What it does | Its reference |
 | --- | --- | --- |
-| `crashkeep` | Copies each real crash report to an archive folder before macOS prunes it, from a LaunchAgent that runs whenever a report folder changes | [crashkeep/crashkeep.md](crashkeep/crashkeep.md) |
-| `crashsieve` | Prints one row per report, grouped into signatures and bursts, marks the signatures your store already knows, records each verdict, freezes a signature's reports as evidence, and notifies you about new signatures | [crashsieve/crashsieve.md](crashsieve/crashsieve.md) |
+| `crashkeep` | Copies each real crash report to an archive folder before macOS prunes it, from a LaunchAgent that runs whenever a report folder changes; also keeps the AddressSanitizer, UndefinedBehaviorSanitizer, and libFuzzer reports written into an optional inbox folder | [crashkeep/crashkeep.md](crashkeep/crashkeep.md) |
+| `devicepull` | Copies each configured device's crash logs, flat, into a folder crashkeep watches; an iPhone or iPad needs no Developer Mode with `route = "idevicecrashreport"` (libimobiledevice), and an Apple TV works when paired | [devicepull/devicepull.md](devicepull/devicepull.md) |
+| `crashsieve` | Reads crash reports, minidumps, and sanitizer reports; prints one row per report, grouped into signatures and bursts, marks the signatures your store already knows, records each verdict, freezes a signature's reports as evidence, notifies you about new signatures, and writes a local sweep page to read them in a browser | [crashsieve/crashsieve.md](crashsieve/crashsieve.md) |
 | `ips_scrub` | Scrubs an `.ips` report so it can be attached to a bug report, checks a scrubbed one, and writes a plain-text excerpt of it | [ips_scrub/ips_scrub.md](ips_scrub/ips_scrub.md) |
 
 This page is the front door. Each command's reference covers its every option, file, and
@@ -20,10 +21,14 @@ exit code.
 ## Requirements
 
 - Python 3.12 or newer.
-- macOS for crashkeep, and for crashsieve's `install`, `uninstall`, `status`, and `alert`
-  modes, which load and read LaunchAgents through `launchctl` and post notifications
-  through `osascript`. crashsieve's other modes read reports from any folder you name with
+- macOS for crashkeep, and for crashsieve's `install`, `uninstall`, `status`, `enable`,
+  `disable`, `alert`, and `page` modes, which load, switch, and read LaunchAgents through
+  `launchctl` and post notifications through `osascript`. crashsieve's other modes read reports from any folder you name with
   `--path`, and ips_scrub reads and writes ordinary files.
+- For devicepull, macOS, and each device's route: an iPhone or iPad copied through
+  `idevicecrashreport` needs libimobiledevice (`brew install libimobiledevice`) and no
+  Developer Mode; an Apple TV, copied through `xcrun devicectl`, needs Xcode installed and
+  the device paired with this Mac in Xcode.
 - Nothing else at run time: the commands use the standard library only.
 
 ## Install
@@ -60,7 +65,14 @@ repository with its own tests and doc: `stdio_utf8`, `help_formatter`, `atomic_w
 `run_lock`, `bounded_run`, `os_schedule_gen`, and `launchd_agent`. `live_pid_guard` ships
 for `bounded_run`'s tests. Each has its reference beside it, for example
 [bounded_run/bounded_run.md](bounded_run/bounded_run.md) and
-[launchd_agent/launchd_agent.md](launchd_agent/launchd_agent.md).
+[launchd_agent/launchd_agent.md](launchd_agent/launchd_agent.md). Beside the commands,
+`cw_launcher` decides how crashkeep's, crashsieve's, and devicepull's agents are started; a
+published copy always installs the direct form, in which the interpreter that ran install
+runs the script ([cw_launcher/cw_launcher.md](cw_launcher/cw_launcher.md)). `cw_status`,
+also beside the commands, is the shared status JSON the three commands print with
+`--mode status --format json` ([cw_status/cw_status.md](cw_status/cw_status.md)). That
+JSON, crashsieve's `waiting.json`, and devicepull's `--mode set-device` exist for a client
+program such as a menu-bar app, which this repository does not include.
 
 ## Quick start
 
@@ -93,6 +105,31 @@ python crashsieve/crashsieve.py --mode install --store "<triage-folder>/signatur
 python crashsieve/crashsieve.py --mode status
 ```
 
+To take in the crash logs of an iPhone, an iPad, or an Apple TV that never syncs with
+Finder, write devicepull's config (its reference gives the format: each device's identifier
+and the folder its logs land in), name each of those folders among crashkeep's sources, and
+install devicepull's daily agent, again from a copy that stays where it is:
+
+```bash
+python devicepull/devicepull.py --mode install
+python devicepull/devicepull.py --mode status
+```
+
+To keep sanitizer reports too, name an `inbox` folder in crashkeep's config and install
+again; a sanitized program then needs no code of its own, only its sanitizer's `log_path`
+option pointing into the inbox, here for a program `mytool` and an inbox at
+`~/sanitizer_inbox`:
+
+```bash
+ASAN_OPTIONS="log_path=$HOME/sanitizer_inbox/mytool" ./mytool
+```
+
+crashsieve signs each report by a published rule
+([crashsieve/sanitizer-reports.md](crashsieve/sanitizer-reports.md)), so a producer that
+deduplicates its own findings can compute the same signature without this code.
+`crashsieve --mode capture` refuses a sanitizer report: it carries home-folder paths, and no
+scrubber reads it yet.
+
 Before attaching a report to a bug report, scrub it and check the result:
 
 ```bash
@@ -111,9 +148,12 @@ defaults.
 Each command ships a `samples/` folder of invented reports, never real ones, with the
 commands to run on them from that command's folder and what they must print:
 
-- [crashkeep/samples/README.md](crashkeep/samples/README.md) runs crashkeep over five
-  reports, keeping two and skipping three, without touching the system's report folders or
-  launchd.
+- [crashkeep/samples/README.md](crashkeep/samples/README.md) runs crashkeep over six
+  reports and a four-file sanitizer inbox, keeping six files and skipping four, without
+  touching the system's report folders or launchd.
+- [devicepull/samples/README.md](devicepull/samples/README.md) flattens an invented nested
+  copy of a device's crash logs into a folder, as a run does, without a device, `devicectl`,
+  or launchd.
 - [crashsieve/samples/README.md](crashsieve/samples/README.md) sweeps five reports and an
   unreadable file against a one-entry store, regenerates a sample ledger, and runs the
   session check. Its last, optional command runs an alert, which posts one real macOS
@@ -124,7 +164,7 @@ commands to run on them from that command's folder and what they must print:
 ## Tests
 
 Install the `test` extra into the same virtual environment, which adds the test-only
-tools, Hypothesis and the `mypy` type checker:
+tools: Hypothesis and the `mypy` type checker.
 
 ```bash
 pip install '.[test]'
@@ -149,7 +189,11 @@ command's reference describes.
 
 Some comments are markers read by the author's own linters and coverage setup, which do not
 ship here: `# reliability: ignore[...]`, `# pragma: only-on win32` or `posix`,
-`# fuzz-target`, and `# import-alone:`. Nothing in this repository reads them.
+`# fuzz-target`, and `# import-alone:`. Nothing in this repository reads them. The
+`# shellcheck source=/dev/null` line in the install steps above is one too, read by
+ShellCheck when it checks this page's shell snippets: it says the `activate` script cannot
+be followed before it exists. In your shell it is an ordinary comment, so copying it does
+nothing.
 
 To type-check, run mypy, which the `test` extra installs, from the repository's root
 folder:
@@ -172,4 +216,5 @@ python -c 'import hashlib, json, pathlib; files = json.loads(pathlib.Path("expor
 
 ## License
 
-GNU Affero General Public License v3.0 or later; see `LICENSE`. This is version 0.1.0.
+GNU Affero General Public License v3.0 or later; see `LICENSE`. The version is the one
+`pyproject.toml` names.

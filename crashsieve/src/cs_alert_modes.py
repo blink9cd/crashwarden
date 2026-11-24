@@ -1,7 +1,8 @@
 """crashsieve's `alert` and `session-check` modes: thin handlers over cs_alert_run and cs_alert.
 
-`alert` runs one alert run against the store and crashkeep's archive (or `--path`); it exits
-0 when it announced or had nothing new, 1 when alerting is not working. `session-check`
+`alert` runs one alert run against the store and crashkeep's archive (or `--path`), and
+rewrites the sweep page in the state folder after any notification; it exits 0 when it
+announced or had nothing new, 1 when alerting is not working or the page was not written. `session-check`
 prints one line naming every unrecorded signature and every open lead grown past its mark
 in the alert record, or nothing, and always exits 0. It reads the alert
 record every time, for the lead marks; a missing or refused record has no marks, so no lead
@@ -14,7 +15,7 @@ refused config is its one `could not run` line rather than crashsieve's exit 2.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import TextIO
@@ -28,6 +29,7 @@ import cs_sweep
 import stdio_utf8
 from cs_alert_record import AlertRecord
 from cs_host import Host, UsageError
+from cs_page_build import alert_page_writer
 
 ALERT = "alert"
 SESSION_CHECK = "session-check"
@@ -49,8 +51,8 @@ def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--state",
         type=Path,
-        help="alert, session-check, install, status: crashsieve's state folder (the alert "
-        "record and its lock); unset means $XDG_STATE_HOME/crashwarden, else ~/.local/state/crashwarden",
+        help="alert, session-check, page, install, status: crashsieve's state folder (the "
+        "alert record, its lock, and the default page with its waiting.json); unset means $XDG_STATE_HOME/crashwarden, else ~/.local/state/crashwarden",
     )
 
 
@@ -59,7 +61,7 @@ def state_dir(args: argparse.Namespace, host: Host) -> Path:
     return (args.state or cs_config.default_state_dir(host.env, host.home)).absolute()
 
 
-def _archive(args: argparse.Namespace, host: Host) -> tuple[Path, ...] | None:
+def archive_paths(args: argparse.Namespace, host: Host) -> tuple[Path, ...] | None:
     """`--path`, else crashkeep's archive, else None when crashkeep names none."""
     if args.path:
         return tuple(path.absolute() for path in args.path)
@@ -67,9 +69,21 @@ def _archive(args: argparse.Namespace, host: Host) -> tuple[Path, ...] | None:
     return None if archive is None else (archive,)
 
 
-def _window(args: argparse.Namespace) -> timedelta:
+def window(args: argparse.Namespace) -> timedelta:
     """The burst window `--window-minutes` names."""
     return timedelta(minutes=args.window_minutes)
+
+
+def require_inputs(archive: Sequence[Path], store: Path | None) -> None:
+    """Refuse an archive path or a named store that is missing.
+
+    :raises UsageError: an archive path does not exist, or `store` is not a file.
+    """
+    missing = [path for path in archive if not path.exists()]
+    if missing:
+        raise UsageError(f"the archive {missing[0]} is missing")
+    if store is not None and not store.is_file():
+        raise UsageError(f"the store {store} is missing")
 
 
 def _do_alert(
@@ -79,25 +93,41 @@ def _do_alert(
     store = args.store or config.store
     if store is None:
         raise UsageError("alert needs --store, or a store in the config")
+    archive = archive_paths(args, host)
+    state = state_dir(args, host)
+    store = store.absolute()
     request = cs_alert_run.AlertRequest(
-        archive=_archive(args, host),
-        store=store.absolute(),
-        state=state_dir(args, host),
-        window=_window(args),
+        archive=archive,
+        store=store,
+        state=state,
+        window=window(args),
     )
-    outcome = cs_alert_run.run_alert(request, now=host.now, notify=host.notify)
+    # crashsieve's folder is the Host script's, as `--mode page` finds it.
+    page = alert_page_writer(
+        host,
+        host.script.parent,
+        state,
+        () if archive is None else tuple(str(path) for path in archive),
+        config,
+        store,
+    )
+    outcome = cs_alert_run.run_alert(
+        request, now=host.now, notify=host.notify, page=page
+    )
     if outcome.busy:
         say("another alert run is in progress; the next trigger runs again", host.out)
         return EXIT_OK
-    if outcome.problem:
-        say(f"alerting needs attention: {outcome.problem}", host.err)
-        return EXIT_ATTENTION
-    if outcome.message:
+    # A run whose page failed after the notification still announced; one whose
+    # notification was not shown announced nothing.
+    if outcome.message and outcome.problem != cs_alert_run.NOTIFY_FAILED:
         say(
             f"announced {len(outcome.findings)} finding(s): {outcome.message}",
             host.out,
         )
-    else:
+    if outcome.problem:
+        say(f"alerting needs attention: {outcome.problem}", host.err)
+        return EXIT_ATTENTION
+    if not outcome.message:
         say("nothing new to announce", host.out)
     return EXIT_OK
 
@@ -125,7 +155,7 @@ def _session_line(args: argparse.Namespace, host: Host) -> str | None:
     :raises StoreError: the store cannot be read or parsed.
     :raises OSError: the alert record exists but cannot be read.
     """
-    archive = _archive(args, host)
+    archive = archive_paths(args, host)
     if archive is None:
         return None
     # Read every time: its lead marks decide which open leads have grown.
@@ -133,12 +163,8 @@ def _session_line(args: argparse.Namespace, host: Host) -> str | None:
     store_path = _session_store(args, host, record)
     if store_path is None:
         return None
-    missing = [path for path in archive if not path.exists()]
-    if missing:
-        raise UsageError(f"the archive {missing[0]} is missing")
-    if not store_path.is_file():
-        raise UsageError(f"the store {store_path} is missing")
-    result = cs_sweep.sweep(list(archive), since=None, window=_window(args))
+    require_inputs(archive, store_path)
+    result = cs_sweep.sweep(list(archive), since=None, window=window(args))
     return cs_alert.session_line(result, cs_store.load_store(store_path), record)
 
 

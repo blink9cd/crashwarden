@@ -1,0 +1,14 @@
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1234567890
+==6161==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000031 at pc 0x0001006c2000 bp 0x00016fdfe9d0 sp 0x00016fdfe190
+WRITE of size 8 at 0x602000000031 thread T0
+    #0 0x1006c2000 in __asan_memset+0x100 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x52000)
+    #1 0x100003e40 in decode_header /<build>/src/header.c:18:5
+    #2 0x100003f80 in LLVMFuzzerTestOneInput /<build>/src/fuzz_header.c:9:3
+    #3 0x100020a10 in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) FuzzerLoop.cpp:617:13
+    #4 0x10000c120 in fuzzer::RunOneTest(fuzzer::Fuzzer*, char const*, unsigned long) FuzzerDriver.cpp:327:6
+    #5 0x100011b00 in fuzzer::FuzzerDriver(int*, char***, int (*)(unsigned char const*, unsigned long)) FuzzerDriver.cpp:862:9
+    #6 0x100030e40 in main FuzzerMain.cpp:20:10
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /<build>/src/header.c:18:5 in decode_header
+MS: 1 ChangeByte-; base unit: 0000000000000000000000000000000000000000

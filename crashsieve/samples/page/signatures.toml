@@ -1,0 +1,55 @@
+# crashsieve's known-signature store: written by crashsieve --mode record.
+
+[[entry]]
+slug = "sample-lead-read"
+label = "samplelead reads past a sample buffer"
+verdict = "open-lead"
+first_seen = "2021-03-05"
+summary = "an invented lead, still being narrowed down"
+link = ""
+signatures = ["7a413937a580"]
+
+[[entry]]
+slug = "sample-worth-copy"
+label = "sampleworth copies into a freed buffer"
+verdict = "candidate"
+first_seen = "2021-03-05"
+summary = "an invented candidate, with a local note"
+link = "file:///opt/sample/notes/sampleworth.txt"
+signatures = ["59f98ea8172a"]
+
+[[entry]]
+slug = "sample-filed-hash"
+label = "`samplefiled` hashes an unset key in `sample_hash`"
+verdict = "filed"
+first_seen = "2021-03-05"
+summary = "**Filed upstream.** An invented report; `sample_hash` reads the key before it is set"
+link = "https://example.com/samplefiled/issues/2"
+signatures = ["9ff94f8516a0"]
+
+[[entry]]
+slug = "sample-fixed-seek"
+label = "samplefixed seeks past the end"
+verdict = "fixed-upstream"
+first_seen = "2021-03-05"
+summary = "an invented overflow, fixed in a later invented release"
+link = "https://example.com/samplefixed/issues/3"
+signatures = ["63e993e3ea8a"]
+
+[[entry]]
+slug = "sample-ours-open"
+label = "sampleours opens a missing sample file"
+verdict = "ours"
+first_seen = "2021-03-05"
+summary = "an invented fault in a tool of our own"
+link = ""
+signatures = ["c265999a9a0a", "6b9fca147d77", "d3fc9be0ac44"]
+
+[[entry]]
+slug = "sample-ignored-quit"
+label = "sampleignored crashes on quit"
+verdict = "not-worth-reporting"
+first_seen = "2021-03-05"
+summary = "an invented crash on quit, harmless"
+link = ""
+signatures = ["ba8542e58fe7"]

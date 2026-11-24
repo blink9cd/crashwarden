@@ -1,0 +1,11 @@
+loading 3 files
+#0 0x1000 in not_a_frame /<build>/src/log.c:1:1
+SUMMARY: sampletool: not-a-kind
+runtime warning: nothing happened
+==5656==ERROR: AddressSanitizer: dynamic-stack-buffer-overflow on address 0x00016fdff0a0 at pc 0x000100003e80 bp 0x00016fdff070 sp 0x00016fdff068
+WRITE of size 1 at 0x00016fdff0a0 thread T0
+    #0 0x100003e80 in fill_line /<build>/src/line.c:19:13
+    #1 0x100003d70 in render /<build>/src/line.c:40:5
+    #2 0x100003c60 in main /<build>/src/main.c:12:3
+
+SUMMARY: AddressSanitizer: dynamic-stack-buffer-overflow /<build>/src/line.c:19:13 in fill_line

@@ -1,10 +1,9 @@
 """Write and walk a macOS crash report (``.ips``), and name its keep-list.
 
 Reading and bounding a report, and the :class:`Report` it parses into, live in
-``ips_parse``; this module re-exports those names so its importers need not change.
+``ips_parse``; this module re-exports those names, so its importers need only this one.
 
-The keep-list is the four sets below. A top-level
-key on a ``*_KEEP`` set keeps its value; every other top-level key is replaced by
+The keep-list is the four sets below. A top-level key on a ``*_KEEP`` set keeps its value; every other top-level key is replaced by
 :data:`REDACTED`. The ``*_REDACT`` sets are the keys known to identify a machine, account,
 session or run, which are redacted without comment; any key on neither set is redacted too,
 and reported, so the keep-list is extended deliberately. Each key's reason is in

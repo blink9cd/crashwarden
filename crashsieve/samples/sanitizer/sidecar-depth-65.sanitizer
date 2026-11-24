@@ -1,0 +1,8 @@
+==2323==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x60b000000110 at pc 0x000100003d10 bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 2 at 0x60b000000110 thread T0
+    #0 0x100003d10 in read_strip /<build>/src/strip.c:51:16
+    #1 0x100003c20 in read_directory /<build>/src/dir.c:112:9
+    #2 0x100003b30 in LLVMFuzzerTestOneInput /<build>/src/fuzz_dir.c:14:3
+    #3 0x100020a10 in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) FuzzerLoop.cpp:617:13
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /<build>/src/strip.c:51:16 in read_strip

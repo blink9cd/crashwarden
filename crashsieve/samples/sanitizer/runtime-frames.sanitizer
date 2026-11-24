@@ -1,0 +1,11 @@
+==5151==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x00016fdff0e0 at pc 0x0001006c1e2c bp 0x00016fdff090 sp 0x00016fdfe840
+WRITE of size 40 at 0x00016fdff0e0 thread T0
+    #0 0x1006c1e2c in __asan_memcpy+0x1d4 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x51e2c)
+    #1 0x1006c0a10 in wrap_strcpy+0x30 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x50a10)
+    #2 0x100003c40 in copy_name /<build>/src/names.c:30:3
+    #3 0x100003c00 in wrap_record /<build>/src/names.c:44:10
+    #4 0x100003b10 in load_names /<build>/src/names.c:52:7
+    #5 0x100003a20 in main /<build>/src/main.c:9:3
+
+SUMMARY: AddressSanitizer: stack-buffer-overflow /<build>/src/names.c:30:3 in copy_name
+==5151==ABORTING

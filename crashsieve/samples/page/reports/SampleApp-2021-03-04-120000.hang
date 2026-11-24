@@ -1,0 +1,9 @@
+Date/Time:        2021-03-04 12:00:00.0000 +0000
+End time:         2021-03-04 12:00:05.0000 +0000
+Command:          SampleApp
+Path:             /opt/sample/SampleApp.app/Contents/MacOS/SampleApp
+Parent:           launchd [1]
+Event:            hang
+OS Version:       macOS 11.2 (20D64)
+
+An invented hang report: the rest of a real one follows its header.

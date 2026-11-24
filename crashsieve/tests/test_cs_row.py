@@ -8,6 +8,7 @@ import unittest
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -67,8 +68,12 @@ def _is_complete(row: Row) -> bool:
         row.termination,
         row.thread,
         row.build,
+        row.os_version,
     )
-    return all(isinstance(v, str) for v in texts + row.frames + row.abort)
+    tuples = row.frames + row.abort + row.symbols
+    return all(isinstance(v, str) for v in texts + tuples) and len(row.symbols) == len(
+        row.frames
+    )
 
 
 _JSON_VALUES = st.recursive(
@@ -91,6 +96,9 @@ _BODY_KEYS = st.sampled_from(
         "termination",
     ]
 )
+
+#: A modification time in seconds far past year 9999, which `datetime` cannot hold.
+_PAST_CALENDAR = 1e20
 
 
 class RowTest(unittest.TestCase):
@@ -156,7 +164,7 @@ class RowTest(unittest.TestCase):
     ) -> None:
         """Regression: an iOS kill has no indicator, only these fields.
 
-        The row read only `indicator`, so every RunningBoard or FrontBoard kill showed a
+        A row reading only `indicator` shows every RunningBoard or FrontBoard kill with a
         blank termination. The values here are invented in the shape iOS writes.
         """
         cases = {
@@ -235,6 +243,25 @@ class RowTest(unittest.TestCase):
             cs_row.capture_time(cs_row.row_from_body("a.ips", {"captureTime": "soon"}))
         )
 
+    def test_symbols_follow_the_frames_and_an_unknown_one_is_empty(self) -> None:
+        frames = (("libsample.dylib", "sample_kill"), ("samplecrash", None))
+        row = cs_row.row_from_body("a.ips", body_of(report_bytes(frames=frames)))
+        self.assertEqual(row.symbols, ("sample_kill", ""))
+        self.assertEqual(len(row.symbols), len(row.frames))
+
+    def test_the_os_version_comes_from_the_header_and_is_empty_without_one(
+        self,
+    ) -> None:
+        body = body_of(report_bytes())
+        header = {"os_version": "macOS 11.2 (20D64)"}
+        row = cs_row.row_from_body("a.ips", body, header=header)
+        self.assertEqual(row.os_version, "macOS 11.2 (20D64)")
+        self.assertEqual(cs_row.row_from_body("a.ips", body).os_version, "")
+        for bad in ({"os_version": 3.5}, ["x"], None):
+            with self.subTest(header=bad):
+                row = cs_row.row_from_body("a.ips", body, header=bad)
+                self.assertEqual(row.os_version, "")
+
     # Property: any JSON object body gives a Row whose fields are all strings.
     @given(st.dictionaries(_BODY_KEYS, _JSON_VALUES))
     def test_fuzz_row_from_body(self, body: dict[str, object]) -> None:
@@ -255,8 +282,20 @@ class ReadTest(unittest.TestCase):
         self.assertIsInstance(result, Unreadable)
         self.assertEqual(result.file, str(bad))
 
+    def test_read_row_takes_the_os_version_from_the_header_line(self) -> None:
+        data = report_bytes(os_version="iPhone OS 14.4 (18D52)")
+        row = cs_row.read_row(write_report(self.folder, "a.ips", data))
+        assert isinstance(row, Row)
+        self.assertEqual(row.os_version, "iPhone OS 14.4 (18D52)")
+
+    def test_a_hang_reads_its_os_version_from_its_header(self) -> None:
+        data = HANG_HEADER + b"OS Version:       macOS 11.2 (20D64)\n"
+        row = cs_row.hang_row(write_report(self.folder, HANG_NAME, data))
+        self.assertEqual(row.os_version, "macOS 11.2 (20D64)")
+        self.assertEqual(row.exception, cs_row.HANG)
+
     def test_a_file_that_cannot_be_read_is_unreadable(self) -> None:
-        # A folder at the path makes the open fail with an OSError, read as ReadError.
+        # A folder at the path is no regular file, so the careful read refuses it.
         folder = self.folder / "c.ips"
         folder.mkdir()
         result = cs_row.read_row(folder)
@@ -340,6 +379,25 @@ class ReadTest(unittest.TestCase):
     def test_a_hang_that_cannot_be_opened_raises_os_error(self) -> None:
         with self.assertRaises(OSError):
             cs_row.hang_row(self.folder / "gone.hang")
+
+    def test_a_modification_time_past_the_calendar_gives_an_empty_time(self) -> None:
+        # A volume can store an mtime past year 9999, which datetime cannot hold.
+        data = b"Command: SampleApp\nDate/Time: yesterday\n"
+        path = write_report(self.folder, HANG_NAME, data)
+        with mock.patch.object(
+            cs_row.os, "stat", return_value=mock.Mock(st_mtime=_PAST_CALENDAR)
+        ):
+            row = cs_row.hang_row(path)
+        self.assertEqual((row.process, row.time), ("SampleApp", ""))
+        self.assertIsNone(cs_row.capture_time(row))
+
+    def test_modified_text_is_empty_for_a_time_it_cannot_write(self) -> None:
+        for when in (_PAST_CALENDAR, -_PAST_CALENDAR, float("nan")):
+            with self.subTest(when=when):
+                self.assertEqual(cs_row.modified_text(when), "")
+        written = cs_row.modified_text(1_600_000_000)
+        parsed = datetime.strptime(written, cs_row.CAPTURE_FORMAT)
+        self.assertEqual(parsed.timestamp(), 1_600_000_000)
 
 
 class HangHeaderTest(unittest.TestCase):

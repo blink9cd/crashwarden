@@ -1,0 +1,7 @@
+==1414==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f10 in pop_item /<build>/src/queue.c:5:9
+    #1 0x100003e20 in drain /<build>/src/queue.c:22:5
+    #2 0x100003c50 in main /<build>/src/main.c:8:3
+
+SUMMARY: AddressSanitizer: heap-use-after-free /<build>/src/queue.c:5:9 in pop_item

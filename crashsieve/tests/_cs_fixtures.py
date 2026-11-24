@@ -30,11 +30,15 @@ def report_bytes(
     asi: dict[str, list[str]] | None = None,
     thread_name: str = "worker",
     mark_triggered: bool = True,
+    os_version: str | None = None,
+    subtype: str = "KERN_INVALID_ADDRESS",
+    responsible: str = "sampleterm",
 ) -> bytes:
     """Return an invented `.ips` report: a header line, then a pretty-printed body.
 
     Each frame is (image name, symbol); a None symbol is an unsymbolized frame. The main
-    binary is image 0 and named `proc`; every other image follows in name order.
+    binary is image 0 and named `proc`; every other image follows in name order. An
+    `os_version` goes into the header line, as macOS writes it.
     """
     images = [proc] + sorted({image for image, _ in frames if image != proc})
     used = [
@@ -61,11 +65,11 @@ def report_bytes(
         "procName": proc,
         "procPath": f"/opt/sample/bin/{proc}",
         "parentProc": "sampleshell",
-        "responsibleProc": "sampleterm",
+        "responsibleProc": responsible,
         "exception": {
             "type": exception,
             "signal": signal,
-            "subtype": "KERN_INVALID_ADDRESS",
+            "subtype": subtype,
         },
         "termination": {"indicator": "Segmentation fault: 11"},
         "faultingThread": 1,
@@ -75,6 +79,8 @@ def report_bytes(
     if asi is not None:
         body["asi"] = asi
     head = {"bug_type": "309", "app_name": proc, "name": proc}
+    if os_version is not None:
+        head["os_version"] = os_version
     return (json.dumps(head) + "\n" + json.dumps(body, indent=2) + "\n").encode()
 
 

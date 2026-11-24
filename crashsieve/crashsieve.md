@@ -1,9 +1,10 @@
 # crashsieve
 
-crashsieve is crashwarden's triage command. It reads macOS crash reports, prints one row per
-report grouped into signatures and bursts, marks which signatures are already known, records
-each verdict in a store file, regenerates an optional triage ledger's tables from that store,
-and freezes one signature's or one burst's reports as evidence.
+crashsieve is crashwarden's triage command. It reads macOS crash reports, minidumps and
+sanitizer reports, prints one row per report grouped into signatures and bursts, marks
+which signatures are already known, records each verdict in a store file, regenerates an
+optional triage ledger's tables from that store, and freezes one signature's or one burst's
+reports as evidence.
 
 **Prerequisites:** Python 3.12 or later, and nothing to install: the script finds the shared
 libraries it uses (the ones `src/cs_libs.py` lists) by a bounded search upward
@@ -24,32 +25,45 @@ the `archive` key of crashkeep's own config (`$XDG_CONFIG_HOME/crashkeep/config.
 `~/.config/crashkeep/config.toml`). `--path` names files or folders instead, and may be
 repeated: a Mac without crashkeep, or one bug's evidence folder.
 
-- A **folder** is searched recursively for `.ips` and `.hang` files; every other file in it
-  is skipped.
+- A **folder** is searched recursively for `.ips`, `.hang`, `.dmp`, and `.sanitizer` files;
+  every other file in it is skipped. A sanitizer report's sidecar (`<report>.json`) is read
+  through its report and never listed on its own, not even as unreadable.
 - A **file named directly** is read whatever its name, because it was asked for. A file that
-  is not a crash report is listed as unreadable rather than skipped.
+  is not a crash report is listed as unreadable rather than skipped. A named file with none
+  of those four suffixes is read as a sanitizer report when its first 64 KiB hold a report
+  start line (*Sanitizer reports*), else as an `.ips` report; a named sidecar stands for its
+  report.
 - `.ips` reports are parsed in full. A `.hang` report is read from the header at its top,
   its `Key:   value` lines within the first 16 KiB, the first of each key counting:
   `Command` is the process, `Path` the path, `Parent` the parent (its trailing process ID
-  in brackets dropped), and `Date/Time` the time when it parses. Without a usable
-  `Date/Time` the time is the file's modification time. Without a `Command` the process
+  in brackets dropped), `OS Version` the OS version, and `Date/Time` the time when it
+  parses. Without a usable
+  `Date/Time` the time is the file's modification time, or empty when that lies past year
+  9999, so one such file never ends a sweep. Without a `Command` the process
   comes from the file name, which macOS writes as
   `<process>_<YYYY-MM-DD-HHMMSS>_<host name>.hang`: everything from the timestamp on is
   dropped, so one process's hangs share a signature and no row names the machine. A name of
   any other shape is the process as it is.
+- A `.dmp` minidump, the binary file an app's own crash reporter writes (Crashpad,
+  Breakpad), is read by crashsieve's own minidump reader, at most 64 MiB of it. What it reads
+  and refuses is in *Minidumps*.
+- A `.sanitizer` file is a sanitizer or libFuzzer report, read by the published contract;
+  what its row holds is in *Sanitizer reports*.
 - `--since YYYY-MM-DD` drops reports captured before that day. A report whose capture time
   does not parse is kept, since nothing else would date it.
 
 A report that cannot be read or parsed (truncated, removed mid-sweep, not a report at all) is
-listed as unreadable with the reason; it never stops the sweep. crashsieve never modifies or
-deletes a report.
+listed as unreadable with the reason; it never stops the sweep. Every reader opens a report
+without following a symbolic link and without waiting on a named pipe, so a report path that
+is a link (in a walked folder or named directly) or a pipe is listed as unreadable too, whatever
+its suffix. crashsieve never modifies or deletes a report.
 
 ## One row per report
 
 | Field | What it holds |
 | --- | --- |
 | `file` | The report's path |
-| `time` | The capture time, as the report writes it; for a `.hang` report, its `Date/Time`, else its modification time |
+| `time` | The capture time, as the report writes it; for a `.hang` report, its `Date/Time`, else its modification time (empty past year 9999) |
 | `process` | The process name; for a `.hang` report, its `Command`, else its file name before the timestamp |
 | `path` | The process's executable path |
 | `parent` | The parent process |
@@ -62,21 +76,111 @@ deletes a report.
 | `thread` | The crashed thread's name |
 | `frames` | The crashed thread's top frames as `image:symbol`; an unknown half is `?` |
 | `build` | The main binary's build ID |
+| `os_version` | The OS the report was written on, from the `.ips` header line's `os_version` (a `.hang` report's `OS Version`) |
+| `symbols` | Each of `frames`' symbols alone, empty when unknown |
+| `producer` | A sanitizer report's sidecar `producer`; empty for every other report |
+| `target` | A sanitizer report's sidecar `target`; empty for every other report |
+| `link` | A sanitizer report's sidecar `link`; empty for every other report |
 
 A field the report lacks, or holds in the wrong type, is empty rather than an error: the
 report is untrusted input.
 
+A **minidump's row** holds less. `time` is the dump header's time stamp, written in UTC in
+the `.ips` capture format; `process` is the base name of the module list's first module,
+the main executable, and `path` its full path; `exception` is the Mach exception's name
+(`EXC_BAD_ACCESS`), Crashpad's two markers by name (`NSException`, `simulated`), or the code
+in hex; `subtype` is the exception flags, `code 0x<flags>`; and `frames` is one frame, the
+crashing program counter as `module:+0x<offset>` into the module holding it, or `?` when no
+module does. `symbols` holds one empty entry. `parent`, `responsible`, `signal`,
+`termination`, `abort`, `thread`, `build`, and `os_version` stay empty: a minidump's
+streams that would give them are not read.
+
 ## Signatures and bursts
 
 A **signature** is the process name, exception type, signal, and the crashed thread's top
-three frames, hashed to a 12-character ID. Offsets and addresses are left out, so the same
-crash in two runs has one signature.
+three frames, hashed to a 12-character ID. A crash report's frames are `image:symbol`, with
+offsets and addresses left out, so the same crash in two runs has one signature; a
+minidump's one frame is an offset into its module, as the paragraph below says.
 
 A **burst** is two or more reports from one binary build where no gap between consecutive
 reports exceeds the window (`--window-minutes`, 10 by default). Memory corruption crashes
 wherever the damaged memory is next touched, so one bug can show up as several signatures;
 the burst ties them together. A burst spanning two or more signatures is therefore flagged as
 `possible memory corruption`. A report without a build or a parsable time is in no burst.
+
+A minidump signs by its process, exception, and `module:+offset` frame. The offset is into
+one build of the module, so the same crash after the app moves in memory keeps its
+signature, but each new build of the app gives its crashes a new one. A dump row has no
+build, so dumps are in no burst.
+
+## Minidumps
+
+The reader (`src/cs_minidump.py`) reads the header, the stream directory, and three streams:
+system info (the processor architecture), exception (code, flags, and where the crashing
+thread's context is), and the module list. From the context it takes only the program
+counter, on ARM64 and x86-64. It walks no stack and reads no memory. A dump is untrusted
+input, so every offset is checked against the file's length and the stream's stated size,
+and every count is capped. It refuses, as unreadable with the reason:
+
+- a file shorter than the header, without the `MDMP` magic, or of another format version;
+- a dump with no exception stream, as the header-only dumps some reporters leave on disk
+  are (`no exception stream`), or whose exception stream states fewer bytes than the
+  exception record needs;
+- a stream directory, stream, module name, or thread context past the end of the file;
+- more streams or modules than its caps, more modules than the module list's stated size
+  holds, a malformed module name length, or module names together longer than the file.
+
+A context too short to hold the program counter, or of an architecture the reader does not
+know, gives the frame `?` rather than a refusal.
+
+A **simulated dump**, Crashpad's `SimulateCrash`, is one the app wrote on purpose without
+crashing. `sweep` lists each one apart, as `SIMULATED  <process>  <time>  <file>` after the
+summary line, and its JSON puts them in a `"simulated"` list shaped like `"rows"`; they are
+in no signature and no burst and never alert; the sweep page lists them in its
+*Simulated* group (`crashsieve-page.md`), apart from every crash.
+
+`capture` refuses a signature or a burst holding a minidump, before it writes anything,
+with exit 2 and `a minidump is not captured: it holds the process's memory, and ips_scrub
+cannot scrub it`: evidence may be shared later, and `ips_scrub` reads only `.ips` reports.
+
+The reader is checked by hand against `lldb` on real dumps: the frame a row names should be the module and offset `lldb` gives for the crashing
+thread's program counter.
+
+## Sanitizer reports
+
+A `.sanitizer` file is one report as AddressSanitizer, UndefinedBehaviorSanitizer,
+LeakSanitizer or libFuzzer printed it, from any program, with an optional sidecar,
+`<report>.json`. The format, the signing rule and every refusal are the contract,
+[`sanitizer-reports.md`](sanitizer-reports.md) (rule version 1), with its test vectors in
+`samples/sanitizer/`; the reader (`src/cs_sanitizer.py`, with `cs_sanitizer_text.py` and
+`cs_sidecar.py`) is held to every vector. A report over 4 MiB, or one the contract refuses,
+is listed as unreadable with the contract's reason.
+
+| Field | What it holds |
+| --- | --- |
+| `time` | The sidecar's `time` in the `.ips` capture format (its fraction cut to six digits), else the file's modification time (empty past year 9999) |
+| `process` | The program: the sidecar's `program`, else the file name up to its first `.` |
+| `exception` | The kind, from the report's `SUMMARY:` line (`heap-buffer-overflow`) |
+| `termination` | The tool, from the same line (`AddressSanitizer`) |
+| `frames`, `symbols` | The signed frames, at most three, normalized by the contract |
+| `build`, `producer`, `target`, `link` | The sidecar's, shown and never signed |
+
+Every other field is empty. The signature is the shared one with an empty signal, so it is
+the contract's `[program, kind, "", frame 1, frame 2, frame 3]` and joins the same store.
+
+**A sanitizer report joins no burst**, even with a sidecar's build: a sanitizer stops at the
+first bad access, so the burst's premise (corruption crashing wherever it is next touched)
+does not hold, and a fuzzer finds several bugs in one build within minutes, which a burst
+would announce as possible memory corruption.
+
+`capture` refuses a signature or a burst holding a sanitizer report, before it writes
+anything, with exit 2 and `a sanitizer report is not captured: it holds home-folder paths,
+and ips_scrub cannot scrub it`. A report counts when a sweep reads it as one: a `.sanitizer`
+file, or a named file of no known suffix that starts like a report.
+
+The row's `producer`, `target`, and `link` appear in `sweep --format json`, in the
+one-signature detail and on the sweep page's report detail; a notification names the
+process, the kind, and the ID only, as for every report.
 
 ## The known-signature store
 
@@ -108,15 +212,19 @@ holding the two marker lines between which crashsieve writes its tables, as
 
 | Mode | What it does |
 | --- | --- |
-| `sweep` | Print the table: new signatures first, each with its reports, then each known signature on one line with its slug and verdict, then bursts, then unreadable files. `--format json` prints every row, signature, burst, and unreadable file instead. With `--signature` or `--burst` (not both), only that signature's or burst's reports, below |
+| `sweep` | Print the table: a summary line, simulated dumps one line each, then new signatures, each with its reports, then each known signature on one line with its slug and verdict, then bursts, then unreadable files. `--format json` prints every row, signature, burst, unreadable file, and simulated dump instead. With `--signature` or `--burst` (not both), only that signature's or burst's reports, below |
 | `record` | Attach `--signature` to the entry `--entry`. With `--verdict`, `--label`, and `--summary` (and optionally `--link`) the entry is created first, its `first_seen` today |
 | `ledger` | Regenerate the tables between the ledger's two marker lines from the store; every line outside the markers stays as it is |
-| `capture` | Copy every report of one `--signature` or one `--burst`, with a `SHA256SUMS` file, into an evidence folder |
+| `capture` | Copy every report of one `--signature` or one `--burst`, with a `SHA256SUMS` file, into an evidence folder; a minidump (*Minidumps*) or a sanitizer report (*Sanitizer reports*) is refused |
 | `alert` | Sweep the archive (or `--path`) against the store, compare with the alert record, notify about anything newly worth it, and update the record; reads the store, never writes it. See *Alerts* |
 | `session-check` | Print one line naming every signature the store does not know and every open lead grown since its store entry last changed, or nothing; always exits 0, and prints one `could not run` line when it cannot run. See *Alerts* |
+| `page` | Sweep the archive (or `--path`) against the store and the alert record, and write the sweep page, one static HTML file, to `--to` or `sweep.html` in the state folder, and `waiting.json` beside it. See *Sweep page* |
+| `icon` | Write the mark's tile, the mark in white on a rounded teal (`#008080`) square, as one standalone SVG file, to `--out`, through a staging file and one rename, mode 0644. Refused (exit 2) without `--out`, or when its folder does not exist. Its output is committed as `icon/tile.svg`, and a test fails when that file is not a fresh render |
 | `install` | Load the alert agent `local.crashsieve.alert`, which runs `alert` with `--store` resolved now. Needs a store that exists and loads, and crashkeep configured and run once with its default state folder. Run it from a copy of crashsieve that stays where it is. See *The agent* |
 | `uninstall` | Remove the agent; keep the alert record |
-| `status` | Judge the agent: exit 0 healthy, 1 needs attention (each reason on its own line), 2 not installed or never run |
+| `status` | Judge the agent: exit 0 healthy or switched off, 1 needs attention (each reason on its own line), 2 not installed or never run. `--format json` prints the same verdict as one JSON object instead (*Status as JSON*) |
+| `enable` | Switch the installed agent on: clear launchd's disabled switch for it and load it, confirmed. Exit 0 done, 2 could not (no plist installed, or launchd did not confirm). See *Switching the agent off and on* |
+| `disable` | Switch the installed agent off: set launchd's disabled switch for it and unload it, confirmed, keeping its plist. Exit 0 done, 2 could not (no plist installed, or launchd did not confirm) |
 
 ### Options
 
@@ -124,13 +232,13 @@ Every option is named. A mode ignores the options it does not use.
 
 | Option | Modes | Default | Meaning |
 | --- | --- | --- | --- |
-| `--mode` | all | required | `sweep`, `record`, `ledger`, `capture`, `alert`, `session-check`, `install`, `uninstall`, or `status` |
-| `--path` | sweep, capture, alert, session-check | crashkeep's archive | A report file or folder; repeatable |
+| `--mode` | all | required | `sweep`, `record`, `ledger`, `capture`, `alert`, `session-check`, `page`, `icon`, `install`, `uninstall`, `status`, `enable`, or `disable` |
+| `--path` | sweep, capture, alert, session-check, page | crashkeep's archive | A report file or folder; repeatable |
 | `--since` | sweep, capture | unset | `YYYY-MM-DD`; drop reports captured before that day |
-| `--window-minutes` | sweep, capture, alert, session-check | 10 | The burst window, a positive integer |
-| `--format` | sweep | table | `table` or `json` |
+| `--window-minutes` | sweep, capture, alert, session-check, page | 10 | The burst window, a positive integer |
+| `--format` | sweep, status | table | `table` or `json`; `json` with any other mode, `session-check` included, is a usage error (exit 2) |
 | `--config` | all | the default location | The config file (below) |
-| `--store` | sweep, record, ledger, alert, session-check, install | the config's `store` | The store file; a sweep without one treats every signature as new |
+| `--store` | sweep, record, ledger, alert, session-check, page, install | the config's `store` | The store file; a sweep or a page without one treats every signature as new |
 | `--ledger` | ledger | the config's `ledger` | The ledger file |
 | `--signature` | sweep, record, capture | unset | A 12-character signature ID |
 | `--burst` | sweep, capture | unset | A burst ID, instead of `--signature` |
@@ -139,8 +247,9 @@ Every option is named. A mode ignores the options it does not use.
 | `--label` | record | unset | A new entry's label |
 | `--summary` | record | unset | A new entry's one-line summary |
 | `--link` | record | unset | A new entry's reference link |
-| `--to` | capture | `<evidence_root>/<entry>/evidence/crash-reports` | The destination folder |
-| `--state` | alert, session-check, install, status | `$XDG_STATE_HOME/crashwarden`, else `~/.local/state/crashwarden` | crashsieve's state folder: the alert record and its lock |
+| `--to` | capture, page | capture: `<evidence_root>/<entry>/evidence/crash-reports`; page: `sweep.html` in the state folder | capture: the destination folder. page: the page file, with `waiting.json` written beside it; both are checked as *Sweep page* says |
+| `--out` | icon | unset | The SVG file to write; its folder must exist |
+| `--state` | alert, session-check, page, install, status | `$XDG_STATE_HOME/crashwarden`, else `~/.local/state/crashwarden` | crashsieve's state folder: the alert record, its lock, and the default page with its `waiting.json` |
 
 `record` re-checks the whole store it is about to write against every rule above, and writes
 nothing when one fails. The store and the ledger are each replaced in one step, readable by
@@ -157,11 +266,13 @@ the sweep has, is a usage error (`no reports for <id>`).
   process, the report count, and `KNOWN <slug> (<verdict>)` from the store or `NEW`; for a
   burst it is the burst's line from the full table.
 - One block per report follows, after a blank line: each field of the row on its own labeled
-  line, every abort message on its own `abort` line, and each kept frame as `frame 0`,
+  line (a sanitizer report's `producer`, `target`, and `link` among them), every abort
+  message on its own `abort` line, and each kept frame as `frame 0`,
   `frame 1`, and so on, top first. A field the report lacks is left out rather than printed
   blank.
 - `--format json` prints the usual document cut down to the chosen reports: their rows,
-  their signatures counted afresh, the bursts holding any of them, and no unreadable files.
+  their signatures counted afresh, the bursts holding any of them, and no unreadable files
+  or simulated dumps.
 
 ### Capture never overwrites
 
@@ -185,6 +296,12 @@ a warning, so do not use it.
   with the character spelled out), when it is a symbolic link or not a regular file, or
   when it is larger than 16 MiB, the bound the report parser holds every report to.
 - A destination folder, or a `SHA256SUMS` in it, that is a symbolic link is refused.
+- A minidump among the reports refuses the whole capture before anything is written, at
+  exit 2 (*Minidumps*): it holds the crashed process's memory, which no scrubber here can
+  clean.
+- So does a sanitizer report, a `.sanitizer` file or any named file read as one, at exit 2
+  (*Sanitizer reports*): it holds source paths, often under the home folder, and whatever
+  the program printed, which `ips_scrub` cannot scrub.
 - Without `--to`, the destination is `<evidence_root>/<entry>/evidence/crash-reports`, and
   `--entry` must be a store slug (lowercase letters, digits, and hyphens), so it can never
   name a folder outside the root. When the evidence root does not exist (its volume is not
@@ -229,6 +346,7 @@ still starts by saying so.
 | Record would pass 1 MiB | As above: the record is never written past the size its reader accepts, so nothing new is announced until recording signatures in the store shrinks it |
 | Lock held | Exit 0 at once, the record untouched; the next trigger runs again |
 | Notification not shown | The record keeps what it held, so the next run announces the same findings; `alert` exits 1 |
+| Page not written | The findings are announced and recorded as usual; the record's problem reads `page not written: <reason>` unless the run has a problem of its own or the record would not fit with it; no failure notification; `alert` exits 1 |
 
 A notification counts as shown when `osascript` accepts it, not when a banner appears: Focus
 or the notification settings can hide it, and new signatures stay on the session line
@@ -250,7 +368,7 @@ store is known (no `--store`, no `store` in the config, and no alert run has rec
 one). Any other failure, an unreadable alert record included, is one `could not run` line.
 
 To see the line at the start of each working session, run `session-check` from a shell
-profile, or from a coding assistant's session-start hook.
+profile, or from any session-start hook.
 
 ### The agent
 
@@ -261,13 +379,19 @@ run that kept nothing costs one sweep. It watches crashkeep's default state fold
 `$XDG_STATE_HOME/crashkeep`, else `~/.local/state/crashkeep`, so crashkeep must be installed
 without `--state` (or with the same `XDG_STATE_HOME`) and have run once before install: a
 crashkeep keeping its record elsewhere would leave the agent watching a file that never
-changes. It also runs at load and daily at 12:15. Its arguments
+changes. It also runs at load and daily at the config's `daily_at`, 12:15 by default
+(*The config file*). Its arguments
 name the store explicitly, and it never edits the store, so it sees a verdict once the file
 it names holds it: for a store kept under version control, once the verdict is committed in
 that copy. Install it from a copy of crashsieve that stays where it is: install bakes in
 this script's resolved path and the interpreter that ran it, so moving or deleting that
-copy breaks the agent. Its output goes to `alert-agent.log` in the state folder, which
-install creates first, private (`0700`), so launchd can open the log. launchd does not pass
+copy breaks the agent. A published copy always installs that direct form. When the tree
+also holds the stable launcher (the author's source tree does; a published copy does not),
+install starts the agent through the launcher instead, with the same environment, and
+refuses at exit `2`, writing nothing, when the launcher is present but not healthy;
+[cw_launcher.md](../cw_launcher/cw_launcher.md) has the details. Its output goes to `alert-agent.log` in
+the state folder, which install creates first, private (`0700`), so launchd can open the
+log. launchd does not pass
 a shell's environment on, so install bakes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, each when
 set at install, into the agent's environment: every run then reads crashkeep's config and
 crashsieve's own from the folders install read them from. Install refuses, loading nothing,
@@ -277,33 +401,99 @@ path holds a control character.
 
 `status` judges the agent by its label, `local.crashsieve.alert`, which is the same for every
 copy, so a user account has one installed copy: installing a second copy replaces the
-first's agent and plist, and status then reports on the second.
+first's agent and plist, and status then reports on the second. An install also switches
+the agent back on.
+
+Install bakes the daily time in, so a `daily_at` changed afterward takes effect only once the
+agent is installed again. Until then `status` needs attention with one line naming both
+times, `the installed agent runs daily at 12:15, the config says 06:30; reinstall it`, or
+saying the installed time cannot be read. The watched file is not compared: no config key
+names it. An installed plist that cannot be parsed or opened needs attention too, one line.
+
+### Switching the agent off and on
+
+`disable` switches the agent off without uninstalling it: it sets launchd's own disabled
+switch for `local.crashsieve.alert`, which survives a login, unloads the agent, and keeps
+its plist and the alert record. `enable` clears the switch and loads the installed plist
+again. With no plist installed each refuses, exit 2, before launchctl runs: `enable` has
+nothing to load, and `uninstall` never clears launchd's switch, so a switch set on a label
+never installed would outlive everything that explains it. Each
+confirms by reading launchd back. Each prints its outcome as one stdout line, success or
+not, because a client such as a menu-bar app may show only stdout for a failed switch:
+
+```text
+crashsieve: switched off
+crashsieve: switched on
+crashsieve: could not switch off: <reason>
+```
+
+A failure also prints the reason as the usual `crashsieve:` line on stderr. Neither mode
+reads the config, so a broken `crashsieve.toml` never blocks switching the agent off. While the agent is
+switched off, `status` reads that switch first and prints `off (switched off)`, exit 0,
+without judging anything else, a broken config included: a switched-off agent's record goes
+stale by design. The switch is read only while the agent's plist is installed: a switch left
+behind by `disable` then `uninstall` is not an off agent, so status says the agent is not
+installed, exit 2. A switch
+that cannot be read is taken as on, so every other check still runs, and adds the
+needs-attention line `launchd's switch for the alert agent cannot be read: <reason>`, kept
+ahead of a not-installed or no-run-yet line when those make the verdict cannot judge.
+
+### Status as JSON
+
+`status --format json` prints one line, the shared status object
+([cw_status.md](../cw_status/cw_status.md)) with `tool` set to `crashsieve`, for a program to
+read rather than a person. It carries the same verdict as the text form, mapped by
+`report_from_lines`: a healthy verdict's lines become `status` rows, a needs-attention or
+cannot-judge verdict's lines its reasons, the first of them the `summary`. An alert record
+that cannot be read is a needs-attention reason, as in the text. A switched-off agent is
+`cw_status`'s off report: verdict `off`, summary `off (switched off)`, exit 0, no rows or
+reasons. A config that cannot be used prints a cannot-judge object, exit 2, its one reason
+`the config cannot be used: <reason>`, rather than only the stderr line other modes print.
+The object's `exit_code`
+is always the process's exit. Its one blocking call, the launchctl query, is bounded at
+10 seconds, so a client that allows a status command 20 seconds always gets an answer.
+
+```json
+{"format": 1, "tool": "crashsieve", "exit_code": 2, "verdict": "cannot judge", "summary": "<reason>", "rows": [], "reasons": [{"kind": "cannot judge", "text": "<reason>"}]}
+```
+
+## Sweep page
+
+`page` writes one static HTML page for reading the archive in a browser, every alert run
+that sweeps and records rebuilds it, and `waiting.json`, the waiting list for a client such
+as a menu-bar app to read, goes beside it. What the page shows, where it is written, the waiting list's
+format, its caps, and why it must stay local are in
+[crashsieve-page.md](crashsieve-page.md).
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | The mode did its work |
-| 1 | capture: one or more files were conflicts and were left as they are; alert: alerting is not working (the store, the archive, or the notification), and one `crashsieve:` line on stderr says why |
-| 2 | A usage error, or a config, store, ledger, destination, or report that cannot be used; one `crashsieve:` line on stderr says why |
+| 1 | capture: one or more files were conflicts and were left as they are; alert: alerting is not working (the store, the archive, a full record, or the notification) or the sweep page was not written, and one `crashsieve:` line on stderr says why |
+| 2 | A usage error, or a config, store, ledger, destination, page target, or report that cannot be used; one `crashsieve:` line on stderr says why. At install, also a launcher present but not healthy, said in one `ERROR:` line instead (*The agent*) |
 
-`session-check` always exits 0. `status` uses its own three codes: 0 healthy, 1 needs
-attention, 2 cannot judge.
+`session-check` always exits 0, once its options parse (`--format json` with it is a usage
+error, exit 2). `status` uses its own three codes: 0 healthy or switched off, 1 needs
+attention, 2 cannot judge. `enable` and `disable` exit 0 done, 2 could not.
 
 ## The config file
 
 Optional: `$XDG_CONFIG_HOME/crashwarden/crashsieve.toml`, else
 `~/.config/crashwarden/crashsieve.toml`, read only when it exists. `--config` names another,
-which must exist. Its keys are all optional paths:
+which must exist. Its keys are all optional: three paths, and the alert agent's daily time:
 
 ```toml
 store = "<triage-folder>/signatures.toml"
 ledger = "<triage-folder>/crash-log-triage.md"
 evidence_root = "~/<bug-reports-folder>"
+daily_at = "12:15"
 ```
 
 `~/` means the home folder, and any other relative path is relative to the config file's own
-folder. `--store`, `--ledger`, and `--to` override the keys.
+folder. `--store`, `--ledger`, and `--to` override the path keys. `daily_at` is two-digit
+`HH:MM` on a 24-hour clock, `12:15` when absent; anything else is a config error, exit 2.
+Install bakes it into the agent, so after changing it, install again (*The agent*).
 
 ## Files
 
@@ -314,6 +504,8 @@ folder. `--store`, `--ledger`, and `--to` override the keys.
 | `<state folder>/alerts.json` | the alert record, read by `status` and `session-check` |
 | `<state folder>/alert.lock` | the alert run's lock |
 | `<state folder>/alert-agent.log` | the agent's output |
+| `<state folder>/sweep.html` | the sweep page, `0600`, rewritten by every alert run that sweeps and by `page` without `--to` |
+| `<state folder>/waiting.json` | the waiting list, `0600`, written after the page by each of the same runs |
 
 The state folder is `--state`, by default `$XDG_STATE_HOME/crashwarden`, else
 `$HOME/.local/state/crashwarden`. Uninstall removes the agent and its plist only.
@@ -328,12 +520,17 @@ python crashsieve.py --mode record --store "<store>" --signature "<id>" --entry 
 python crashsieve.py --mode ledger --store "<store>" --ledger "<ledger>"
 python crashsieve.py --mode capture --signature "<id>" --to "<evidence-folder>"
 python crashsieve.py --mode session-check
+python crashsieve.py --mode page --to "<page-file>"
 python crashsieve.py --mode install --store "<triage-folder>/signatures.toml"
 python crashsieve.py --mode status
+python crashsieve.py --mode status --format json
+python crashsieve.py --mode disable
+python crashsieve.py --mode enable
 ```
 
 `samples/` holds invented reports, a store, and a ledger, with the commands to run against
-them and their expected output.
+them and their expected output, and in `samples/page` the sweep page's sample inputs and its
+golden pages.
 
 ## Privacy
 
@@ -341,7 +538,10 @@ Rows, tables, and JSON stay on this machine: crashsieve sends nothing anywhere. 
 notifications hold process names, exception types, and IDs only, never a file path; the
 alert record and the agent's log stay in the private state folder. The committed files, the
 store and the generated ledger, hold process names, symbols, and verdicts only, and the
-store refuses any home-folder path. Untrusted report text is printed safely: the table
+store refuses any home-folder path. A sanitizer report's row keeps no path field and its
+frames hold no source path, and crashsieve shows the row's fields only, never the report's
+raw text, which can hold home-folder paths and whatever the program printed; `capture`
+refuses it. Untrusted report text is printed safely: the table
 spells out control characters and unencodable characters, and the JSON escapes them.
 
 crashsieve reads each report before any scrubbing, so its rows can hold identifying details.

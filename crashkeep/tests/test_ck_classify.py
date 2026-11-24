@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 
 import _ck_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 from _ck_fixtures import crash_ips
-from ck_classify import Kind, classify, classify_by_name
+from ck_classify import Kind, Verdict, classify, classify_by_name
 
 
 class ClassifyTest(unittest.TestCase):
@@ -26,9 +26,13 @@ class ClassifyTest(unittest.TestCase):
     def test_a_hang_report_is_kept_by_extension(self) -> None:
         self.assertIs(classify("App_2026-01-01.hang", b"not json").kind, Kind.HANG)
 
+    def test_dmp_is_kept_by_name(self) -> None:
+        self.assertEqual(classify_by_name("0b1c.dmp"), Verdict(Kind.DUMP, "minidump"))
+
     def test_the_name_alone_decides_every_type_but_ips(self) -> None:
         by_name = {
             "App_2026-01-01.hang": Kind.HANG,
+            "0b1c.dmp": Kind.DUMP,
             "x.cpu_resource.diag": Kind.SKIP,
             "x.ips": None,
         }
@@ -84,7 +88,8 @@ class ClassifyTest(unittest.TestCase):
 
     # Property: any bytes under any name give a Verdict and never raise.
     @given(
-        st.sampled_from(["a.ips", "a.hang", "a.diag", "a"]), st.binary(max_size=2048)
+        st.sampled_from(["a.ips", "a.hang", "a.dmp", "a.diag", "a"]),
+        st.binary(max_size=2048),
     )
     def test_fuzz_classify(self, name: str, prefix: bytes) -> None:
         self.assertIsInstance(classify(name, prefix).kind, Kind)

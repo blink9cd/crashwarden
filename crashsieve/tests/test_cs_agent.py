@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import plistlib
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ import cs_libs
 cs_libs.install(Path(cs_libs.__file__))
 
 import cs_agent  # noqa: E402 - needs the library path installed above
+import cs_config  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 
 HOME = Path("/nonexistent-home")
@@ -72,6 +74,48 @@ class PlistTest(unittest.TestCase):
         )
         self.assertNotIn("EnvironmentVariables", plist)
 
+    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher(
+        self,
+    ) -> None:
+        # Pinned whole, so a launcher change cannot move a key in the direct form.
+        log = "/state/crashwarden/" + cs_agent.LOG_NAME
+        expected = {
+            "Label": cs_agent.LABEL,
+            "ProgramArguments": [
+                "/opt/py/bin/python3",
+                "/opt/cw/crashsieve.py",
+                *cs_agent.script_args(_BASE.store, _BASE.state_dir),
+            ],
+            "WatchPaths": ["/state/crashkeep/last.json"],
+            "RunAtLoad": True,
+            "StartCalendarInterval": dict(cs_agent.DAILY_AT),
+            "ThrottleInterval": cs_agent.THROTTLE_S,
+            "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+            "EnvironmentVariables": {"XDG_STATE_HOME": "/st"},
+        }
+        rendered = cs_agent.render_plist(_spec(state_home=Path("/st")))
+        self.assertEqual(rendered, plistlib.dumps(expected))
+
+    def test_the_script_args_run_alert_on_the_store_and_state(self) -> None:
+        self.assertEqual(
+            cs_agent.script_args(Path("/s.toml"), Path("/state")),
+            ["--mode", "alert", "--store", "/s.toml", "--state", "/state"],
+        )
+
+    def test_a_given_program_replaces_only_the_program_arguments(self) -> None:
+        program = ("/opt/launcher", "--python", "/opt/py/bin/python", "--", "--mode")
+        spec = _spec(config_home=Path("/cfg"))
+        direct = plistlib.loads(cs_agent.render_plist(spec))
+        through = plistlib.loads(
+            cs_agent.render_plist(dataclasses.replace(spec, program=program))
+        )
+        self.assertEqual(through["ProgramArguments"], list(program))
+        del direct["ProgramArguments"], through["ProgramArguments"]
+        # The XDG homes and every other key are the direct form's.
+        self.assertEqual(through, direct)
+
     def test_the_install_time_xdg_homes_are_baked_into_the_environment(self) -> None:
         plist = plistlib.loads(
             cs_agent.render_plist(
@@ -86,6 +130,27 @@ class PlistTest(unittest.TestCase):
     def test_one_xdg_home_alone_is_baked_alone(self) -> None:
         plist = plistlib.loads(cs_agent.render_plist(_spec(state_home=Path("/st"))))
         self.assertEqual(plist["EnvironmentVariables"], {"XDG_STATE_HOME": "/st"})
+
+    def test_the_scratch_environment_joins_the_xdg_homes(self) -> None:
+        scratch = {"TMPDIR": "/opt/fake/scratch/tmp"}
+        alone = plistlib.loads(cs_agent.render_plist(_spec(scratch=scratch)))
+        self.assertEqual(alone["EnvironmentVariables"], scratch)
+        both = plistlib.loads(
+            cs_agent.render_plist(_spec(state_home=Path("/st"), scratch=scratch))
+        )
+        self.assertEqual(
+            both["EnvironmentVariables"], {"XDG_STATE_HOME": "/st", **scratch}
+        )
+
+    def test_the_plist_runs_daily_at_the_specs_time(self) -> None:
+        plist = plistlib.loads(
+            cs_agent.render_plist(_spec(daily_at={"Hour": 6, "Minute": 30}))
+        )
+        self.assertEqual(plist["StartCalendarInterval"], {"Hour": 6, "Minute": 30})
+
+    def test_a_spec_without_a_time_runs_at_the_config_default(self) -> None:
+        self.assertEqual(_BASE.daily_at, cs_config.DEFAULT_DAILY_AT)
+        self.assertEqual(cs_agent.DAILY_AT, cs_config.DEFAULT_DAILY_AT)
 
     def test_the_plist_carries_the_specs_label(self) -> None:
         plist = plistlib.loads(
@@ -105,6 +170,11 @@ class PlistTest(unittest.TestCase):
             {"store": Path("/a\x7fb")},
             {"config_home": Path("cfg")},
             {"state_home": Path("/a\nb")},
+            {"scratch": {"TMPDIR": "tmp"}},
+            {"scratch": {"TMPDIR": "/a\nb"}},
+            {"program": ()},
+            {"program": ("launcher", "--python")},
+            {"program": ("/a\nb", "--python")},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 cs_agent.render_plist(_spec(**change))
@@ -114,6 +184,72 @@ class PlistTest(unittest.TestCase):
             cs_agent.plist_path(HOME),
             HOME / "Library" / "LaunchAgents" / "local.crashsieve.alert.plist",
         )
+
+
+class ScratchEnvironmentTest(unittest.TestCase):
+    """scratch_environment, against an invented home and fstab, never the real ones."""
+
+    def setUp(self) -> None:
+        """A temporary home and the path of an fstab beside it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        self.fstab = Path(tmp.name) / "fstab"
+
+    def test_no_scratch_volume_routes_nothing(self) -> None:
+        self.assertEqual(cs_agent.scratch_environment(self.home, self.fstab), {})
+        self.fstab.write_text(
+            "UUID=0000-1111 /elsewhere apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(cs_agent.scratch_environment(self.home, self.fstab), {})
+
+
+def _config(hour: int = 12, minute: int = 15) -> cs_config.SieveConfig:
+    """A config with no paths, whose daily time is `hour`:`minute`."""
+    return cs_config.SieveConfig(None, None, None, {"Hour": hour, "Minute": minute})
+
+
+class DriftTest(unittest.TestCase):
+    """drift: the installed agent's daily time against the config's."""
+
+    def test_drift_names_a_changed_time(self) -> None:
+        installed: dict[str, object] = {
+            "StartCalendarInterval": {"Hour": 12, "Minute": 15}
+        }
+        self.assertEqual(
+            (
+                "the installed agent runs daily at 12:15, the config says 06:30; "
+                "reinstall it",
+            ),
+            cs_agent.drift(_config(6, 30), installed),
+        )
+
+    def test_no_drift_when_they_agree_or_nothing_is_installed(self) -> None:
+        installed: dict[str, object] = {
+            "StartCalendarInterval": {"Hour": 6, "Minute": 30}
+        }
+        self.assertEqual((), cs_agent.drift(_config(6, 30), installed))
+        self.assertEqual((), cs_agent.drift(_config(), None))
+
+    def test_the_watch_path_is_not_compared(self) -> None:
+        # The agent watches crashkeep's record, which no config key names.
+        installed: dict[str, object] = {
+            "StartCalendarInterval": {"Hour": 12, "Minute": 15},
+            "WatchPaths": ["/elsewhere/last.json"],
+        }
+        self.assertEqual((), cs_agent.drift(_config(), installed))
+
+    def test_an_unreadable_installed_time_is_drift_too(self) -> None:
+        for calendar in (None, "12:15", {"Hour": "12", "Minute": 15}, {"Hour": 12}):
+            with self.subTest(calendar=calendar):
+                installed: dict[str, object] = {"StartCalendarInterval": calendar}
+                self.assertEqual(
+                    (
+                        "the installed agent's daily time cannot be read, the config "
+                        "says 12:15; reinstall it",
+                    ),
+                    cs_agent.drift(_config(), installed),
+                )
 
 
 class InstallTest(unittest.TestCase):

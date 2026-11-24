@@ -1,0 +1,8 @@
+==1515==ERROR: AddressSanitizer: global-buffer-overflow on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f10 in scan_nbsp  /<build>/src/uspace.c:3:5
+    #1 0x100003e20 in nextline /<build>/src/uspace.c:9:2
+    #2 0x100003d30 in sep para /<build>/src/uspace.c:14:1
+    #3 0x100003c40 in main /<build>/src/main.c:6:3
+
+SUMMARY: AddressSanitizer: global-buffer-overflow /<build>/src/uspace.c:3:5 in scan_nbsp 

@@ -1,10 +1,9 @@
 """Render a scrubbed crash report as the plain-text excerpt attached beside it.
 
-The layout is the one the earlier hand-made excerpts settled on: a fixed four-line introduction, the
-process and system lines, the exception, the region around the faulting address, the
-crashing thread's stack and registers, then the VM summary's headline rows. It adds
-two things the first excerpts lacked: the full date of launch and capture, not the time
-alone, and a binary-images block naming each image on the crashing thread's stack with its
+The layout: a fixed four-line introduction, the process and system lines, the exception,
+the region around the faulting address, the crashing thread's stack and registers, then the
+VM summary's headline rows. Launch and capture carry the full date, not the time alone, and
+a binary-images block naming each image on the crashing thread's stack with its
 version, build and UUID, so a reader can tell which build of each framework crashed.
 
 Every field is read through a typed accessor that raises :class:`ips_report.IpsError`

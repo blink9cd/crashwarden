@@ -90,9 +90,8 @@ copy, so a real value followed by a redacted one would read as redacted; so are 
    `<home>/*/main.c`. What is kept is the program's name: everything from the first
    bundle (`.app`, `.appex`, `.bundle`, `.framework`, `.plugin`, `.xpc`) on, or else the
    last component. A path of one component after the home, or one macOS already masked
-   (`<home>/*/...`), is kept as it is. The
-   rewrite runs at most three passes over a string, since a rewrite can join the text around
-   it into a new path; a string still changing after that (a contrived chain of `Shared`
+   (`<home>/*/...`), is kept as it is. The rewrite runs at most three passes over a
+   string, since a rewrite can join the text around it into a new path; a string still changing after that (a contrived chain of `Shared`
    folders, say) refuses the report rather than costing a pass per path;
 4. runs the leftover check on the text it is about to write, also searching for what it
    just removed, so a redacted value copied into a kept field is caught: each removed string
@@ -101,13 +100,14 @@ copy, so a real value followed by a redacted one would read as redacted; so are 
    is a version or a decimal, and not in a binary's UUID) and as the whole value of an
    integer field whose key ends `Pid` (`termination.byPid`), but in no other integer field;
    and the removed parent and responsible process names, at any length, in any field naming
-   a process (`termination.byProc`). Not searched for: the
-   crashed process's own names (`procName`, `codeSigningID`, the header's `name`, `app_name`
-   and `bundleID`, and `bundleInfo`'s identifier), because an XPC service's coalition is
+   a process (`termination.byProc`). Not searched for: the crashed process's own names
+   (`procName`, `codeSigningID`, the header's `name`, `app_name` and `bundleID`, and
+   `bundleInfo`'s identifier), because an XPC service's coalition is
    named by its own bundle identifier, which the report states anyway; its own `pid`, which
    a process that is its own responsible process repeats; a coalition name equal to a
    loaded image's bundle identifier, which `usedImages` lists anyway; and the integers inside
-   a removed structure, whose counters matched version strings by chance;
+   a removed structure, whose counters matched version strings by chance. As with the
+   account's names (below), none is looked for inside the text the scrub writes itself;
 5. writes the output atomically, only if the check passed.
 
 **`check`** runs the leftover check alone. Each string is searched as written and
@@ -121,7 +121,10 @@ encoded several times over, or an accent written decomposed hides nothing. It fa
   string value;
 - any of the account's names (below) in any case: one of four or more characters anywhere
   inside a string, so inside a computer name or a volume name too; a two- or
-  three-character one as a whole word; a one-letter one is not searched;
+  three-character one as a whole word; a one-letter one is not searched. The text the scrub
+  writes itself (`<home>`, `<temp-dir>`, `<redacted>`, and the `<unknown-key-N>`
+  placeholders) is skipped, so an account whose home folder is named `home` can still
+  scrub, while a name written next to one of them is still found;
 - any run of 32 or more hex digits, with or without dashes between them, anywhere except
   `header.slice_uuid`, `body.usedImages[].uuid`, and `body.sharedCache.uuid` when the field
   holds exactly one dashed UUID and nothing else, which is a binary's own. That is the
@@ -315,7 +318,7 @@ has no known keys at all.
 
 `parse_report` and `rewrite_paths` read untrusted text, so each has Hypothesis properties in
 `tests/test_fuzz.py`; the `# fuzz-target` comment above each marks it as a property-test
-subject.
+subject. The same file holds the leftover check to its handling of the scrub's own text.
 
 ## Tests
 

@@ -1,0 +1,11 @@
+==7171==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000010 (pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c0 T0)
+==7171==The signal is caused by a READ memory access.
+==7171==Hint: address points to the zero page.
+    #0 0x100003f2c  (/<build>/bin/imgtool:arm64+0x100003f2c)
+    #1 0x100108a10  (/<build>/lib/libsampleimg.1.dylib:arm64+0x8a10)
+    #2 0x100108b00 in read_rows+0x40 (/<build>/lib/libsampleimg.1.dylib:arm64+0x8b00)
+    #3 0x18c0a2b94 in start+0x17b8 (dyld:arm64e+0xfb94)
+
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/<build>/bin/imgtool:arm64+0x100003f2c)
+==7171==ABORTING

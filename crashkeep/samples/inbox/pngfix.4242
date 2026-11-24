@@ -1,0 +1,15 @@
+pngfix: reading sample.png
+=================================================================
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000011 at pc 0x000100003f10 bp 0x00016fdff2a0 sp 0x00016fdff298
+READ of size 1 at 0x602000000011 thread T0
+    #0 0x100003f0c in png_read_filter_row /<build>/src/pngrutil.c:4021:7
+    #1 0x100003a88 in png_read_row /<build>/src/pngread.c:512:4
+    #2 0x100002f44 in main /<build>/src/pngfix.c:88:3
+
+0x602000000011 is located 0 bytes after 1-byte region [0x602000000010,0x602000000011)
+allocated by thread T0 here:
+    #0 0x1001c8a50 in malloc+0x70 (libclang_rt.asan_osx_dynamic.dylib:arm64+0x50a50)
+    #1 0x100003c14 in png_malloc /<build>/src/pngmem.c:180:10
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /<build>/src/pngrutil.c:4021:7 in png_read_filter_row
+==4242==ABORTING

@@ -8,21 +8,60 @@ from __future__ import annotations
 
 import io
 import unittest
+from collections.abc import Sequence
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import cs_libs
 
 cs_libs.install(Path(cs_libs.__file__))
 
 import cs_alert_record  # noqa: E402 - needs the library path installed above
+import cs_page_build  # noqa: E402 - as above
+import launchd_agent  # noqa: E402 - as above
 import run_lock  # noqa: E402 - as above
 from _cs_alert_fixtures import entry, write_store  # noqa: E402 - as above
 from _cs_cli_harness import LATER, CliCase, crashsieve  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
+from cs_page_render import PAGE_OPENING  # noqa: E402 - as above
 
 
-class AlertModeTest(CliCase):
+def _no_run(argv: Sequence[str], timeout: float) -> None:
+    """A runner that must never be reached: the siblings are absent."""
+    raise AssertionError(f"a sibling status ran: {argv!r} {timeout}")
+
+
+def _absent(ctl: object, label: str) -> launchd_agent.AgentState:
+    """launchd's answer for every agent: not loaded."""
+    return launchd_agent.AgentState.ABSENT
+
+
+class PageStubbedCase(CliCase):
+    """A CliCase whose alert runs write the sweep page with no real status or launchd."""
+
+    def setUp(self) -> None:
+        """Point the Host's script into the temporary folder and stub the page's seams.
+
+        Every alert run writes the sweep page, whose health rows look for crashkeep and
+        devicepull beside the script's folder: there they are absent, so no real status
+        runs, and launchd's answer is stubbed.
+        """
+        super().setUp()
+        self.host = replace(
+            self.host, script=self.root / "crashsieve" / "crashsieve.py"
+        )
+        for target, name, value in (
+            (cs_page_build, "real_run", _no_run),
+            (launchd_agent, "agent_state", _absent),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class AlertModeTest(PageStubbedCase):
     """--mode alert."""
 
     def alert(self, *extra: str) -> int:
@@ -70,6 +109,8 @@ class AlertModeTest(CliCase):
         self.notifier.ok = False
         self.assertEqual(self.alert(), 1)
         self.assertIn("alerting needs attention", self.err.getvalue())
+        # Not shown, so nothing was announced.
+        self.assertEqual(self.out.getvalue(), "")
 
     def test_alert_with_a_missing_store_exits_1_naming_it(self) -> None:
         self.assertEqual(self.alert(), 1)
@@ -86,6 +127,36 @@ class AlertModeTest(CliCase):
             self.out.getvalue(),
         )
 
+    def test_alert_writes_the_sweep_page_in_the_state_folder(self) -> None:
+        write_store(self.store)
+        self.assertEqual(self.alert(), 0, self.err.getvalue())
+        page = (self.state / "sweep.html").read_text("utf-8")
+        self.assertTrue(page.startswith(PAGE_OPENING))
+        # The store the run read, so the record command works with no config.
+        self.assertIn(f"--store &#x27;{self.store.absolute()}&#x27;", page)
+
+    def test_a_page_that_cannot_be_written_exits_1_after_notifying(self) -> None:
+        write_store(self.store)
+
+        def refuse(ctl: object, label: str) -> launchd_agent.AgentState:
+            raise launchd_agent.LaunchdError("an invented launchd refusal")
+
+        with mock.patch.object(launchd_agent, "agent_state", refuse):
+            self.assertEqual(self.alert(), 1)
+        self.assertEqual(len(self.notifier.shown), 1)
+        # The announcement is still reported, then the page's problem.
+        self.assertIn("crashsieve: announced 3 finding(s): ", self.out.getvalue())
+        self.assertEqual(
+            self.err.getvalue(),
+            "crashsieve: alerting needs attention: page not written: "
+            "an invented launchd refusal\n",
+        )
+        record = cs_alert_record.read_alert_record(self.state).record
+        self.assertEqual(
+            record.problem, "page not written: an invented launchd refusal"
+        )
+        self.assertFalse((self.state / "sweep.html").exists())
+
     def test_an_explicit_state_folder_is_used(self) -> None:
         write_store(self.store)
         other = self.root / "elsewhere"
@@ -93,7 +164,7 @@ class AlertModeTest(CliCase):
         self.assertTrue((other / cs_alert_record.RECORD_NAME).is_file())
 
 
-class SessionCheckTest(CliCase):
+class SessionCheckTest(PageStubbedCase):
     """--mode session-check: one line or none, exit 0 always."""
 
     def check(self, *extra: str) -> int:
@@ -198,7 +269,7 @@ class SessionCheckTest(CliCase):
 
 
 class HelpTest(CliCase):
-    """--help lists the new modes and the state option."""
+    """--help lists the alert modes and the state option."""
 
     def test_help_names_the_alert_modes(self) -> None:
         stdout = io.StringIO()

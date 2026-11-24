@@ -1,0 +1,5 @@
+# The test vectors are byte-exact: the crlf and double-cr cases need their \r line endings,
+# not-utf8 its invalid byte and sidecar-bom its byte order mark, so git must never convert
+# or normalize these files.
+*.sanitizer -text
+*.sanitizer.json -text

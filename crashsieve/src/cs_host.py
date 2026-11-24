@@ -38,3 +38,9 @@ class Host:
     #: The interpreter and the script an installed agent runs.
     python: str
     script: Path
+    #: The fstab install hands `cs_agent.scratch_environment`; None reads none.
+    fstab: Path | None
+    #: `sys.prefix` and `sys.base_prefix`: equal outside a virtual environment, and inside
+    #: one they give the launcher form its `<venv>/bin/python`.
+    prefix: str
+    base_prefix: str

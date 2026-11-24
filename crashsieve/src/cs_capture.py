@@ -1,12 +1,14 @@
 """Freeze reports as evidence: copy them into a bug's evidence folder with a SHA256SUMS file.
 
-This is the copy-first rule made a command: under investigation, a report must not depend on
-macOS or crashkeep keeping it. Nothing is overwritten; a same-named file with other content is
+Under investigation, a report must not depend on macOS or crashkeep keeping it, so capture
+copies it first. Nothing is overwritten; a same-named file with other content is
 a conflict for the person to resolve. When the evidence root is missing (its volume is not
 mounted), capture refuses rather than writing somewhere else. A source is refused, also as a
 conflict, when its name holds a control character (a line break in it would forge a
 SHA256SUMS line), when it is a link or not a regular file, or when it is larger than the
-parser's report bound.
+parser's report bound. A minidump is refused outright, before anything is written: it holds
+the crashed process's memory, which no scrubber here can clean. So is a sanitizer report: it
+holds source paths, often under the home folder, and whatever the program printed.
 
 The shared `atomic_write`, `stdio_utf8` and `ips_parse` libraries must already be
 importable: the caller installs them through `cs_libs.install` first.
@@ -24,6 +26,7 @@ from pathlib import Path
 import atomic_write
 import ips_parse
 import stdio_utf8
+from cs_sanitizer import is_sanitizer_file
 from cs_store import is_slug
 
 SUMS_NAME = "SHA256SUMS"
@@ -36,6 +39,17 @@ DIR_MODE = 0o700
 MAX_REPORT_BYTES = ips_parse.MAX_BYTES
 #: Why a source whose name a terminal or a checksum line would misread is not copied.
 UNSAFE_NAME = "not copied: its name holds a control character"
+#: Why a capture holding a minidump stops before it writes anything.
+MINIDUMP_REFUSED = (
+    "a minidump is not captured: it holds the process's memory, "
+    "and ips_scrub cannot scrub it"
+)
+_DUMP_SUFFIX = ".dmp"
+#: Why a capture holding a sanitizer report stops before it writes anything.
+SANITIZER_REFUSED = (
+    "a sanitizer report is not captured: it holds home-folder paths, "
+    "and ips_scrub cannot scrub it"
+)
 #: Why a file already in the folder has no SHA256SUMS line.
 UNSUMMABLE_NAME = "left out of SHA256SUMS: its name holds a control character no checksum line can hold"
 #: What GNU `sha256sum`, and macOS's `shasum -c`, read back from an escaped line's name.
@@ -133,6 +147,27 @@ def _write_sums(dest: Path) -> list[tuple[str, str]]:
     return left_out
 
 
+def _refuse_dumps(files: Sequence[Path]) -> None:
+    """Refuse the whole capture when any source is a minidump.
+
+    Evidence may later be shared, and a dump carries the process's memory, which may hold
+    anything the app had open; ips_scrub reads only `.ips` reports.
+
+    :raises CaptureError: with `MINIDUMP_REFUSED`.
+    """
+    if any(source.suffix.lower() == _DUMP_SUFFIX for source in files):
+        raise CaptureError(MINIDUMP_REFUSED)
+
+
+def _refuse_sanitizer_reports(files: Sequence[Path]) -> None:
+    """Refuse the whole capture when any source is read as a sanitizer report.
+
+    :raises CaptureError: with `SANITIZER_REFUSED`.
+    """
+    if any(is_sanitizer_file(source) for source in files):
+        raise CaptureError(SANITIZER_REFUSED)
+
+
 def _refuse_links(dest: Path) -> None:
     """Refuse a `dest`, or a SHA256SUMS in it, that is a symbolic link.
 
@@ -215,8 +250,11 @@ def capture(files: Sequence[Path], dest: Path) -> CaptureResult:
     `_read_source` refuses is not copied, and is listed in `refused` with its reason; so is
     a file in the folder whose name no SHA256SUMS line can hold.
 
-    :raises CaptureError: `dest`, or its SHA256SUMS, is a symbolic link.
+    :raises CaptureError: a source is a minidump or a sanitizer report, or `dest` or its SHA256SUMS is a
+        symbolic link; either way before anything is written.
     """
+    _refuse_dumps(files)
+    _refuse_sanitizer_reports(files)
     _refuse_links(dest)
     dest.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
     copied: list[str] = []

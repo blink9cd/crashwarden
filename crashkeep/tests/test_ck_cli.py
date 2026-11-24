@@ -8,15 +8,14 @@ so none touches the real launchd.
 from __future__ import annotations
 
 import dataclasses
-import importlib.util
-import io
 import os
 import plistlib
 import stat
 import sys
-import tempfile
+import subprocess
 import unittest
-from datetime import datetime, timedelta, timezone
+from collections.abc import Sequence
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -24,74 +23,67 @@ import ck_agent
 import ck_config
 import ck_run
 import ck_state
+import cw_launcher
 import launchd_agent
 import run_lock
+from _ck_cli_case import LOADED, NOW, PYTHON, SCRIPT, CliCase, crashkeep
 from _ck_fixtures import crash_ips, write_file
 
-_SCRIPT = Path(__file__).resolve().parents[1] / "crashkeep.py"
-_SPEC = importlib.util.spec_from_file_location("crashkeep_cli", _SCRIPT)
-assert _SPEC is not None and _SPEC.loader is not None
-crashkeep = importlib.util.module_from_spec(_SPEC)
-# Registered before it runs: dataclasses resolve a class's annotations through sys.modules.
-sys.modules[_SPEC.name] = crashkeep
-_SPEC.loader.exec_module(crashkeep)
-
-NOW = datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
-PYTHON = "/opt/py/bin/python3"
-LOADED = launchd_agent.AgentState.LOADED
+#: An invented launcher executable, as a healthy launcher reports it.
+LAUNCHER = "/opt/example/Example Launcher.app/Contents/MacOS/launcher"
 
 
-class CliTest(unittest.TestCase):
+class FakeClient:
+    """A stand-in launcher client: answers ``launcher_program`` as told, asking ``run``.
+
+    ``answer`` None is no launcher; a string is the launcher's path; an exception is raised
+    as the client's refusal. Each call's arguments and what ``run`` answered are recorded.
+    """
+
+    class LauncherRefused(Exception):
+        """The client's refusal; ``str()`` is the sentence a consumer prints."""
+
+    def __init__(self, answer: str | Exception | None) -> None:
+        self.answer = answer
+        self.calls: list[tuple[str, list[str], str, str]] = []
+
+    @staticmethod
+    def venv_python(executable: str, prefix: str, base_prefix: str) -> str:
+        """The real client's rule: a venv's bin/python, else the executable."""
+        return executable if prefix == base_prefix else f"{prefix}/bin/python"
+
+    def launcher_program(
+        self,
+        script: str,
+        script_args: Sequence[str],
+        *,
+        run: cw_launcher.LocateRun,
+        python: str,
+        platform: str,
+        profile: str,
+    ) -> list[str] | None:
+        """Ask ``run`` once, as the real client asks ``locate``, then answer."""
+        code, out, _ = run(["locate"], 10.0)
+        self.calls.append((script, list(script_args), python, f"{code}:{out}"))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        if self.answer is None:
+            return None
+        return [self.answer, "--python", python, "--script", script, "--", *script_args]
+
+
+def fake_launchctl() -> launchd_agent.Launchctl:
+    """A Launchctl whose run answers every call exit 0 with the launcher's path."""
+    return launchd_agent.Launchctl(
+        run=lambda argv, timeout: subprocess.CompletedProcess(argv, 0, LAUNCHER, ""),
+        uid=501,
+        clock=lambda: 0.0,
+        sleep=lambda _: None,
+    )
+
+
+class CliTest(CliCase):
     """main() against temporary folders, a fake Host and a replaced launchd."""
-
-    def setUp(self) -> None:
-        """A temporary home, source, archive, state and config path, and a fake Host."""
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.home = self.root / "home"
-        self.src = self.root / "src"
-        self.archive = self.root / "archive"
-        self.state = self.root / "state"
-        self.config = self.root / "conf" / "config.toml"
-        self.out, self.err = io.StringIO(), io.StringIO()
-        self.host = crashkeep.Host(
-            env={},
-            home=self.home,
-            launchctl=lambda: mock.sentinel.ctl,
-            now=lambda: NOW,
-            python=PYTHON,
-            script=_SCRIPT,
-            out=self.out,
-            err=self.err,
-        )
-        # The default sources include absolute system folders that exist on a Mac; every
-        # test replaces them with temporary ones, a present and a missing one.
-        defaults = mock.patch.object(
-            ck_config, "DEFAULT_SOURCES", (str(self.src), str(self.root / "missing"))
-        )
-        defaults.start()
-        self.addCleanup(defaults.stop)
-
-    def main(self, *argv: str) -> int:
-        """Run main with this test's config and state, and the given arguments."""
-        return crashkeep.main(
-            ["--config", str(self.config), "--state", str(self.state), *argv],
-            self.host,
-        )
-
-    def write_config(self, extra: str = "") -> None:
-        """Write a config naming this test's archive and its one temporary source."""
-        text = f'archive = "{self.archive}"\nsources = ["{self.src}"]\n{extra}'
-        write_file(self.config.parent, self.config.name, text.encode())
-
-    def write_record(self, *, failed: int = 0, finished: datetime = NOW) -> None:
-        """Record a last run, failed or not, finished at `finished`."""
-        failures = ("/x: boom",) if failed else ()
-        record = ck_state.RunRecord(
-            finished.isoformat(timespec="seconds"), 1, 0, 0, failed, (), failures
-        )
-        ck_state.write_last_run(self.state, record)
 
     # --- run ---------------------------------------------------------------------------
 
@@ -99,8 +91,32 @@ class CliTest(unittest.TestCase):
         self.write_config()
         write_file(self.src, "a.ips", crash_ips())
         self.assertEqual(self.main("--mode", "run"), 0)
-        self.assertIn("1 new, 0 already kept, 0 skipped, 0 failed", self.out.getvalue())
+        self.assertIn(
+            "1 new, 0 already kept, 0 skipped, 0 pruned, 0 failed", self.out.getvalue()
+        )
         self.assertEqual(self.err.getvalue(), "")
+
+    def crashpad_dump(self) -> Path:
+        """A `.dmp` in an app's Crashpad `completed` folder under this test's home."""
+        folder = (
+            self.home / "Library" / "Application Support" / "App" / "Crashpad"
+        ) / "completed"
+        write_file(folder, "a.dmp", b"invented minidump")
+        return folder
+
+    def test_run_keeps_a_dump_from_a_discovered_crashpad_folder(self) -> None:
+        self.write_config()
+        self.crashpad_dump()
+        self.assertEqual(self.main("--mode", "run"), 0, self.err.getvalue())
+        self.assertIn("1 new,", self.out.getvalue())
+        self.assertEqual(len(list(self.archive.rglob("a.dmp"))), 1)
+
+    def test_run_with_discovery_off_leaves_crashpad_folders_alone(self) -> None:
+        self.write_config("discover_crashpad = false\n")
+        self.crashpad_dump()
+        self.assertEqual(self.main("--mode", "run"), 0, self.err.getvalue())
+        self.assertIn("0 new,", self.out.getvalue())
+        self.assertEqual(list(self.archive.rglob("a.dmp")), [])
 
     def test_run_without_a_config_names_the_install_step(self) -> None:
         self.assertEqual(self.main("--mode", "run"), 2)
@@ -127,7 +143,11 @@ class CliTest(unittest.TestCase):
         assert lock is not None
         with lock:
             self.assertEqual(self.main("--mode", "run"), 0)
-        self.assertIn("another run is in progress", self.out.getvalue())
+        # The holder takes a report only when it lists after this trigger: say both.
+        self.assertIn(
+            "another run is in progress; it or the next trigger takes these reports",
+            self.out.getvalue(),
+        )
 
     def test_a_failed_item_exits_1_and_names_it_on_stderr(self) -> None:
         self.write_config()
@@ -137,6 +157,15 @@ class CliTest(unittest.TestCase):
             self.assertEqual(self.main("--mode", "run"), 1)
         self.assertIn("1 failed", self.out.getvalue())
         self.assertIn("a.ips: PermissionError", self.err.getvalue())
+
+    def test_a_file_pruned_after_listing_exits_0_with_nothing_on_stderr(self) -> None:
+        self.write_config()
+        write_file(self.src, "a.ips", crash_ips())
+        gone = FileNotFoundError(2, "No such file or directory")
+        with mock.patch.object(ck_run, "_read_prefix", side_effect=gone):
+            self.assertEqual(self.main("--mode", "run"), 0)
+        self.assertIn("1 pruned, 0 failed", self.out.getvalue())
+        self.assertEqual(self.err.getvalue(), "")
 
     def test_an_unwritable_state_folder_is_one_line_and_exit_2(self) -> None:
         self.write_config()
@@ -170,11 +199,86 @@ class CliTest(unittest.TestCase):
         plist = plistlib.loads(kwargs["plist"])
         # The interpreter running install is baked in, and only existing sources watched.
         self.assertEqual(plist["ProgramArguments"][0], PYTHON)
-        self.assertEqual(plist["ProgramArguments"][1], str(_SCRIPT))
+        self.assertEqual(plist["ProgramArguments"][1], str(SCRIPT))
         self.assertEqual(plist["WatchPaths"], [str(self.src)])
+        # The injected fstab is absent, so nothing is routed.
+        self.assertNotIn("EnvironmentVariables", plist)
         self.assertTrue(self.archive.is_dir())
         self.assertTrue(self.state.is_dir())
         self.assertIn("installed local.crashkeep", self.out.getvalue())
+
+    def test_install_watches_a_discovered_crashpad_folder(self) -> None:
+        self.src.mkdir()
+        folder = self.crashpad_dump()
+        with mock.patch.object(launchd_agent, "install_agent") as install:
+            code = self.main("--mode", "install", "--archive", str(self.archive))
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        self.assertEqual(plist["WatchPaths"], [str(self.src), str(folder)])
+
+    # --- install through the signed launcher -----------------------------------------
+
+    def install_with(self, client: FakeClient) -> tuple[int, mock.MagicMock]:
+        """Install against a watchable source with *client* as the tree's launcher client."""
+        self.src.mkdir()
+        self.host = dataclasses.replace(self.host, launchctl=fake_launchctl)
+        with (
+            mock.patch.object(cw_launcher, "launcher_client", return_value=client),
+            mock.patch.object(cw_launcher, "_PLATFORM", "darwin"),
+            mock.patch.object(launchd_agent, "install_agent") as install,
+        ):
+            code = self.main("--mode", "install", "--archive", str(self.archive))
+        return code, install
+
+    def test_a_healthy_launcher_installs_the_launcher_form(self) -> None:
+        client = FakeClient(LAUNCHER)
+        code, install = self.install_with(client)
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        args = ck_agent.script_args(self.config, self.state)
+        self.assertEqual(
+            plist["ProgramArguments"],
+            [LAUNCHER, "--python", PYTHON, "--script", str(SCRIPT), "--", *args],
+        )
+        # locate went through launchd_agent's run seam, shaped as the client's.
+        self.assertEqual(client.calls, [(str(SCRIPT), args, PYTHON, f"0:{LAUNCHER}")])
+
+    def test_a_venv_install_registers_its_bin_python(self) -> None:
+        self.host = dataclasses.replace(self.host, prefix="/opt/venv")
+        code, install = self.install_with(FakeClient(LAUNCHER))
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        self.assertEqual(plist["ProgramArguments"][2], "/opt/venv/bin/python")
+
+    def test_no_launcher_answered_installs_the_direct_form(self) -> None:
+        code, install = self.install_with(FakeClient(None))
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        self.assertEqual(
+            plist["ProgramArguments"],
+            [PYTHON, str(SCRIPT), *ck_agent.script_args(self.config, self.state)],
+        )
+
+    def test_an_unhealthy_launcher_refuses_and_writes_nothing(self) -> None:
+        refusal = FakeClient.LauncherRefused("The launcher is present but not healthy")
+        code, install = self.install_with(FakeClient(refusal))
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            self.err.getvalue(), "ERROR: The launcher is present but not healthy\n"
+        )
+        install.assert_not_called()
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.archive.exists())
+        self.assertFalse(self.state.exists())
+
+    def test_the_real_host_hands_install_the_live_fstab(self) -> None:
+        # Construction only: nothing is installed, so no fstab is read.
+        self.assertEqual(crashkeep.real_host().fstab, ck_agent.LIVE_FSTAB)
+
+    def test_the_real_host_hands_install_this_process_s_prefixes(self) -> None:
+        host = crashkeep.real_host()
+        self.assertEqual(host.prefix, sys.prefix)
+        self.assertEqual(host.base_prefix, sys.base_prefix)
 
     def test_install_again_from_an_existing_config_needs_no_archive(self) -> None:
         self.write_config()

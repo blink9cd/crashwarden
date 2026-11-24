@@ -1,0 +1,5 @@
+/<build>/src/shift.c:12:20: runtime error: shift exponent 40 is too large for 32-bit type 'int'
+    #0 0x100003f00 in shift_bits /<build>/src/shift.c:12:20
+    #1 0x100003e80 in main /<build>/src/shift.c:20:10
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /<build>/src/shift.c:12:20 in

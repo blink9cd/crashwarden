@@ -1,0 +1,243 @@
+# crashsieve: the sweep page
+
+What crashsieve's sweep page shows and where it is written, and the waiting list beside it.
+The modes, options, exit codes, and privacy notes are in [crashsieve.md](crashsieve.md).
+
+## Sweep page
+
+`page` writes one static HTML page for reading the archive in a browser, and every alert run
+that sweeps and records rebuilds the same page after it notifies. Beside the page goes a
+second file, `waiting.json`, the waiting list for a client such as a menu-bar app to read
+([The waiting list](#the-waiting-list)). A run that cannot record
+leaves the page as it was: one that stops before its sweep (a held lock, a store or archive
+problem), and one whose record would be full, which sweeps but records only that problem.
+The alert run writes the default page and its waiting list while it holds the state folder's
+`alert.lock`, and `page` on the default target holds the same lock from its sweep through
+both writes, so the two never interleave and the waiting list is never newer than the page
+beside it. When an alert run holds the lock, `page` waits up to a minute for it, then exits
+2 writing nothing. A `--to` page is one the alert never writes, so it takes no lock. It is a
+local file: nothing serves it, it runs no
+script, and its content security policy lets it load nothing but its own style block and
+its favicon, an inline `data:` image.
+
+### What it shows
+
+- **A header** under crashwarden's mark, with the time it was built, prominent, and the
+  archive folders it swept. The mark is inline SVG in the text color, hidden from screen
+  readers; its geometry is `mark.json` in crashsieve's folder, the one source any other drawing
+  of the mark (a menu-bar app's, say) reads too, and `cs_page_mark`'s test fails when the
+  page and that file disagree. The tab's icon is the
+  same mark in its tile form, white on a rounded teal square, inline as a `data:` URI; that
+  teal is also the page's accent color, and a test holds the two to one value.
+  The header's band spans the window, but its contents sit in the same centered column
+  as the sidebar and list below, so the title lines up with them at any width.
+- **Health**: one row each for crashkeep, the alert agent, and devicepull, with a verdict
+  word (Healthy, Off, Needs a look, or Cannot judge) and the first line of that agent's
+  status. Off is an agent switched off on purpose, whose status exits 0: its row is a
+  neutral gray, never Healthy's green, and does not open. A row that needs a look or
+  cannot be judged opens to that whole line (up to 2,048 characters) and the
+  command that asks the agent again, `python <script> --mode status`, run in the agent's
+  own folder (`crashsieve.py` answers for the alert agent).
+  crashkeep and devicepull are asked through their own `--mode status`, with no shell, a
+  10-second timeout, and at most 64 KiB of output; a sibling that is not beside crashsieve
+  reads `not installed`. A sibling's status runs only when its script, the folder holding
+  it, and that folder's `src` folder when there is one (the sibling imports from it) are
+  owned by you and writable by neither group nor others; otherwise its row reads
+  Cannot judge, with a fixed reason such as `status script is not owned by you` or
+  `status script's folder is writable by others`. A sibling reads Off when its status
+  exits 0 with the line `<name>: off (switched off)`, the off summary every crashwarden
+  agent prints. The alert agent's row is judged in process, gathered exactly as its
+  `--mode status` gathers it: launchd's off switch while the plist is installed, the alert
+  record, launchd's loaded answer, and the installed daily time against the config's, so
+  the row and `--mode status` always give the same verdict and first line.
+- **Nine triage groups**, switched without script: *Needs triage* (signatures the
+  store does not know, open leads grown past their mark, and suspect bursts with any
+  unrecorded signature), then one group per verdict (*Investigating*, *Worth reporting*,
+  *Reported*, *Fixed upstream*, *Ours*, *Ignored*), then *Unreadable*, then *Simulated*:
+  the dumps an app wrote on purpose without crashing (Crashpad's `SimulateCrash`), newest
+  first, each as its process, time, and file with `written on purpose, not a crash`. A
+  simulated dump is in no signature and no burst, is never waiting, and never alerts.
+  Waiting's count is its signatures and bursts; a verdict group's is its entry rows;
+  Simulated's is its dumps, listed or not.
+- **OS sections.** Every group but Unreadable and Simulated lists its rows under one heading per OS
+  family, with how many rows it lists: macOS, iOS (an `os_version` of `iPhone OS`,
+  `iPadOS` or `iOS`), tvOS (or `Apple TVOS`, as real Apple TV reports spell it), watchOS
+  (or `Watch OS`), visionOS (or `xrOS`), then Other for any other or none, in that order. A signature's OS is its newest report's. Waiting's suspect bursts
+  follow under their own heading.
+- **A signature row** (Waiting) shows its size, a quiet source pill, the process, its
+  report count, its entry's label when it has one, and `launched by <process>` when the
+  newest report's responsible process is another one. Beneath that is the error line, then
+  the executable path and first and last seen times. It opens to its store entry's summary
+  and link, its next step, one sample stack (the newest report's first five frames with a
+  known symbol), and every listed report, with its time, source, file, termination and
+  frames, behind a nested "All N reports" toggle. A sanitizer report's row also shows its
+  sidecar's `producer`, `target` and `link`, each labeled and only when present; the link
+  is shown as text, never made a link, since the producer wrote it. Its next step is a
+  grown lead's growth since its entry last changed, or for an unrecorded signature the
+  *Not recorded yet* box: what recording does, the `record` command one option per line
+  with the store and the signature filled in and each other value a single-quoted
+  placeholder, and what each verdict means. The store is the one the page was built with
+  (the alert run's, or `page`'s `--store` or config store, made absolute), single-quoted so
+  any path pastes as one argument, a quote inside it included, and the command works with
+  no config naming a store. A page built with no store, or a store path over 1,024
+  characters or holding a character the page would spell out, shows the `'<store>'`
+  placeholder instead.
+- **A report's source** names the reader that read it: *Crash report* (`.ips`, or any file
+  read as one), *Hang report* (`.hang`), *Minidump* (`.dmp`) or *Sanitizer*, which reads
+  *Sanitizer · `<producer>`* when its sidecar names a producer, such as a fuzzer (the producer
+  is untrusted, so it is escaped, its control characters spelled out, and capped like any
+  report text). The summary's pill lists each distinct source
+  among all the signature's reports, newest report's first, joined by commas. Entry rows,
+  bursts, unreadable files and simulated dumps show no source.
+- **An entry row** (every verdict group) stands for one store entry's signatures on one OS,
+  so an entry seen on two OSes is a row in each. It shows the entry's label, its size (the
+  largest of those signatures'), the error line of its newest signature, its report and
+  signature counts and when it was last seen. It opens to the entry's summary and link,
+  that newest signature's sample stack, and its signatures, newest first: each one's size,
+  process, report count, exception and signal, and last seen. Entry rows sort by last seen,
+  newest first.
+- A store link is a link only when it is `http` or `https` and at most 256 characters long
+  as shown (with any invisible or blank character spelled out); any other is shown as
+  text. Every value wraps, so nothing on the page scrolls sideways.
+
+#### The error line
+
+`<exception> / <signal>`, then the most telling detail the newest report holds, the first
+of these that applies:
+
+1. the exception subtype, which on macOS states the fault address
+   (`KERN_INVALID_ADDRESS at 0x00006000041a2010`);
+2. `<sanitizer> stopped the process`, when a sanitizer runtime (an image named
+   `libclang_rt.asan`, `.ubsan`, `.tsan`, `.lsan` or `.msan`) is among the kept frames and
+   no abort message names a sanitizer: one built to abort ends through libc's `abort`, so
+   its only abort message is the generic `abort() called`;
+3. the first abort message (`asi`), such as a sanitizer's summary or
+   `memory corruption of free block`;
+4. `sent by itself`, when the crashed thread's top frame is `kill`, `__kill`,
+   `pthread_kill` or `__pthread_kill` and none of its kept frames is `abort` (or
+   `__abort`, `abort_with_payload`, `abort_with_reason`): a process that aborts also ends
+   in `__pthread_kill`, and its abort says more;
+5. `killed by the system`, for a SIGKILL.
+
+#### Size: how much a crash is worth a look
+
+Each signature's size comes from its newest report, by the first rule that holds, top
+down, and shows as a word (never a color alone) beside the error line that explains it. A
+*bad access* is a SIGSEGV or SIGBUS; an access exception with SIGKILL is a code-signing
+kill.
+
+A sanitizer report (`sanitizer-reports.md`) takes only the first three rows, and every
+other report skips them: crashsieve tells the two apart by which reader read the file,
+since a sanitizer report's every field is the crashed program's own text, which could name
+any exception or signal. Its tool is the `SUMMARY:` line's, shown as its termination.
+
+| Size | When |
+| --- | --- |
+| Large | a sanitizer report whose tool is exactly AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer |
+| Small | a sanitizer report whose tool is `libFuzzer` and whose kind is `timeout` or `out-of-memory`: a run stopped, not damage found |
+| Medium | any other sanitizer report |
+| Large | a bad access at an address of 0x1000 or above |
+| Large | an abort message naming AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer, or one of their runtimes among the kept frames |
+| Large | an abort message about a damaged heap (`corrupt`, `free block`, `double free`, `was not allocated`, `checksum for freed object`, any case) |
+| Large | EXC_BAD_INSTRUCTION, or SIGILL |
+| Medium | a bad access below 0x1000 (the null page), or at no stated address |
+| Medium | EXC_BREAKPOINT or SIGTRAP (an assertion, a Swift `fatalError`), or EXC_GUARD |
+| Medium | SIGABRT with an abort message |
+| Small | SIGKILL (jetsam, a watchdog, code signing) |
+| Small | a self-signal (as in the error line) |
+| Small | a hang |
+| Medium | anything else |
+
+### Where it is written
+
+By default `sweep.html` in the state folder, which is created private (`0700`). A state
+folder inside a git work tree is refused before it is made: at exit 2 in `page`, and as the
+run's `page not written` problem in `alert`. `--to` names another file, and is refused, at
+exit 2, when it is:
+
+- inside a git work tree, so a page cannot be committed by accident;
+- in a folder that does not exist (`page` creates no folders);
+- an existing path that is not a regular file, or a file that does not begin with the
+  page's own opening, so `--to` never replaces anything but an earlier page. The opening
+  is read without following a link or waiting on a pipe, so one swapped in after the type
+  check is refused at once too.
+
+The target is checked before the sweep and again just before the page replaces it, in one
+atomic step, so a target that changed meanwhile is refused too. The page is `0600` wherever
+it lands. `page` also refuses, at exit 2, a named store or an archive path that does not
+exist.
+
+### The waiting list
+
+`waiting.json` is written beside the page (in the state folder, or beside the `--to` file),
+from the same page model and at the same build time, and always after the page, so it is
+never newer than the page it summarizes:
+
+```json
+{
+  "format": 1,
+  "built": "2021-03-06T07:08:00+00:00",
+  "groups": {"waiting": 7, "investigating": 1, "worth": 1, "reported": 1,
+             "fixed": 1, "ours": 1, "ignored": 1, "unreadable": 1},
+  "waiting": [
+    {"signature": "0123456789ab", "process": "SampleApp", "reports": 4,
+     "grew_from": 2, "last": "2021-03-05T04:00:00+00:00"}
+  ]
+}
+```
+
+- `groups` holds every group's count but Simulated's, the page's own count, in the page's
+  order; a burst is counted under `waiting` but never listed.
+- `waiting` lists the newest 20 waiting signatures, newest first. `grew_from` is a grown
+  lead's report count at its mark, else `null`; `last` is the newest report's capture time
+  with its offset, or `null` when none parses.
+- `process` is shown and clipped as the page shows it (256 characters, hidden characters
+  spelled out), and the file is ASCII, so it holds nothing the page would have hidden.
+- The whole file is at most 64 KiB: past it, rows go from the end until it fits.
+- It is `0600` and replaced atomically, like the page. It is refused (in `page` before the
+  sweep, at exit 2; in `alert` before the page is built, as the `page not written`
+  problem) when it is a link or not a regular file, or a file that does not begin as an
+  earlier `waiting.json` or is over 64 KiB; it is read without blocking, so a pipe put in
+  its place is refused rather than waited on; with `--to` it is checked again just before its swap. A list
+  that cannot be written leaves the page already written, and is reported the same way.
+  `page` prints both paths.
+
+`samples/page/expected/waiting.json` is the list for the sample reports.
+
+### When the alert run cannot write it
+
+The alert run writes the page after notifying, so a page that cannot be written never stops
+an alert. When the run has no other problem, the failure becomes its problem, and `status`
+reports it as `page not written: <reason>`, one line of at most 255 characters; a run that
+also failed to notify keeps that problem instead. A record that would pass its size bound
+with the problem is written without it, so a page problem never costs the record; `alert`
+still reports it and exits 1.
+
+### Caps
+
+Every shown value is capped, with a visible truncation mark: 256 characters for a field,
+512 for a frame, 255 for a status line, and 2,048 for an opened health row's line. Each
+signature lists its newest 20 reports and then `and N earlier`; Unreadable lists at most
+200 files, Simulated its newest 200 dumps, Waiting its newest 200 signatures and bursts, and every other group its newest
+200 entry rows, then `and N more`; an entry row lists at most 20 of its signatures, and a
+burst row 20 of its signatures, then `and N more`. The whole page is capped at 4 MiB, a
+hard bound: past it, report details (each signature's reports and sample stack, each entry
+row's stack and signature list, Unreadable's files, Simulated's dumps) are dropped group by
+group, Simulated first and Ignored next, and each group that lost some says so; a group
+whose files or dumps went says `N files not shown`. If that is not enough, rows go too, oldest first in the same order,
+each group counting the rows it does not show and the page saying rows were left out; the
+rows of Needs triage go only when no other group has one left. The session line and
+`--mode sweep` still list every finding.
+
+### It holds unscrubbed report data
+
+The page shows report fields as crashsieve read them, before any scrubbing: process names,
+paths, and frames. Keep it local, and do not attach or publish it; it is for reading on this
+machine. Every untrusted value is escaped, with control, format, bidirectional, unassigned,
+and invisible or blank characters (every space but the ASCII one among them) spelled out as
+visible escapes, and so is every combining mark after the third in a row, so a hostile report
+name cannot change what the page shows around it. A store entry's label and summary are
+Markdown, so their paired `` ` `` spans show as code and their paired `**` spans (outside
+code) as bold; each piece is escaped on its own, an unpaired mark stays literal, and no
+other Markdown is read. To review the page's look in a browser or a page tester, use the goldens in
+`samples/page/expected`, never a real page.

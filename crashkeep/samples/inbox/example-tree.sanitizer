@@ -1,0 +1,7 @@
+==7==ERROR: AddressSanitizer: stack-overflow on address 0x00016f603ff8 (pc 0x000100004a10 bp 0x00016f604010 sp 0x00016f604000 T0)
+    #0 0x100004a10 in tree_walk /<build>/src/tree.c:40:3
+    #1 0x100004a64 in tree_walk /<build>/src/tree.c:44:12
+    #2 0x100004a64 in tree_walk /<build>/src/tree.c:44:12
+
+SUMMARY: AddressSanitizer: stack-overflow /<build>/src/tree.c:40:3 in tree_walk
+==7==ABORTING

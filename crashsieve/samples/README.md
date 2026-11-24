@@ -1,7 +1,8 @@
 # crashsieve samples
 
-Invented inputs for checking crashsieve by hand. Every report here was generated from the
-test suite's invented fixtures (`tests/_cs_fixtures.py`); none is a real crash report.
+Invented inputs for checking crashsieve by hand. Every report in `reports/` was generated
+from the test suite's invented fixtures (`tests/_cs_fixtures.py`), and the sanitizer reports
+were written by hand (below); none is a real crash report.
 
 | File | What it is |
 | --- | --- |
@@ -51,4 +52,68 @@ nothing new. Its record goes into `out-state/`, which is ignored:
 python crashsieve.py --mode alert --path samples/reports --store samples/signatures.toml --state samples/out-state
 ```
 
-Compare the output with `expected.md`, then delete `out-ledger.md` and the `out-state` folder.
+The one committed minidump is the sweep page's simulated sample (below). To check a sweep of
+dumps, write two from the test suite's invented layout (`tests/_cs_dump_fixtures.py`) into the ignored `out-dumps` folder, one a real crash and one
+simulated, and sweep them:
+
+```bash
+mkdir -p samples/out-dumps
+python -c "import sys; sys.path[:0]=['src','tests']; from _cs_dump_fixtures import dump_bytes; from cs_minidump import SIMULATED_CODE; open(sys.argv[1],'wb').write(dump_bytes()); open(sys.argv[2],'wb').write(dump_bytes(code=SIMULATED_CODE))" samples/out-dumps/sample.dmp samples/out-dumps/simulated.dmp
+python crashsieve.py --mode sweep --path samples/out-dumps
+```
+
+Compare the output with `expected.md`, then delete `out-ledger.md`, the `out-state` folder,
+and the `out-dumps` folder.
+
+## Sanitizer reports
+
+`sanitizer/` holds the test vectors for the sanitizer report contract,
+[`../sanitizer-reports.md`](../sanitizer-reports.md): invented AddressSanitizer,
+UndefinedBehaviorSanitizer and libFuzzer reports, a few with sidecars, and `vectors.md`, which
+states each one's expected program, kind, frames and signature, or the reason it is refused.
+Any implementation of the rule must agree with every row there.
+
+crashsieve reads one of them, with its sidecar, as a row; the detail view shows every field
+the row holds, the sidecar's `producer`, `target`, and `link` among them:
+
+```bash
+python crashsieve.py --mode sweep --path samples/sanitizer/sidecar-program.sanitizer --signature a27fdd1f5f79
+```
+
+## The sweep page
+
+`page/` holds the sweep page's invented inputs and the golden pages rendered from them.
+Every name, path and build in it is made up, under `/opt/sample`.
+
+| File | What it is |
+| --- | --- |
+| `page/reports/` | Reports covering every group: two `samplecrash` signatures from one build two minutes apart (a suspect burst, launched by `sampleterm`, one with a fault address and one with an abort message), four `samplelead` reports (an open lead grown past its mark), one report for each other verdict and three each for `sampleours` and `sampleignored`, two more `sampleours` signatures (a SIGKILL on iOS and a self-signal), a hang report, `broken.ips` (unreadable), a process name past the 256-character cap, one holding `<`, `"` and U+202E, the last written as a JSON escape so the file stays ASCII, and `Sample-2021-03-04-130000.dmp`, a simulated minidump of the invented `/Applications/Sample.app`, written by `tests/_cs_dump_fixtures.py`'s `dump_bytes` with `cs_minidump.SIMULATED_CODE` (the Simulated group). Most are on macOS, the `sampleignored` reports and one `sampleours` on iOS, and the hostile one states no OS; between them they cover every size, a sanitizer and a heap-corruption message |
+| `page/signatures.toml` | One entry per verdict, the `ours` one covering three signatures on two OSes; the `filed` and `fixed-upstream` entries link over https, the `candidate` one through a `file:` link, which the page shows as text |
+| `page/alerts.json` | An alert record holding only the `samplelead` lead's mark, at 2 reports |
+| `page/expected/all-groups.html` | The page for those inputs, with a health row of each verdict |
+| `page/expected/empty.html` | The page for no reports, with devicepull `not installed` |
+| `page/expected/capped.html` | The same inputs with two reports per signature, and a byte cap that drops Simulated's dumps and Ignored's and Ours' report details (their stacks and signature lists) |
+| `page/expected/waiting.json` | The waiting list for the all-groups inputs, built from the same model and build time as `all-groups.html` |
+
+`tests/test_cs_page_golden.py` renders each case with a fixed build time
+(`2021-03-06 07:08 +0000`), the relative archive `samples/page/reports`, and fixed health
+rows, and compares it with its golden byte for byte. After a deliberate change to the page,
+regenerate the goldens by hand with `CRASHSIEVE_REGOLD=1` set, then read each one before
+committing it:
+
+```bash
+CRASHSIEVE_REGOLD=1 python -m unittest test_crashsieve
+```
+
+To see the page for the sample inputs, write it to a file outside any git work tree (`page`
+refuses a target inside one) and open it in a browser. Its file paths are absolute, and its
+build time and health rows are this machine's, so it differs from the golden there. `page`
+also writes `waiting.json` beside the page file, so the chosen folder must not hold an
+unrelated `waiting.json` (one is refused, at exit 2):
+
+```bash
+python crashsieve.py --mode page --path samples/page/reports --store samples/page/signatures.toml --state samples/page --to "<page-file>"
+```
+
+The goldens are the only pages a browser test or Lighthouse is ever pointed at: a real
+sweep page holds unscrubbed report data.

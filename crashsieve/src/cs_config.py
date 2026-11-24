@@ -2,7 +2,9 @@
 
 The config holds three optional paths: `store` (the known-signature file), `ledger` (the
 markdown ledger) and `evidence_root`. `~/` is under the home folder; any other relative path
-is relative to the config file's own folder. Command-line options override every key.
+is relative to the config file's own folder. Command-line options override every key. It
+may also hold `daily_at`, the alert agent's daily time as `"HH:MM"`, which install bakes
+into the agent; a changed value takes effect only once the agent is reinstalled.
 It also names crashsieve's state folder and crashkeep's run record, the file the alert agent
 watches.
 """
@@ -11,12 +13,22 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+# The caller puts the shared libraries on sys.path first, through cs_libs.install.
+import launchd_agent
 
 SUITE = "crashwarden"
 CONFIG_NAME = "crashsieve.toml"
+#: The three path keys, in SieveConfig's field order.
 _KEYS = ("store", "ledger", "evidence_root")
+#: The alert agent's daily time, the one key that is not a path.
+_DAILY_AT = "daily_at"
+_ALL_KEYS = (*_KEYS, _DAILY_AT)
+#: The alert agent's daily backstop when the config names none, a little after crashkeep's
+#: own daily run so it sweeps that run's copies.
+DEFAULT_DAILY_AT = {"Hour": 12, "Minute": 15}
 #: No file system path can hold this; TOML lets it in through a `\u0000` escape.
 _NUL = "\x00"
 
@@ -27,11 +39,13 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class SieveConfig:
-    """The paths crashsieve's config may set; None when unset."""
+    """The paths crashsieve's config may set, None when unset, and the agent's daily time."""
 
     store: Path | None
     ledger: Path | None
     evidence_root: Path | None
+    #: The alert agent's daily time, as launchd's `StartCalendarInterval` takes it.
+    daily_at: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DAILY_AT))
 
 
 def default_config_path(env: Mapping[str, str], home: Path) -> Path:
@@ -78,21 +92,37 @@ def _optional_path(
     return resolve(value, home=home, base=base)
 
 
+def _daily_at(data: dict[str, object]) -> dict[str, int]:
+    """The `daily_at` time as a calendar interval, or the default when it is absent.
+
+    :raises ConfigError: not an `"HH:MM"` string on a 24-hour clock.
+    """
+    value = data.get(_DAILY_AT)
+    if value is None:
+        return dict(DEFAULT_DAILY_AT)
+    if not isinstance(value, str):
+        raise ConfigError(f'`{_DAILY_AT}` must be an "HH:MM" string')
+    try:
+        return launchd_agent.parse_daily_at(value)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
 # fuzz-target
 def parse_sieve_config(text: str, *, home: Path, base: Path) -> SieveConfig:
     """Parse config text; relative paths resolve against `base`.
 
-    :raises ConfigError: not TOML, an unknown key, or a key that is not a non-empty string
-        or holds a NUL.
+    :raises ConfigError: not TOML, an unknown key, a path key that is not a non-empty
+        string or holds a NUL, or a `daily_at` that is not `"HH:MM"`.
     """
     data = _load_toml(text)
-    unknown = sorted(set(data) - set(_KEYS))
+    unknown = sorted(set(data) - set(_ALL_KEYS))
     if unknown:
         raise ConfigError(f"unknown key(s): {', '.join(unknown)}")
     store, ledger, evidence = (
         _optional_path(data, key, home=home, base=base) for key in _KEYS
     )
-    return SieveConfig(store, ledger, evidence)
+    return SieveConfig(store, ledger, evidence, _daily_at(data))
 
 
 def load_sieve_config(path: Path, *, home: Path, required: bool) -> SieveConfig:
@@ -114,7 +144,7 @@ def load_sieve_config(path: Path, *, home: Path, required: bool) -> SieveConfig:
 def crashkeep_archive(env: Mapping[str, str], home: Path) -> Path | None:
     """The archive folder named in crashkeep's config, or None when there is no usable one.
 
-    Read directly, not through crashkeep's code: the two tools join the suite separately, and
+    Read directly, not through crashkeep's code, so crashsieve imports nothing of crashkeep's;
     only the `archive` key is needed. `~/` is under the home folder, and a relative path is
     under the config file's own folder.
     """

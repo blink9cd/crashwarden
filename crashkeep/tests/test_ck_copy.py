@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import ck_copy
 from _ck_fixtures import crash_ips, write_file
@@ -122,8 +123,40 @@ class ArchiveOneTest(unittest.TestCase):
         self.assertFalse((self.month / "a.ips").exists())
         self.assertEqual(source.read_bytes(), crash_ips())
 
-    def test_a_vanished_source_fails_that_item_only(self) -> None:
+    def test_a_vanished_source_is_pruned_not_failed(self) -> None:
+        # macOS prunes old reports on its own schedule; one listed and then gone is no
+        # failure of ours, and nothing is written for it.
         result = ck_copy.archive_one(self.src / "gone.ips", self.archive)
+        self.assertEqual(result.outcome, ck_copy.PRUNED)
+        self.assertFalse(self.archive.exists())
+
+    def test_a_source_vanishing_after_its_read_is_still_kept_whole(self) -> None:
+        # The copy is written from the bytes already read, through a staging file renamed
+        # into place, so a source pruned mid-copy leaves no partial or stray file.
+        source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
+        real = ck_copy.atomic_write.read_bytes_nofollow
+
+        def read_then_prune(path: Path, *, max_bytes: int) -> object:
+            read = real(path, max_bytes=max_bytes)
+            path.unlink()
+            return read
+
+        with mock.patch.object(
+            ck_copy.atomic_write, "read_bytes_nofollow", side_effect=read_then_prune
+        ):
+            result = ck_copy.archive_one(source, self.archive)
+        self.assertEqual(result.outcome, ck_copy.COPIED)
+        self.assertEqual([p.name for p in self.month.iterdir()], ["a.ips"])
+        self.assertEqual((self.month / "a.ips").read_bytes(), crash_ips())
+
+    def test_a_copy_vanishing_from_the_archive_is_a_failure_not_a_prune(self) -> None:
+        # Only the source going missing is a prune; a missing copy of ours is a failure.
+        source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
+
+        def gone(path: Path) -> str:
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+
+        result = ck_copy.archive_one(source, self.archive, read_back=gone)
         self.assertEqual(result.outcome, ck_copy.FAILED)
         self.assertIn("FileNotFoundError", result.detail)
 
@@ -170,6 +203,20 @@ class ArchiveOneTest(unittest.TestCase):
         self.assertEqual(
             sorted(p.name for p in self.month.iterdir()), ["a.1.ips", "a.ips"]
         )
+
+    def test_a_modification_time_no_calendar_holds_fails_the_item(self) -> None:
+        # A volume other than APFS can carry a time past year 9999 (OverflowError) or one
+        # that is not a number (ValueError); either fails this item, never the run.
+        source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
+        read = ck_copy.atomic_write.read_bytes_nofollow(source, max_bytes=1 << 20)
+        for mtime, error in ((1e20, "OverflowError"), (float("nan"), "ValueError")):
+            with self.subTest(error=error):
+                fields = list(read.status)
+                fields[stat.ST_MTIME] = mtime
+                odd = read._replace(status=os.stat_result(fields))
+                got = ck_copy.keep_read(source, self.archive, odd)
+                self.assertEqual(ck_copy.FAILED, got.outcome)
+                self.assertTrue(got.detail.startswith(f"{error}: "), got.detail)
 
     def test_file_digest_is_the_sha256_of_the_bytes(self) -> None:
         source = write_file(self.src, "a.ips", b"abc")

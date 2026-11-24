@@ -1,0 +1,7 @@
+==9191==ERROR: AddressSanitizer: global-buffer-overflow on address 0x000100008030 at pc 0x000100003f10 bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 4 at 0x000100008030 thread T0
+    #0 0x100003f10 in calc_Δ /<build>/src/delta.c:14:9
+    #1 0x100003e20 in glyph_𝔸 /<build>/src/delta.c:30:12
+    #2 0x100003d30 in main /<build>/src/delta.c:41:3
+
+SUMMARY: AddressSanitizer: global-buffer-overflow /<build>/src/delta.c:14:9 in calc_Δ

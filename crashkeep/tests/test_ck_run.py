@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -54,6 +56,47 @@ class RunTest(unittest.TestCase):
         self.assertEqual(record.unreadable, ())  # a missing source is silently empty
         self.assertEqual(record.finished, "2021-03-04T05:06:07+00:00")
         self.assertEqual(ck_state.read_last_run(self.state).record, record)
+
+    def test_a_minidump_is_kept_by_name_beside_a_crash(self) -> None:
+        # Mid-month at noon, so the month folder is March in every time zone.
+        march = datetime(2021, 3, 15, 12, tzinfo=timezone.utc).timestamp()
+        write_file(self.src, "a.dmp", b"invented minidump", mtime=march)
+        write_file(self.src, "b.ips", crash_ips())
+        write_file(self.src, "c.txt", b"notes")
+        record = self.run_once()
+        assert record is not None
+        self.assertEqual((record.copied, record.skipped, record.failed), (2, 1, 0))
+        kept = self.config.archive / "2021-03" / "a.dmp"
+        self.assertEqual(kept.read_bytes(), b"invented minidump")
+        self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
+
+    @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
+    def test_a_discovered_source_keeps_only_minidumps(self) -> None:
+        found = self.root / "found"
+        self.config = Config(
+            self.root / "archive",
+            (self.src, found),
+            500,
+            discovered=(found,),
+        )
+        # Firefox's `.extra` sidecar can hold URLs: from a discovered folder it is never kept.
+        for folder, dump, extra, crash in (
+            (found, "a.dmp", "a.extra", "b.ips"),
+            (self.src, "c.dmp", "c.extra", "d.ips"),
+        ):
+            write_file(folder, dump, b"invented minidump")
+            write_file(folder, extra, b"invented sidecar")
+            write_file(folder, crash, crash_ips())
+        write_file(found, "e.hang", b"hang")
+        # Unreadable: a skip, not a failure, proves it is skipped without being opened.
+        unread = found / "b.ips"
+        unread.chmod(0)
+        self.addCleanup(unread.chmod, 0o600)
+        record = self.run_once()
+        assert record is not None
+        self.assertEqual((record.copied, record.skipped, record.failed), (3, 4, 0))
+        kept = sorted(path.name for path in self.config.archive.rglob("*.*"))
+        self.assertEqual(kept, ["a.dmp", "c.dmp", "d.ips"])
 
     def test_a_report_deleted_from_its_source_stays_in_the_archive(self) -> None:
         # The motivating case: macOS pruned the report after crashkeep had kept it.
@@ -191,7 +234,7 @@ class RunTest(unittest.TestCase):
     def test_a_pipe_swapped_in_before_the_prefix_read_is_refused_at_once(
         self,
     ) -> None:
-        # A blocking open of a pipe with no writer would wait for ever. Skipped in the
+        # A blocking open of a pipe with no writer would wait forever. Skipped in the
         # body, not by decorator, so mypy narrows past the platform test.
         if sys.platform == "win32":
             self.skipTest("Windows has no named pipes in the file system")
@@ -201,12 +244,93 @@ class RunTest(unittest.TestCase):
             ck_run._verdict(self.src / "a.ips")
         self.assertIn("not a regular file", str(caught.exception))
 
+    def listing_then_prune(self, *names: str) -> mock._patch[mock.MagicMock]:
+        """Patch the listing to delete `names` from the source just after listing them.
+
+        This is the race macOS runs: it prunes old reports on its own schedule, so a file
+        listed at the start of a run can be gone by the time it is read.
+        """
+        real = ck_run.list_sources
+
+        def list_then_delete(sources: tuple[Path, ...]) -> ck_run.Listing:
+            listing = real(sources)
+            for name in names:
+                (self.src / name).unlink()
+            return listing
+
+        return mock.patch.object(ck_run, "list_sources", side_effect=list_then_delete)
+
+    def assert_pruned_not_failed(self, record: ck_state.RunRecord | None) -> None:
+        """`record` counts one pruned file, and no failure line or failed count."""
+        assert record is not None
+        self.assertEqual((record.pruned, record.failed, record.failures), (1, 0, ()))
+        self.assertEqual(ck_state.read_last_run(self.state).record, record)
+
+    def test_a_file_pruned_before_its_prefix_read_is_pruned_not_failed(self) -> None:
+        # The live case: two JetsamEvent .ips files listed, then pruned by macOS.
+        write_file(self.src, "JetsamEvent-1.ips", crash_ips(bug_type="298"))
+        with self.listing_then_prune("JetsamEvent-1.ips"):
+            record = self.run_once()
+        self.assert_pruned_not_failed(record)
+
+    def test_a_file_pruned_before_its_copy_is_pruned_not_failed(self) -> None:
+        # A .hang is decided by its name, so the copy's read is the first to find it gone.
+        write_file(self.src, "a.hang", b"hang")
+        with self.listing_then_prune("a.hang"):
+            record = self.run_once()
+        self.assert_pruned_not_failed(record)
+        self.assertFalse(self.config.archive.exists())
+
+    def test_a_crash_pruned_between_its_prefix_read_and_its_copy_is_pruned(
+        self,
+    ) -> None:
+        source = write_file(self.src, "a.ips", crash_ips())
+        real = ck_run._read_prefix
+
+        def read_then_prune(path: Path) -> bytes:
+            prefix = real(path)
+            source.unlink()
+            return prefix
+
+        with mock.patch.object(ck_run, "_read_prefix", side_effect=read_then_prune):
+            record = self.run_once()
+        self.assert_pruned_not_failed(record)
+
+    def test_another_read_error_is_still_a_failure_not_a_prune(self) -> None:
+        write_file(self.src, "a.ips", crash_ips())
+        refused = PermissionError(13, "Permission denied")
+        with mock.patch.object(ck_run, "_read_prefix", side_effect=refused):
+            record = self.run_once()
+        assert record is not None
+        self.assertEqual((record.pruned, record.failed), (0, 1))
+
     def test_symlinks_and_folders_in_a_source_are_ignored(self) -> None:
         write_file(self.src, "a.ips", crash_ips())
         (self.src / "sub").mkdir()
         (self.src / "link.ips").symlink_to(self.src / "a.ips")
         listing = ck_run.list_sources((self.src,))
         self.assertEqual([p.name for p in listing.files], ["a.ips"])
+
+    def test_the_discovered_and_unlisted_names_go_into_the_record_unchanged(
+        self,
+    ) -> None:
+        config = replace(
+            self.config,
+            discovered_names=("App/Crashpad/completed",),
+            unlisted_names=("Locked App",),
+        )
+        record = ck_run.archive_all(config, now=lambda: NOW)
+        self.assertEqual(
+            (("App/Crashpad/completed",), ("Locked App",)),
+            (record.discovered, record.unlisted),
+        )
+
+    def test_the_names_kept_are_capped(self) -> None:
+        many = tuple(f"A{n}/Crashpad/completed" for n in range(250))
+        config = replace(self.config, discovered_names=many, unlisted_names=many)
+        record = ck_run.archive_all(config, now=lambda: NOW)
+        cap = ck_state.MAX_DISCOVERY_KEPT
+        self.assertEqual((many[:cap], many[:cap]), (record.discovered, record.unlisted))
 
 
 if __name__ == "__main__":

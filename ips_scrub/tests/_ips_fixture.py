@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -213,3 +214,50 @@ def write_ips(path: Path, text: str | None = None) -> Path:
         ips_text() if text is None else text, encoding="utf-8", newline="\n"
     )
     return path
+
+
+#: How long a separator run the start-of-run probes put before each path: any length
+#: shows the property, and a short run keeps an unanchored pattern's cost trivial.
+PROBE_RUN = 64
+#: A separator (plain, JSON-escaped, escaped twice) and a home or temp path written with
+#: it: behind a run of that separator, the path patterns match from the run's first
+#: character, and from nowhere later inside the run.
+RUN_PROBES = (
+    ("/", "Users/" + "x9/q"),
+    ("\\/", "Users\\/" + "x9"),
+    ("\\\\/", "home\\\\/" + "x9"),
+    ("/", "var/" + "folders/zz/x"),
+    ("\\/", "private\\/var\\/" + "folders\\/zz"),
+)
+
+
+def probe_texts() -> list[str]:
+    """Each probe path behind a :data:`PROBE_RUN`-long run of its separator."""
+    return [sep * PROBE_RUN + path for sep, path in RUN_PROBES]
+
+
+def mid_run_starts(pattern: re.Pattern[str], text: str) -> list[int]:
+    """The positions inside *text*'s leading separator run where *pattern* matches.
+
+    Every position after the run's first character is tried, the halves of an escaped
+    separator included. A pattern that may begin there scans the rest of the run from
+    each of them, which is quadratic in the run's length; the anchored path patterns
+    refuse every one, which is what keeps a hostile run linear.
+    """
+    run_end = len(text) - len(text.lstrip("\\/"))
+    return [pos for pos in range(1, run_end) if pattern.match(text, pos)]
+
+
+def unanchored(patterns: tuple[re.Pattern[str], ...]) -> list[str]:
+    """Each probe text one of *patterns* matches from inside its separator run.
+
+    Empty when every pattern is anchored to a run's start. A suite asserts this before it
+    feeds a megabyte-long run to the patterns, so losing the anchor fails in
+    milliseconds rather than hanging the suite for hours.
+    """
+    return [
+        text
+        for text in probe_texts()
+        for pattern in patterns
+        if mid_run_starts(pattern, text)
+    ]

@@ -21,6 +21,9 @@ import cs_alert  # noqa: E402 - needs the library path installed above
 import cs_alert_record  # noqa: E402 - as above
 import cs_alert_run  # noqa: E402 - as above
 import cs_notify  # noqa: E402 - as above
+import cs_page_build  # noqa: E402 - as above
+import cs_store  # noqa: E402 - as above
+import cs_sweep  # noqa: E402 - as above
 import run_lock  # noqa: E402 - as above
 from _cs_alert_fixtures import (  # noqa: E402 - as above
     FakeNotifier,
@@ -250,6 +253,228 @@ class RunAlertTest(unittest.TestCase):
         write_store(self.store, entry("known", "ours", [first]))
         self.run_alert()
         self.assertNotIn(first, self.record().record.signatures)
+
+
+class FakePage:
+    """A page writer that records each call and answers `problem` ("" means written).
+
+    It also records how many notifications `notifier` had shown at each call, which pins
+    the page to after the notification.
+    """
+
+    def __init__(self, notifier: FakeNotifier, problem: str = "") -> None:
+        """Answer `problem` to every call, watching `notifier`."""
+        self.notifier = notifier
+        self.problem = problem
+        self.calls: list[
+            tuple[cs_sweep.Sweep, cs_store.Store, cs_alert_record.AlertRecord]
+        ] = []
+        self.shown_at_call: list[int] = []
+
+    def __call__(
+        self,
+        result: cs_sweep.Sweep,
+        store: cs_store.Store,
+        record: cs_alert_record.AlertRecord,
+    ) -> str:
+        """Record the call and answer."""
+        self.calls.append((result, store, record))
+        self.shown_at_call.append(len(self.notifier.shown))
+        return self.problem
+
+
+_PAGE_PROBLEM = f"{cs_page_build.PAGE_FAILED}: an invented refusal"
+#: The digits in one signature ID.
+_SIGNATURE_DIGITS = 12
+
+
+class RunAlertPageTest(unittest.TestCase):
+    """run_alert with a page writer: one call per sweep, after the notification."""
+
+    def setUp(self) -> None:
+        """Invent the burst layout, an empty store and a state folder path."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.reports = self.root / "reports"
+        write_burst(self.reports)
+        self.store = self.root / "signatures.toml"
+        write_store(self.store)
+        self.state = self.root / "state"
+        self.notifier = FakeNotifier()
+        self.now = NOW
+
+    def record(self) -> cs_alert_record.RecordRead:
+        """The record as the next run would read it."""
+        return cs_alert_record.read_alert_record(self.state)
+
+    def run_with(
+        self, page: FakePage, archive: Path | None = None
+    ) -> cs_alert_run.AlertOutcome:
+        """One run over `archive` (the invented reports by default), writing through `page`."""
+        request = cs_alert_run.AlertRequest(
+            archive=(self.reports if archive is None else archive,),
+            store=self.store,
+            state=self.state,
+            window=timedelta(minutes=10),
+        )
+        return cs_alert_run.run_alert(
+            request, now=lambda: self.now, notify=self.notifier, page=page
+        )
+
+    def assert_one_call(self, page: FakePage, folder: Path) -> None:
+        """`page` was called once, with the sweep of `folder`, the store and the record."""
+        self.assertEqual(len(page.calls), 1)
+        result, store, record = page.calls[0]
+        swept = cs_sweep.sweep([folder], since=None, window=timedelta(minutes=10))
+        self.assertEqual(result, swept)
+        self.assertEqual(store, cs_store.load_store(self.store))
+        on_disk = self.record().record
+        self.assertEqual(record, replace(on_disk, problem=record.problem))
+
+    def test_a_quiet_run_writes_the_page_with_its_record(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        page = FakePage(self.notifier)
+        outcome = self.run_with(page, empty)
+        self.assertEqual(outcome, cs_alert_run.AlertOutcome())
+        self.assert_one_call(page, empty)
+        self.assertEqual(page.calls[0][2], self.record().record)
+
+    def test_a_quiet_run_records_a_page_problem(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        page = FakePage(self.notifier, _PAGE_PROBLEM)
+        outcome = self.run_with(page, empty)
+        self.assertEqual(outcome.problem, _PAGE_PROBLEM)
+        self.assert_one_call(page, empty)
+        self.assertEqual(page.calls[0][2].problem, "")
+        self.assertEqual(self.record().record.problem, _PAGE_PROBLEM)
+        self.assertEqual(self.notifier.shown, [])
+
+    def test_a_notified_run_writes_the_page_with_its_record(self) -> None:
+        page = FakePage(self.notifier)
+        outcome = self.run_with(page)
+        self.assertEqual((len(outcome.findings), outcome.problem), (3, ""))
+        self.assert_one_call(page, self.reports)
+        self.assertEqual(page.calls[0][2], self.record().record)
+        self.assertEqual(len(page.calls[0][2].signatures), 2)
+
+    def test_a_page_problem_never_costs_the_notification(self) -> None:
+        page = FakePage(self.notifier, _PAGE_PROBLEM)
+        outcome = self.run_with(page)
+        self.assertEqual(page.shown_at_call, [1])
+        self.assertEqual(len(self.notifier.shown), 1)
+        self.assertEqual(len(outcome.findings), 3)
+        self.assertEqual(outcome.problem, _PAGE_PROBLEM)
+        self.assert_one_call(page, self.reports)
+        read = self.record().record
+        self.assertEqual(read.problem, _PAGE_PROBLEM)
+        # Announced, so the next run does not announce these again.
+        self.assertEqual(len(read.signatures), 2)
+        self.run_with(FakePage(self.notifier))
+        self.assertEqual(len(self.notifier.shown), 1)
+
+    def test_a_failed_notification_writes_the_page_with_its_record(self) -> None:
+        self.notifier.ok = False
+        page = FakePage(self.notifier)
+        outcome = self.run_with(page)
+        self.assertEqual(outcome.problem, cs_alert_run.NOTIFY_FAILED)
+        self.assert_one_call(page, self.reports)
+        self.assertEqual(page.calls[0][2], self.record().record)
+
+    def test_a_failed_notification_keeps_its_own_problem(self) -> None:
+        self.notifier.ok = False
+        page = FakePage(self.notifier, _PAGE_PROBLEM)
+        outcome = self.run_with(page)
+        self.assertEqual(outcome.problem, cs_alert_run.NOTIFY_FAILED)
+        self.assert_one_call(page, self.reports)
+        self.assertEqual(self.record().record.problem, cs_alert_run.NOTIFY_FAILED)
+        # A page problem sends no failure notification: only the one attempt was made.
+        self.assertEqual(len(self.notifier.shown), 1)
+
+    def test_the_reason_prefix_is_owned_by_the_page_writer(self) -> None:
+        self.assertEqual(cs_page_build.PAGE_FAILED, "page not written")
+        self.assertFalse(hasattr(cs_alert_run, "PAGE_FAILED"))
+
+    def test_a_page_problem_never_costs_a_nearly_full_record(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        real = cs_alert.decide
+
+        def decide(*args: Any, **kwargs: Any) -> cs_alert.Decision:
+            decision = real(*args, **kwargs)
+            return replace(decision, record=_nearly_full(decision.record, self.now))
+
+        page = FakePage(self.notifier, _PAGE_PROBLEM)
+        with mock.patch.object(cs_alert, "decide", decide):
+            outcome = self.run_with(page, empty)
+        read = self.record()
+        self.assertEqual(read.state, cs_alert_record.READ_OK)
+        # Written without the page problem, which would have pushed it past its bound.
+        self.assertEqual(read.record.problem, "")
+        self.assertGreater(len(read.record.signatures), 0)
+        # The run still reports the page problem, so `alert` says it and exits 1.
+        self.assertEqual(outcome.problem, _PAGE_PROBLEM)
+
+    def test_a_missing_store_writes_no_page(self) -> None:
+        self.store.unlink()
+        page = FakePage(self.notifier)
+        outcome = self.run_with(page)
+        self.assertIn(str(self.store), outcome.problem)
+        self.assertEqual(page.calls, [])
+
+    def test_a_missing_archive_writes_no_page(self) -> None:
+        page = FakePage(self.notifier)
+        outcome = self.run_with(page, self.root / "gone")
+        self.assertIn(str(self.root / "gone"), outcome.problem)
+        self.assertEqual(page.calls, [])
+
+    def test_a_record_too_big_writes_no_page(self) -> None:
+        real = cs_alert.decide
+        many = frozenset(f"{n:012x}" for n in range(80_000))
+
+        def decide(*args: Any, **kwargs: Any) -> cs_alert.Decision:
+            decision = real(*args, **kwargs)
+            return replace(decision, record=replace(decision.record, signatures=many))
+
+        page = FakePage(self.notifier)
+        with mock.patch.object(cs_alert, "decide", decide):
+            self.run_with(page)
+        self.assertEqual(page.calls, [])
+
+
+def _nearly_full(
+    record: cs_alert_record.AlertRecord, now: datetime
+) -> cs_alert_record.AlertRecord:
+    """*record* padded with signatures until it fits, but not with a page problem too.
+
+    The run sets the finish time and clears the problem after deciding, so the search
+    measures the record as the run will write it.
+    """
+    finished = now.isoformat(timespec="seconds")
+
+    def padded(count: int) -> cs_alert_record.AlertRecord:
+        extra = frozenset(f"{n:012x}" for n in range(count))
+        return replace(record, signatures=record.signatures | extra)
+
+    def fits(count: int) -> bool:
+        written = replace(
+            padded(count), finished=finished, problem="", reset_pending=False
+        )
+        return cs_alert_record.fits(written)
+
+    # Each signature takes at least its twelve digits, so this many cannot fit.
+    low, high = 0, cs_alert_record.MAX_RECORD_BYTES // _SIGNATURE_DIGITS
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if fits(middle) else (low, middle - 1)
+    full = replace(
+        padded(low), finished=finished, problem=_PAGE_PROBLEM, reset_pending=False
+    )
+    if cs_alert_record.fits(full):
+        raise AssertionError("the padded record must not fit with the page problem")
+    return padded(low)
 
 
 if __name__ == "__main__":

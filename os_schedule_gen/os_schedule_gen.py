@@ -4,13 +4,12 @@
 A multi-OS scheduler file generator: a shared library with a small command-line front
 end. The library is pure functions only, no host access, no subprocess, no config: a
 caller supplies the instant and the command, and this module hands back the Task
-Scheduler XML, the systemd
-``.service``/``.timer`` pair, the launchd plist bytes, or the crontab line. Installing
-those artifacts is the caller's job, and deliberately stays there: the four
-generators are total functions of their arguments, which is what makes every
-platform's form testable from any one machine. The command line (:func:`main`) writes
-the chosen artifacts into a directory and installs nothing either; its parser is built
-here, and the rest of it lives in ``src/sched_cli.py``, loaded only when it runs.
+Scheduler XML, the systemd ``.service``/``.timer`` pair, the launchd plist bytes, or the
+crontab line. Installing those artifacts is the caller's job, and deliberately stays
+there: the four generators are total functions of their arguments, which is what makes
+every platform's form testable from any one machine. The command line (:func:`main`)
+writes the chosen artifacts into a directory and installs nothing either; its parser is
+built here, and the rest of it lives in ``src/sched_cli.py``, loaded only when it runs.
 
 Whose defaults these are
 ------------------------
@@ -55,6 +54,7 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Mapping
 
 # DailySchedule lives in this tool's private src/, re-exported so every consumer still
 # imports os_schedule_gen alone.
@@ -90,9 +90,11 @@ from sched_task_xml import (  # noqa: F401 - re-exported
 
 # Each format's escape, and the one systemd value no escape can save, live there too.
 from sched_escape import (
+    NO_ENVIRONMENT,
     command_words,
     cron_quote,
     cron_word,
+    launchd_environment,
     refuse_bad_name,
     refuse_command_breaks,
     refuse_task_controls,
@@ -115,10 +117,10 @@ LAUNCHD_LABEL = "local.weekly-sweep"
 # The wall-clock ceiling on one scheduled sweep, held once and rendered into three
 # notations: the Windows task's <ExecutionTimeLimit> as an ISO 8601 duration, the systemd
 # service's TimeoutStartSec= as seconds, and the caller's per-call subprocess bound.
-# Three literals for one policy is how a raised ceiling lands on one platform and not the
-# others; the hours form is the pivot because ISO 8601 needs it and seconds derive from
-# it exactly.
-RUN_TIME_LIMIT_HOURS = 2
+# One literal, so a raised ceiling cannot land on one platform alone; hours is the pivot
+# (ISO 8601 needs it). Three: a traced sweep runs every stage live, not from a cache,
+# and its read-map step still needs 1200 s of the limit left.
+RUN_TIME_LIMIT_HOURS = 3
 RUN_TIME_LIMIT_SECONDS = RUN_TIME_LIMIT_HOURS * 3600
 # The sweep's own arguments: every builder's default, and the bytes the pins hold.
 _SWEEP_ARGS = ("--mode", "run")
@@ -312,6 +314,7 @@ def build_launchd_plist(
     every_hour: bool = False,
     working_directory: Optional[str] = None,
     log_paths: "tuple[str, str] | None" = None,
+    environment: "Mapping[str, str]" = NO_ENVIRONMENT,
 ) -> bytes:
     """The user LaunchAgent plist, as the bytes to write.
 
@@ -334,8 +337,8 @@ def build_launchd_plist(
     generated it.
 
     ``label``, ``args`` and ``run_at_load`` default to a plain weekly ``--mode run``
-    under the sweep's label (its agent before ``--if-due``); a regression test pins those
-    bytes. A DailySchedule omits ``Weekday``, which launchd reads as every day.
+    under the sweep's label; a regression test pins those bytes. A DailySchedule omits
+    ``Weekday``, which launchd reads as every day.
 
     ``every_hour`` keeps only the schedule's minute, which fires every hour, for a
     caller that decides for itself whether a run is due: missed calendar firings
@@ -345,7 +348,8 @@ def build_launchd_plist(
     *script* None drops that word and the directory derived from it; an explicit
     *working_directory* replaces that directory. *log_paths* (stdout, stderr) replaces
     the two log paths derived from *state_dir*, and with neither given both keys are
-    left out, so launchd discards the job's output. A bad *label* raises ValueError.
+    left out, so launchd discards the job's output. *environment* adds variables beside
+    PATH. A bad *label*, or an *environment* naming PATH, raises ValueError.
     """
     refuse_bad_name(label, what="label")
     interval: "dict[str, int]" = {"Hour": schedule.hour, "Minute": schedule.minute}
@@ -368,15 +372,11 @@ def build_launchd_plist(
         plist["WorkingDirectory"] = working_directory
     if log_paths is not None:
         plist["StandardOutPath"], plist["StandardErrorPath"] = log_paths
-    # The launchd half of the same problem the systemd Environment= line solves: an
-    # agent is handed a minimal environment, not a login shell's. Set only when the
-    # capture is non-empty, matching build_systemd_units: an empty override would
-    # blank the search path rather than fall back to the inherited one. No escaping
-    # here, and that asymmetry is the point: plistlib owns the serialization, so a
-    # space, a percent, or a quote in an entry survives without special-casing. It
-    # also sorts the keys, so the order they are set in here changes no byte.
-    if path_value:
-        plist["EnvironmentVariables"] = {"PATH": path_value}
+    # An agent gets a minimal environment, not a login shell's. No escaping: plistlib
+    # owns the serialization, so a space, percent, or quote survives as is, and it
+    # sorts the keys, so the order they are set in here changes no byte.
+    if variables := launchd_environment(path_value, environment):
+        plist["EnvironmentVariables"] = variables
     return plistlib.dumps(plist)
 
 

@@ -14,7 +14,7 @@ Run from the `ips_scrub` folder, the one holding `ips_scrub.py`, with Python 3.1
 writing into a scratch folder:
 
 ```bash
-out=$(mktemp -d)
+out=$(mktemp -d "${TMPDIR:-/tmp}/ips_scrub.XXXXXX")
 python ips_scrub.py --mode scrub \
     --ips samples/demo.ips --out "$out/demo-scrubbed.ips"
 python ips_scrub.py --mode excerpt \

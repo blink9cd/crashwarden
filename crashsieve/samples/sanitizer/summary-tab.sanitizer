@@ -1,0 +1,6 @@
+==1616==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f10 in read_tab /<build>/src/tab.c:9:5
+    #1 0x100003c40 in main /<build>/src/main.c:4:3
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow	/<build>/src/tab.c:9:5 in read_tab

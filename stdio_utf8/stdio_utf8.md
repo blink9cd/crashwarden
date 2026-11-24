@@ -218,8 +218,9 @@ form on this page. (A plain assignment to `sys.path` does count as the end of th
 
 The fixed relative path above resolves only when the tool's folder sits beside `stdio_utf8/`. A
 tool nested deeper has no sibling copy, so it searches upward from its own file instead. One
-expression accepts the library either in a `utilities/` folder or directly in an ancestor
-folder, so it works wherever the copy was placed:
+expression accepts the library either inside a `utilities/` folder of shared helpers, a
+layout some trees use, or directly in an ancestor folder, as in this repository, so it
+works wherever the copy was placed:
 
 ```python
 # Resolve the shared UTF-8 stdio policy library by searching upward from this file: the nearest

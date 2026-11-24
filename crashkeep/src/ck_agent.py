@@ -5,6 +5,20 @@ loaded (at install and at each login), and once a day. No shared plist builder e
 `WatchPaths`, so this module builds the plist itself; the install and removal sequence, and
 its waits on launchd's own answers, are the shared `launchd_agent` library's.
 
+`render_plist` stays pure: install chooses the ProgramArguments (the signed launcher's
+form, through `cw_launcher`, or none) and hands them in as `AgentSpec.program`; without one
+the plist is the direct form, `python` running `script`.
+
+`drift` finds the config edits an installed plist has not taken, since the watch list and
+the daily time are baked in at install: an edit never reinstalled would otherwise go
+unnoticed. Its folder half reads `ck_installed`'s install record, not the plist, so it
+reports edits only, never the world changing (a discovered folder coming or going, a
+configured folder created since install). The one exception is a folder a run discovered
+that the install record says the agent does not watch: install watches the last run's
+discovered folders (`watch_list`), so that folder needs a reinstall to be watched, and a
+line says so. A discovered folder gone since install raises nothing. The sanitizer inbox is
+compared the same way as `sources`: an `inbox` the record does not name is a line.
+
 Importing it puts the shared libraries on `sys.path` first, through `ck_libs`, so the module
 imports alone as well as from the tool or the suite.
 """
@@ -12,12 +26,17 @@ imports alone as well as from the tool or the suite.
 from __future__ import annotations
 
 import plistlib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import ck_libs
 
 ck_libs.install(Path(__file__).resolve())
+
+import ck_config  # noqa: E402 - imported once the libraries it reads are on sys.path
+import ck_discover  # noqa: E402 - as above
+from ck_installed import InstallRecord  # noqa: E402 - as above
 
 import launchd_agent  # noqa: E402 - the shared library is findable only after ck_libs.install
 import os_schedule_gen  # noqa: E402 - the shared library is findable only after ck_libs.install
@@ -26,13 +45,12 @@ from launchd_agent import AgentState, Launchctl  # noqa: E402 - as above
 LABEL = "local.crashkeep"
 #: A crash loop rewrites the folder constantly; one run per 30 s takes every report present.
 THROTTLE_S = 30
-#: The daily catch-up, for anything a sleeping Mac's missed trigger left behind.
-DAILY_AT = {"Hour": 12, "Minute": 0}
+#: The daily catch-up's time when the config names none: the config's own default.
+DEFAULT_DAILY_AT = ck_config.DEFAULT_DAILY_AT
 #: The agent's stdout and stderr, in the state folder.
 LOG_NAME = "agent.log"
-#: Code points below this are C0 control characters, refused as in ck_config, with DEL.
-_CONTROL_LIMIT = 0x20
-_DELETE = "\x7f"
+#: The inbox install creates is private: reports carry personal data.
+INBOX_MODE = 0o700
 
 
 @dataclass(frozen=True)
@@ -46,21 +64,65 @@ class AgentSpec:
     state_dir: Path
     watch: tuple[Path, ...]
     label: str = LABEL
+    #: What `scratch_environment` answered at install, by variable name; the plist's
+    #: `EnvironmentVariables` when non-empty.
+    scratch: Mapping[str, str] = field(default_factory=dict)
+    #: The ProgramArguments install chose, the signed launcher's form; None is the
+    #: direct form, `python` running `script` with `script_args`.
+    program: tuple[str, ...] | None = None
+    #: The daily catch-up's time, the config's `daily_at`, as `StartCalendarInterval`.
+    daily_at: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DAILY_AT))
+
+
+#: The fstab the real host hands `scratch_environment`: none, as nothing is routed here.
+LIVE_FSTAB: Path | None = None
+
+
+def scratch_environment(home: Path, fstab: Path | None) -> dict[str, str]:
+    """The agent's extra environment at install: always empty in this layout.
+
+    The author's source tree routes `TMPDIR` to a scratch volume named in `fstab` under
+    `home`; that routing serves one machine layout and is left out here, so the plist
+    carries no environment.
+    """
+    return {}
+
+
+def script_args(config_path: Path, state_dir: Path) -> list[str]:
+    """The arguments the agent runs crashkeep with: `--mode run` on this config and state."""
+    return ["--mode", "run", "--config", str(config_path), "--state", str(state_dir)]
+
+
+def _program(spec: AgentSpec) -> list[str]:
+    """The plist's ProgramArguments: the chosen program, else the direct form."""
+    if spec.program is not None:
+        return list(spec.program)
+    return [
+        spec.python,
+        str(spec.script),
+        *script_args(spec.config_path, spec.state_dir),
+    ]
 
 
 def _problem(spec: AgentSpec) -> str | None:
     """Why `spec` cannot become a plist, or None when it can."""
+    if spec.program == ():
+        return "the program is empty"
+    # The chosen program's executable is held to the same bar as every other path.
+    launcher = [Path(spec.program[0])] if spec.program else []
     paths = [
         Path(spec.python),
+        *launcher,
         spec.script,
         spec.config_path,
         spec.state_dir,
         *spec.watch,
+        *(Path(value) for value in spec.scratch.values()),
     ]
     for path in paths:
         if not path.is_absolute():
             return f"{path} is not absolute"
-        if any(ord(c) < _CONTROL_LIMIT or c == _DELETE for c in str(path)):
+        if ck_config.has_control_character(str(path)):
             return f"{path!r} holds a control character"
     if not spec.watch:
         return "there is no folder to watch"
@@ -76,28 +138,21 @@ def render_plist(spec: AgentSpec) -> bytes:
     if problem is not None:
         raise ValueError(f"crashkeep agent: {problem}")
     log = str(spec.state_dir / LOG_NAME)
-    return plistlib.dumps(
-        {
-            "Label": spec.label,
-            "ProgramArguments": [
-                spec.python,
-                str(spec.script),
-                "--mode",
-                "run",
-                "--config",
-                str(spec.config_path),
-                "--state",
-                str(spec.state_dir),
-            ],
-            "WatchPaths": [str(p) for p in spec.watch],
-            "RunAtLoad": True,
-            "StartCalendarInterval": dict(DAILY_AT),
-            "ThrottleInterval": THROTTLE_S,
-            "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
-            "StandardOutPath": log,
-            "StandardErrorPath": log,
-        }
-    )
+    plist: dict[str, object] = {
+        "Label": spec.label,
+        "ProgramArguments": _program(spec),
+        "WatchPaths": [str(p) for p in spec.watch],
+        "RunAtLoad": True,
+        "StartCalendarInterval": dict(spec.daily_at),
+        "ThrottleInterval": THROTTLE_S,
+        "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+    # Only a non-empty environment is written, so an unrouted job inherits launchd's own.
+    if spec.scratch:
+        plist["EnvironmentVariables"] = dict(spec.scratch)
+    return plistlib.dumps(plist)
 
 
 def plist_path(home: Path, label: str = LABEL) -> Path:
@@ -105,9 +160,65 @@ def plist_path(home: Path, label: str = LABEL) -> Path:
     return os_schedule_gen.launchd_plist_path(home, label=label)
 
 
+def plist_installed(home: Path) -> bool:
+    """Whether the agent's plist is installed, which is what makes launchd's switch count.
+
+    Uninstall removes the plist but leaves launchd's override record as it was, so an off
+    switch with no plist belongs to no agent: status reports it not installed, not off.
+    """
+    return plist_path(home).is_file()
+
+
+def disable(home: Path, ctl: Launchctl) -> None:
+    """Switch the installed agent off in launchd, keeping its plist, confirmed by launchd.
+
+    :raises launchd_agent.LaunchdError: no plist is installed, before launchctl runs, as
+        `launchd_agent.enable_agent` refuses; or launchd did not confirm the switch.
+    """
+    if not plist_installed(home):
+        raise launchd_agent.LaunchdError(
+            f"{LABEL}: no installed plist at {plist_path(home)}; install it first"
+        )
+    launchd_agent.disable_agent(ctl, label=LABEL)
+
+
 def watched_sources(sources: tuple[Path, ...]) -> tuple[Path, ...]:
     """The sources that exist as folders now; launchd cannot watch a missing one usefully."""
     return tuple(source for source in sources if source.is_dir())
+
+
+def make_inbox(inbox: Path | None) -> None:
+    """Create the inbox, private, when it is configured and missing.
+
+    `mkdir`'s mode reaches the leaf only; an inbox that already exists keeps its mode.
+    """
+    if inbox is not None:
+        inbox.mkdir(parents=True, exist_ok=True, mode=INBOX_MODE)
+
+
+def watch_list(
+    sources: tuple[Path, ...],
+    recorded: tuple[str, ...],
+    *,
+    home: Path,
+    inbox: Path | None = None,
+) -> tuple[Path, ...]:
+    """The folders install watches: sources, the inbox, then recorded discovered folders.
+
+    Install creates the inbox first (`make_inbox`), so it is watched without a check.
+
+    A recorded folder is not checked for existence: the run that recorded it held the
+    agent's privacy grants, and this process may not even be allowed to look. launchd
+    watches with its own rights. A name already watched, or repeated, is watched once.
+    """
+    watched = watched_sources(sources) + (() if inbox is None else (inbox,))
+    root = home / ck_discover.APP_SUPPORT
+    extra = tuple(
+        path
+        for path in dict.fromkeys(root / name for name in recorded)
+        if path not in watched
+    )
+    return watched + extra
 
 
 def install(spec: AgentSpec, ctl: Launchctl, *, plist_at: Path | None = None) -> Path:
@@ -133,3 +244,87 @@ def uninstall(
 def state(ctl: Launchctl, label: str = LABEL) -> AgentState:
     """Whether launchd holds the agent: loaded, absent or unknown."""
     return launchd_agent.agent_state(ctl, label)
+
+
+def _shown_time(calendar: object) -> str | None:
+    """`calendar` as `HH:MM` when it is exactly an hour and a minute, else None."""
+    if not isinstance(calendar, dict) or set(calendar) != {"Hour", "Minute"}:
+        return None
+    hour, minute = calendar["Hour"], calendar["Minute"]
+    if any(isinstance(n, bool) or not isinstance(n, int) for n in (hour, minute)):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _time_drift(config: ck_config.Config, calendar: object) -> str | None:
+    """One line when the installed daily time is not the config's, else None."""
+    if calendar == config.daily_at:
+        return None
+    wanted = _shown_time(config.daily_at)
+    shown = _shown_time(calendar)
+    if shown is None:
+        return (
+            f"the installed agent's daily time is unreadable, the config says {wanted}; "
+            "reinstall it"
+        )
+    return (
+        f"the installed agent runs daily at {shown}, the config says {wanted}; "
+        "reinstall it"
+    )
+
+
+def _discovered_drift(
+    record: InstallRecord | None, discovered: tuple[str, ...]
+) -> str | None:
+    """One line naming each folder a run `discovered` that `record` says is not watched.
+
+    None when nothing is missing, or when there is no record or it predates `discovered`.
+    """
+    if record is None or record.discovered is None:
+        return None
+    missing = [name for name in discovered if name not in record.discovered]
+    if not missing:
+        return None
+    return (
+        f"a run discovered {len(missing)} crash folder(s) the installed agent does not "
+        f"watch: {', '.join(missing)}; reinstall it"
+    )
+
+
+def drift(
+    config: ck_config.Config,
+    installed: Mapping[str, object] | None,
+    *,
+    record: InstallRecord | None = None,
+    discovered: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """One line per config edit the `installed` plist has not taken; () when none is.
+
+    The time is compared with the plist's `StartCalendarInterval`. The folders are the
+    config's own `sources` against the install `record`, exactly: the plist cannot tell an
+    edit from a folder appearing, the record can. With no record (an agent installed
+    before install wrote one) the folders are not compared at all. `discovered` is the
+    last run record's discovered folders, never a fresh discovery; one the record's own
+    `discovered` lacks is one more line (`_discovered_drift`).
+    """
+    if installed is None:
+        return ()
+    lines = []
+    time = _time_drift(config, installed.get("StartCalendarInterval"))
+    if time is not None:
+        lines.append(time)
+    sources = tuple(str(path) for path in config.sources)
+    if record is not None and record.sources != sources:
+        lines.append(
+            "the installed agent watches other folders than the config's sources; "
+            "reinstall it"
+        )
+    inbox = None if config.inbox is None else str(config.inbox)
+    if record is not None and record.inbox != inbox:
+        lines.append(
+            "the installed agent's inbox is not the config's inbox; reinstall it"
+        )
+    unwatched = _discovered_drift(record, discovered)
+    if unwatched is not None:
+        lines.append(unwatched)
+    return tuple(lines)

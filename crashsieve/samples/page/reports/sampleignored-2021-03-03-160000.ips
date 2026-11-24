@@ -1,0 +1,50 @@
+{"bug_type": "309", "app_name": "sampleignored", "name": "sampleignored", "os_version": "iPhone OS 14.4 (18D52)"}
+{
+  "captureTime": "2021-03-03 16:00:00.0000 +0000",
+  "procName": "sampleignored",
+  "procPath": "/opt/sample/bin/sampleignored",
+  "parentProc": "sampleshell",
+  "responsibleProc": "sampleignored",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS at 0x0000000000000008"
+  },
+  "termination": {
+    "indicator": "Segmentation fault: 11"
+  },
+  "faultingThread": 1,
+  "threads": [
+    {
+      "id": 0,
+      "frames": []
+    },
+    {
+      "id": 1,
+      "name": "worker",
+      "frames": [
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "sample_quit"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "main"
+        }
+      ],
+      "triggered": true
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "sampleignored",
+      "uuid": "00000000-0000-0000-0000-000000000012"
+    },
+    {
+      "name": "libsample.dylib",
+      "uuid": "00000001-0000-0000-0000-000000000000"
+    }
+  ]
+}

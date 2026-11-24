@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crashwarden"
-version = "0.1.0"
+version = "0.2.0"
 description = "Keep, triage and scrub macOS crash reports."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -73,6 +73,12 @@ mypy_path = [
   # os_schedule_gen puts its own src/ on sys.path at load time, as bounded_run does.
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
+  # The launcher loader crashkeep's, crashsieve's and devicepull's agents ask, found
+  # beside them.
+  "$MYPY_CONFIG_FILE_DIR/cw_launcher",
+  # The shared status report the three commands print as JSON, found beside them.
+  "$MYPY_CONFIG_FILE_DIR/cw_status",
   # Each command's private src/, which its entry point and its suites put on sys.path,
   # and its tests/, whose shared fixtures its suites import the same way. crashsieve also
   # imports ips_parse from ips_scrub's src/.
@@ -80,6 +86,8 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/crashsieve/tests",
   "$MYPY_CONFIG_FILE_DIR/crashkeep/src",
   "$MYPY_CONFIG_FILE_DIR/crashkeep/tests",
+  "$MYPY_CONFIG_FILE_DIR/devicepull/src",
+  "$MYPY_CONFIG_FILE_DIR/devicepull/tests",
   "$MYPY_CONFIG_FILE_DIR/ips_scrub/src",
   "$MYPY_CONFIG_FILE_DIR/ips_scrub/tests",
 ]

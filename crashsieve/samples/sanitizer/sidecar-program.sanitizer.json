@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "producer": "samplefuzz",
+  "program": "tiffread",
+  "target": "tiff_directory",
+  "build": "b-0001",
+  "time": "2021-03-04T05:06:07Z",
+  "link": "~/records/f-0001",
+  "note": "an unknown key, ignored"
+}

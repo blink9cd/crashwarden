@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import time
+import re
 import unittest
 from typing import Any
+from unittest import mock
 
 import _ips_fixture as fx
 import ips_check
@@ -27,6 +28,19 @@ def _problems(
     removed: Removed = Removed(),
 ) -> list[str]:
     return ips_check.leftover_problems(report, names, removed)
+
+
+class _SearchSpy:
+    """A compiled pattern standing in for itself that records each string searched."""
+
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+        self.searched: list[str] = []
+
+    def search(self, text: str) -> re.Match[str] | None:
+        """The real search of *text*, recorded."""
+        self.searched.append(text)
+        return self.pattern.search(text)
 
 
 def _with_triage(text: str) -> Report:
@@ -296,6 +310,45 @@ class ShapeProblemsTest(unittest.TestCase):
         )
 
 
+class OwnPlaceholderTest(unittest.TestCase):
+    """The scrub's own placeholders are not a survivor; a name beside one still is."""
+
+    _WRITTEN = "<home>/*/tool <temp-dir> <unknown-key-7> <redacted>"
+
+    def test_a_name_inside_a_placeholder_passes(self) -> None:
+        for name in ("home", "temp", "dir", "unknown", "key", "redacted", "acted"):
+            self.assertEqual(_problems(_with_triage(self._WRITTEN), (name,)), [], name)
+
+    def test_a_scrub_for_an_account_named_like_a_placeholder_passes(self) -> None:
+        # A home folder named "home" made every scrub refuse on its own "<home>".
+        report = _clean()
+        self.assertTrue(_body(report)["procPath"].startswith(ips_redact.HOME_TOKEN))
+        self.assertEqual(_problems(report, ("home",)), [])
+
+    def test_a_name_next_to_a_placeholder_survives(self) -> None:
+        for text, name in (
+            ("<home>home", "home"),
+            ("home<home>", "home"),
+            ("<temp-dir>dir", "dir"),
+            ("key<unknown-key-7>", "key"),
+            ("<HOME>", "home"),
+        ):
+            self.assertEqual(
+                _problems(_with_triage(text), (name,)),
+                ["body.ktriageinfo: the current user name survives"],
+                text,
+            )
+
+    def test_a_removed_value_inside_a_placeholder_passes(self) -> None:
+        removed = Removed(strings=("home", "dir"), numbers=(700, 7))
+        report = _with_triage(self._WRITTEN + " <unknown-key-700>")
+        self.assertEqual(_problems(report, removed=removed), [])
+        self.assertEqual(
+            _problems(_with_triage("<home> home"), removed=removed),
+            ["body.ktriageinfo: a redacted value survives"],
+        )
+
+
 class RemovedValueProblemsTest(unittest.TestCase):
     """In scrub mode, the exact values just redacted must not appear anywhere else."""
 
@@ -382,11 +435,24 @@ class KeyLabelTest(unittest.TestCase):
 class CheckCostTest(unittest.TestCase):
     """The leftover check searches a hostile string in linear time."""
 
-    def test_a_megabyte_of_slashes_is_checked_quickly(self) -> None:
-        # Generous bound: the quadratic patterns this guards against take hours here.
-        start = time.perf_counter()
-        self.assertEqual(_problems(_with_triage("/" * 1_000_000)), [])
-        self.assertLess(time.perf_counter() - start, 2.0)
+    def test_a_megabyte_of_slashes_is_checked_with_the_anchored_patterns(
+        self,
+    ) -> None:
+        # Shown by what the check searches with, not timed: a wall-clock bound measures
+        # the machine's load. The path patterns are tried at most once per form of the
+        # string (as written, and decoded), and are the scrub's own, which never begin
+        # inside a separator run (the quadratic patterns this guards against took hours).
+        # The anchor is checked first, so losing it fails rather than hangs.
+        home = _SearchSpy(ips_redact.HOME_PATH)
+        temp = _SearchSpy(ips_redact.TEMP_PATH)
+        self.assertEqual(fx.unanchored((home.pattern, temp.pattern)), [])
+        hostile = "/" * 1_000_000
+        report = _with_triage(hostile)
+        with mock.patch.object(ips_redact, "HOME_PATH", home):
+            with mock.patch.object(ips_redact, "TEMP_PATH", temp):
+                self.assertEqual(_problems(report), [])
+        self.assertEqual(home.searched.count(hostile), 1)
+        self.assertEqual(temp.searched.count(hostile), 1)
 
     def test_a_megabyte_of_slashes_before_a_temp_path_is_found(self) -> None:
         text = "/" * 1_000_000 + "var/" + "folders/zz/x"

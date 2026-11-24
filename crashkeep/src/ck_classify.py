@@ -1,9 +1,10 @@
 """Decide whether a file in a report folder is a real crash report worth keeping.
 
-macOS gives real crashes, memory-pressure records (`JetsamEvent`) and simulated faults
+macOS gives real crashes, memory-pressure records (`JetsamEvent`), and simulated faults
 (`ExcUserFault_*`) the same `.ips` extension; only the header's `bug_type` and the body's
 `isSimulated` flag tell them apart. A `.hang` report (a frozen app) has no JSON header and is
-kept by its extension. The caller reads at most `PREFIX_BYTES` of each file, so a huge or
+kept by its extension, and so is a minidump (`.dmp`, from Crashpad or another reporter),
+which crashkeep never parses. The caller reads at most `PREFIX_BYTES` of each file, so a huge or
 hostile file cannot make a run read without limit.
 """
 
@@ -29,6 +30,7 @@ class Kind(Enum):
 
     CRASH = "crash"
     HANG = "hang"
+    DUMP = "dump"
     SKIP = "skip"
 
 
@@ -61,6 +63,10 @@ def classify_by_name(name: str) -> Verdict | None:
     """
     if name.endswith(".hang"):
         return Verdict(Kind.HANG, "hang report")
+    if name.endswith(".dmp"):
+        # A minidump is kept by name alone: crashkeep stays a copier with no binary parser,
+        # so simulated ones are kept too and crashsieve sets them apart.
+        return Verdict(Kind.DUMP, "minidump")
     if not name.endswith(".ips"):
         return Verdict(Kind.SKIP, "not a crash report type")
     return None

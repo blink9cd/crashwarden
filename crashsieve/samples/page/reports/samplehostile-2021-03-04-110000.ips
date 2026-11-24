@@ -1,0 +1,50 @@
+{"bug_type": "309", "app_name": "sample<tool>\"\u202eexe", "name": "sample<tool>\"\u202eexe"}
+{
+  "captureTime": "2021-03-04 11:00:00.0000 +0000",
+  "procName": "sample<tool>\"\u202eexe",
+  "procPath": "/opt/sample/bin/sample<tool>\"\u202eexe",
+  "parentProc": "sampleshell",
+  "responsibleProc": "sample<tool>\"\u202eexe",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS at 0x0000000000004000"
+  },
+  "termination": {
+    "indicator": "Segmentation fault: 11"
+  },
+  "faultingThread": 1,
+  "threads": [
+    {
+      "id": 0,
+      "frames": []
+    },
+    {
+      "id": 1,
+      "name": "worker",
+      "frames": [
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "sample_free"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "main"
+        }
+      ],
+      "triggered": true
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "sample<tool>\"\u202eexe",
+      "uuid": "00000000-0000-0000-0000-00000000000c"
+    },
+    {
+      "name": "libsample.dylib",
+      "uuid": "00000001-0000-0000-0000-000000000000"
+    }
+  ]
+}

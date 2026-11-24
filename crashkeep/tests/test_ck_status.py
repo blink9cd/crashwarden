@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import os
 import sys
 import tempfile
@@ -9,8 +11,13 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import ModuleType
+from unittest import mock
 
+import ck_state
 import ck_status
+import launchd_agent
+from _ck_fixtures import write_file
 from ck_state import RunRecord
 from ck_status import EXIT_ATTENTION, EXIT_HEALTHY, EXIT_UNJUDGED, StatusFacts, judge
 from launchd_agent import AgentState
@@ -128,6 +135,20 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("3 report(s)", verdict.lines[0])
         self.assertIn("no detail kept", verdict.lines[0])
 
+    def test_pruned_files_stay_healthy_and_are_named(self) -> None:
+        """Files gone between listing and reading are not a failure of the run.
+
+        macOS prunes a source, and a producer may remove an inbox file, so the line says
+        gone rather than naming who removed them.
+        """
+        verdict = judge(facts(record=replace(GOOD, pruned=2)))
+        self.assertEqual(verdict.code, EXIT_HEALTHY)
+        self.assertEqual(len(verdict.lines), 1)
+        self.assertIn(", 2 gone before read,", verdict.lines[0])
+
+    def test_a_healthy_run_with_none_pruned_does_not_mention_pruning(self) -> None:
+        self.assertNotIn("gone", judge(facts()).lines[0])
+
     def test_an_unknown_agent_state_needs_attention(self) -> None:
         """launchd's answer being unknown is a reason of its own."""
         verdict = judge(facts(agent=AgentState.UNKNOWN))
@@ -230,3 +251,163 @@ class ArchiveBytesTest(unittest.TestCase):
         """A file listed by the walk but gone before its stat is 0 bytes, not an error."""
         self.assertEqual(ck_status.file_bytes(self.root / "vanished"), 0)
         self.assertEqual(ck_status.file_bytes(self.archive / "b"), 2)
+
+
+#: crashkeep's entry point, loaded under its own name so `--mode status` runs in process.
+_SCRIPT = Path(__file__).resolve().parents[1] / "crashkeep.py"
+#: An invented interpreter path; status never runs it.
+_PYTHON = "/opt/py/bin/python3"
+#: An old, fixed mtime for every file, so a rewrite in the same second still shows.
+_OLD_MTIME = 1_000_000_000.0
+#: A file's bytes and its mtime in nanoseconds: what a write would change.
+_Seen = tuple[bytes, int]
+
+
+def _load_cli() -> ModuleType:
+    """crashkeep.py as a module, registered first: dataclasses resolve through sys.modules."""
+    spec = importlib.util.spec_from_file_location("crashkeep_status_cli", _SCRIPT)
+    if (
+        spec is None or spec.loader is None
+    ):  # pragma: no cover - the script ships beside
+        raise ImportError(f"cannot load {_SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _snapshot(root: Path) -> dict[str, _Seen | None]:
+    """Every entry under *root*: a file's bytes and mtime, None for a folder."""
+    seen: dict[str, _Seen | None] = {}
+    for path in sorted(root.rglob("*")):
+        key = str(path.relative_to(root))
+        if path.is_file():
+            seen[key] = (path.read_bytes(), path.stat().st_mtime_ns)
+        else:
+            seen[key] = None
+    return seen
+
+
+class StatusIsReadOnlyTest(unittest.TestCase):
+    """`--mode status` never writes: crashsieve's sweep page runs it on every alert run.
+
+    The alert agent wakes whenever crashkeep's `last.json` changes, so a status that
+    rewrote it would wake the agent, which runs status again: a loop. So every file status
+    can see (the config, the record, the lock and the archive) must come out
+    byte-identical with the same mtime, and nothing may be added.
+    """
+
+    def setUp(self) -> None:
+        """A config, a lock and an archive file, all with an old mtime."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state = self.root / "state"
+        self.config = self.root / "conf" / "config.toml"
+        archive = self.root / "archive"
+        text = f'archive = "{archive}"\nsources = ["{self.root / "src"}"]\n'
+        old = _OLD_MTIME
+        write_file(self.config.parent, self.config.name, text.encode(), mtime=old)
+        write_file(archive / "2021-03", "a.ips", b"an invented report", mtime=old)
+        write_file(self.state, ck_state.LOCK_NAME, b"", mtime=old)
+        self.cli = _load_cli()
+        self.out = io.StringIO()
+
+    def status(self, *extra: str) -> int:
+        """Run `--mode status` in process, with launchd's answer stubbed, and `extra`."""
+        host = self.cli.Host(
+            env={},
+            home=self.root / "home",
+            launchctl=lambda: mock.sentinel.ctl,
+            now=lambda: NOW,
+            python=_PYTHON,
+            script=_SCRIPT,
+            out=self.out,
+            err=io.StringIO(),
+            fstab=self.root / "fstab",
+            prefix="/opt/py",
+            base_prefix="/opt/py",
+        )
+        argv = ["--config", str(self.config), "--state", str(self.state)]
+        loaded = mock.patch.object(
+            launchd_agent, "agent_state", return_value=AgentState.LOADED
+        )
+        switched_on = mock.patch.object(
+            launchd_agent, "is_disabled", return_value=False
+        )
+        with loaded, switched_on:
+            code: int = self.cli.main([*argv, "--mode", "status", *extra], host)
+        return code
+
+    def assert_unchanged_by_status(self, expected: int) -> None:
+        """Status, as text and as JSON, exits *expected* and changes nothing under the root."""
+        before = _snapshot(self.root)
+        for extra in ((), ("--format", "json")):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.status(*extra), expected, self.out.getvalue())
+                self.assertEqual(_snapshot(self.root), before)
+
+    def test_a_healthy_status_writes_nothing(self) -> None:
+        record = ck_state.record_bytes(GOOD)
+        write_file(self.state, ck_state.LAST_RUN_NAME, record, mtime=_OLD_MTIME)
+        self.assert_unchanged_by_status(EXIT_HEALTHY)
+
+    def test_a_status_needing_attention_writes_nothing(self) -> None:
+        # A malformed record is the case a careless status might "repair".
+        write_file(self.state, ck_state.LAST_RUN_NAME, b"not json", mtime=_OLD_MTIME)
+        self.assert_unchanged_by_status(EXIT_ATTENTION)
+
+
+class DiscoveryNoteTest(unittest.TestCase):
+    """discovery_note, and the note judge carries beside its lines."""
+
+    FOUND = replace(
+        GOOD,
+        discovered=("A/Crashpad/completed", "B/Crashpad/pending"),
+        unlisted=("Locked App",),
+    )
+
+    def test_the_note_names_the_count_and_each_unlisted_folder(self) -> None:
+        self.assertEqual(
+            "discovered 2 crash folders; could not list 1: Locked App",
+            ck_status.discovery_note(self.FOUND),
+        )
+
+    def test_with_nothing_unlisted_it_says_every_folder_was_listed(self) -> None:
+        self.assertEqual(
+            "discovered 2 crash folders; listed every folder",
+            ck_status.discovery_note(replace(self.FOUND, unlisted=())),
+        )
+
+    def test_application_support_itself_is_named_as_such(self) -> None:
+        record = replace(GOOD, unlisted=(".", "Locked App"))
+        self.assertEqual(
+            "discovered 0 crash folders; could not list 2: "
+            "Application Support, Locked App",
+            ck_status.discovery_note(record),
+        )
+
+    def test_no_note_for_an_older_record_or_none(self) -> None:
+        self.assertIsNone(ck_status.discovery_note(GOOD))
+        self.assertIsNone(ck_status.discovery_note(None))
+
+    def test_the_note_never_changes_the_exit_code(self) -> None:
+        healthy = judge(facts(record=self.FOUND))
+        self.assertEqual(EXIT_HEALTHY, healthy.code)
+        self.assertEqual(1, len(healthy.lines))
+        self.assertEqual((ck_status.discovery_note(self.FOUND),), healthy.notes)
+        stale = judge(facts(record=self.FOUND, now=NOW + timedelta(days=9)))
+        self.assertEqual(EXIT_ATTENTION, stale.code)
+        self.assertEqual(1, len(stale.notes))
+        absent = judge(facts(agent=AgentState.ABSENT, record=self.FOUND))
+        self.assertEqual((EXIT_UNJUDGED, 1), (absent.code, len(absent.notes)))
+
+    def test_no_note_means_no_notes(self) -> None:
+        self.assertEqual((), judge(facts()).notes)
+        self.assertEqual((), judge(facts(record=None)).notes)
+
+    def test_a_control_character_in_a_name_is_spelled_out(self) -> None:
+        record = replace(GOOD, unlisted=("Bad\x1bName",))
+        (note,) = judge(facts(record=record)).notes
+        self.assertNotIn("\x1b", note)
+        self.assertEqual(ck_state.shown(note), note)

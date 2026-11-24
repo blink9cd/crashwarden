@@ -1,0 +1,8 @@
+==8181==ERROR: AddressSanitizer: heap-use-after-free on address 0x606000000020 at pc 0x000100004a10 bp 0x00016fdff100 sp 0x00016fdff0f8
+READ of size 8 at 0x606000000020 thread T0
+    #0 0x100004a10 in sample::Reader::next_token(char const*, unsigned long) /<build>/src/reader.cc:77:21
+    #1 0x1000049c0 in operator"" _kb(unsigned long long) /<build>/src/units.cc:8:12
+    #2 0x100004200 in void sample::visit<sample::Node>(sample::Node&, std::__1::function<void (sample::Node&)> const&)+0x5c (libsamplecore.dylib:arm64+0x4200)
+    #3 0x100003f00 in main /<build>/src/main.cc:44:5
+
+SUMMARY: AddressSanitizer: heap-use-after-free /<build>/src/reader.cc:77:21 in sample::Reader::next_token(char const*, unsigned long)

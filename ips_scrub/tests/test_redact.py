@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 import unittest
 from typing import Any
 from unittest import mock
@@ -16,8 +15,10 @@ from ips_report import REDACTED, IpsError, Report
 #: A hostile string this long must cost linear time: a quadratic pattern or a pass per
 #: rewrite takes hours on it, while a linear scan takes milliseconds.
 _HOSTILE_LENGTH = 1_000_000
-#: Generous, so a loaded machine never fails it; the regressions it catches take hours.
-_COST_BOUND_S = 2.0
+#: The rewrite passes a string needs at most: one to rewrite, one to see nothing left.
+_SETTLED_PASSES = 2
+#: The patterns a rewrite pass scans the whole string with.
+_PATH_PATTERNS = (ips_redact.HOME_PATH, ips_redact.TEMP_PATH)
 
 
 def _body(report: Report) -> dict[str, Any]:
@@ -355,10 +356,31 @@ class PathRewriteCostTest(unittest.TestCase):
     """A hostile string costs linear time: no quadratic pattern, no pass per rewrite."""
 
     def _assert_quick(self, text: str) -> str:
-        start = time.perf_counter()
-        out = ips_redact.rewrite_paths(text)
-        self.assertLess(time.perf_counter() - start, _COST_BOUND_S)
+        """*text* rewritten, after checking it settled without a pass per rewrite.
+
+        Counted, not timed: a wall-clock bound measures the machine's load, not the
+        work. The scan within one pass is linear because no path match can begin inside
+        a separator run, checked first so a lost anchor fails rather than hangs.
+        """
+        self.assertEqual(fx.unanchored(_PATH_PATTERNS), [])
+        with mock.patch.object(
+            ips_redact, "_rewrite_homes", wraps=ips_redact._rewrite_homes
+        ) as one_pass:
+            out = ips_redact.rewrite_paths(text)
+        self.assertLessEqual(one_pass.call_count, _SETTLED_PASSES)
         return out
+
+    def test_no_path_match_begins_inside_a_separator_run(self) -> None:
+        # The anchor that keeps a run linear: a pattern tried from each character of a
+        # run scans the rest of the run each time, which took hours on a megabyte.
+        self.assertEqual(fx.unanchored(_PATH_PATTERNS), [])
+
+    def test_each_start_of_run_probe_matches_from_the_runs_start(self) -> None:
+        # So the anchoring check cannot pass by matching nothing anywhere.
+        for text in fx.probe_texts():
+            with self.subTest(text=text):
+                found = [p.match(text) for p in _PATH_PATTERNS]
+                self.assertTrue(any(found))
 
     def test_a_megabyte_of_slashes_is_rewritten_quickly(self) -> None:
         text = "/" * _HOSTILE_LENGTH

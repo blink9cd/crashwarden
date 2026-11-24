@@ -1,0 +1,7 @@
+==3434==ERROR: AddressSanitizer: stack-use-after-return on address 0x000104a00020 at pc 0x000100003e70 bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 4 at 0x000104a00020 thread T0
+    #0 0x100003e70 in read_cell /<build>/src/grid.c:33:12
+    #1 0x100003d60 in sum_row /<build>/src/grid.c:48:15
+    #2 0x100003c50 in main /<build>/src/grid.c:60:3
+
+SUMMARY: AddressSanitizer: stack-use-after-return /<build>/src/grid.c:33:12 in read_cell

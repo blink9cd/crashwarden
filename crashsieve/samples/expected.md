@@ -46,6 +46,56 @@ SIGNATURE  95ccb7f782d4  SampleApp  1 report(s)  NEW
     exception    hang
 ```
 
+## Two minidumps
+
+The minidump sweep exits 0 and prints the table below. The time is the invented dump's
+header time stamp, in UTC.
+
+```text
+1 report(s), 1 signature(s): 1 new, 0 known
+SIMULATED  Sample  2025-11-23 12:13:20.000000 +0000  samples/out-dumps/simulated.dmp
+NEW    17d38cee0669  Sample  EXC_BAD_ACCESS/  1 report(s)  top: Sample:+0x4010
+    2025-11-23 12:13:20.000000 +0000  samples/out-dumps/sample.dmp
+```
+
+What to check in it:
+
+- The simulated dump is listed apart, after the summary line, and is not counted: one
+  report, one signature.
+- The real dump's process is `Sample`, the main executable's base name, and its one frame is
+  the program counter's offset into `Sample`, `+0x4010`; it has no signal, so nothing
+  follows the `/`.
+
+## One sanitizer report in full
+
+The `sidecar-program.sanitizer` command exits 0 and prints the row below. The program,
+`tiffread`, and the time come from the sidecar, and the signature is the one
+`sanitizer/vectors.md` gives the case.
+
+```text
+SIGNATURE  a27fdd1f5f79  tiffread  1 report(s)  NEW
+
+    file         samples/sanitizer/sidecar-program.sanitizer
+    time         2021-03-04 05:06:07.000000 +0000
+    process      tiffread
+    exception    heap-buffer-overflow
+    termination  AddressSanitizer
+    build        b-0001
+    producer     samplefuzz
+    target       tiff_directory
+    link         ~/records/f-0001
+    frame 0      read_strip
+    frame 1      read_directory
+    frame 2      LLVMFuzzerTestOneInput
+```
+
+What to check in it:
+
+- The kind is the `SUMMARY:` line's, and the tool is the termination.
+- The fourth frame, libFuzzer's own `fuzzer::Fuzzer::ExecuteCallback`, is cut: the stack
+  ends at `LLVMFuzzerTestOneInput`.
+- The sidecar's unknown `note` key is ignored.
+
 ## The ledger
 
 The command exits 0 and prints `crashsieve: wrote 1 entry into` and the ledger's path. In

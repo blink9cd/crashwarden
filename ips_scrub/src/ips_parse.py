@@ -5,7 +5,8 @@ object (pretty-printed by macOS). The file is a third party's output, read here 
 input: the read is size-bounded, the nesting depth is bounded before any recursive walk, and
 every way the text can fail to be a report becomes one :class:`IpsError` with a reason.
 
-Split out of ``ips_report`` so a reader that never scrubs can parse without the keep-lists.
+Kept apart from ``ips_report`` so a reader that never scrubs can parse without the
+keep-lists.
 """
 
 from __future__ import annotations

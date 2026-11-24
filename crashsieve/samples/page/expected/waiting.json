@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "built": "2021-03-06T07:08:00+00:00",
+  "groups": {
+    "waiting": 7,
+    "investigating": 1,
+    "worth": 1,
+    "reported": 1,
+    "fixed": 1,
+    "ours": 2,
+    "ignored": 1,
+    "unreadable": 1
+  },
+  "waiting": [
+    {
+      "signature": "7a413937a580",
+      "process": "samplelead",
+      "reports": 4,
+      "grew_from": 2,
+      "last": "2021-03-05T04:00:00+00:00"
+    },
+    {
+      "signature": "95ccb7f782d4",
+      "process": "SampleApp",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2021-03-04T12:00:00+00:00"
+    },
+    {
+      "signature": "baf6bcd82bf5",
+      "process": "sample<tool>\"\\u202eexe",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2021-03-04T11:00:00+00:00"
+    },
+    {
+      "signature": "cb0d937bf041",
+      "process": "samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongpr\u2026",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2021-03-04T10:00:00+00:00"
+    },
+    {
+      "signature": "5d55ac7cc13a",
+      "process": "samplecrash",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2021-03-04T05:08:00+00:00"
+    },
+    {
+      "signature": "6af7910a9b63",
+      "process": "samplecrash",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2021-03-04T05:06:07+00:00"
+    }
+  ]
+}

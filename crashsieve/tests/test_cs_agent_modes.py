@@ -6,9 +6,12 @@ and every path is under the harness's temporary folder.
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import io
+import json
 import plistlib
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -18,14 +21,30 @@ import cs_libs
 
 cs_libs.install(Path(cs_libs.__file__))
 
-import cs_alert_record  # noqa: E402 - needs the library path installed above
+import cs_agent  # noqa: E402 - needs the library path installed above
+import cs_agent_modes  # noqa: E402 - as above
+import cs_alert_record  # noqa: E402 - as above
 import cs_config  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 from _cs_alert_fixtures import write_store  # noqa: E402 - as above
 from _cs_cli_harness import NOW, PYTHON, SCRIPT, CliCase, crashsieve  # noqa: E402 - as above
 from cs_alert_record import AlertRecord  # noqa: E402 - as above
+from cs_host import UsageError  # noqa: E402 - as above
 
 LOADED = launchd_agent.AgentState.LOADED
+
+
+class RealHostTest(unittest.TestCase):
+    """The real host names the fstab a live install routes from."""
+
+    def test_the_real_host_hands_install_the_live_fstab(self) -> None:
+        # Construction only: nothing is installed, so no fstab is read.
+        self.assertEqual(crashsieve.real_host().fstab, cs_agent.LIVE_FSTAB)
+
+    def test_the_real_host_hands_install_this_process_s_prefixes(self) -> None:
+        host = crashsieve.real_host()
+        self.assertEqual(host.prefix, sys.prefix)
+        self.assertEqual(host.base_prefix, sys.base_prefix)
 
 
 class InstallTest(CliCase):
@@ -192,12 +211,152 @@ class StatusTest(CliCase):
         self.assertEqual(self.status(), 1)
         self.assertIn("the alert record cannot be read", self.out.getvalue())
 
+    def test_the_text_form_is_unchanged_by_an_explicit_table_format(self) -> None:
+        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+            code = self.main("--mode", "status", "--format", "table")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.out.getvalue(), "crashsieve: no recorded alert run yet\n")
+
     def test_help_names_the_agent_modes(self) -> None:
         stdout = io.StringIO()
         with redirect_stdout(stdout), self.assertRaises(SystemExit):
             crashsieve.main(["--help"], self.host)
         for mode in ("install", "uninstall", "status"):
             self.assertIn(mode, stdout.getvalue())
+
+
+#: The text form's prefix, which the JSON form's reasons and rows leave out.
+PREFIX = "crashsieve: "
+
+
+class StatusJsonTest(CliCase):
+    """--mode status --format json: the text verdict as one JSON object."""
+
+    def run_both(
+        self, agent: launchd_agent.AgentState = LOADED
+    ) -> tuple[int, list[str], int, dict[str, object]]:
+        """Status as text then as JSON: each exit, the text lines, the parsed JSON."""
+        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+            text_code = self.main("--mode", "status")
+            lines = [
+                line.removeprefix(PREFIX) for line in self.out.getvalue().splitlines()
+            ]
+            self.out.seek(0)
+            self.out.truncate()
+            json_code = self.main("--mode", "status", "--format", "json")
+        printed = self.out.getvalue()
+        self.assertEqual(printed.count("\n"), 1, printed)
+        parsed = json.loads(printed)
+        self.assertIsInstance(parsed, dict)
+        self.assertEqual(parsed["exit_code"], json_code)
+        return text_code, lines, json_code, parsed
+
+    def expected(self, code: int, verdict: str, lines: list[str]) -> dict[str, object]:
+        """The JSON object a failing verdict's `lines` give, each a reason of `verdict`."""
+        return {
+            "format": 1,
+            "tool": "crashsieve",
+            "exit_code": code,
+            "verdict": verdict,
+            "summary": lines[0],
+            "rows": [],
+            "reasons": [{"kind": verdict, "text": line} for line in lines],
+        }
+
+    def test_healthy_is_exit_0_with_each_line_a_status_row(self) -> None:
+        cs_alert_record.write_alert_record(
+            self.state, AlertRecord(finished=NOW.isoformat(timespec="seconds"))
+        )
+        text_code, lines, code, parsed = self.run_both()
+        self.assertEqual((text_code, code), (0, 0))
+        self.assertTrue(lines)
+        self.assertEqual(
+            parsed,
+            {
+                "format": 1,
+                "tool": "crashsieve",
+                "exit_code": 0,
+                "verdict": "healthy",
+                "summary": "healthy",
+                "rows": [["status", line] for line in lines],
+                "reasons": [],
+            },
+        )
+
+    def test_a_recorded_problem_is_exit_1_with_its_reason(self) -> None:
+        cs_alert_record.write_alert_record(
+            self.state,
+            AlertRecord(
+                finished=NOW.isoformat(timespec="seconds"),
+                problem="the store is missing",
+            ),
+        )
+        text_code, lines, code, parsed = self.run_both()
+        self.assertEqual((text_code, code), (1, 1))
+        self.assertEqual(parsed, self.expected(1, "needs attention", lines))
+
+    def test_an_absent_agent_is_exit_2_cannot_judge(self) -> None:
+        text_code, lines, code, parsed = self.run_both(launchd_agent.AgentState.ABSENT)
+        self.assertEqual((text_code, code), (2, 2))
+        self.assertIn("not installed", str(parsed["summary"]))
+        self.assertEqual(parsed, self.expected(2, "cannot judge", lines))
+
+    def test_an_unreadable_record_is_exit_1_naming_it(self) -> None:
+        (self.state / cs_alert_record.RECORD_NAME).mkdir(parents=True)
+        text_code, lines, code, parsed = self.run_both()
+        self.assertEqual((text_code, code), (1, 1))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("the alert record cannot be read", lines[0])
+        self.assertEqual(parsed, self.expected(1, "needs attention", lines))
+
+
+class FormatCheckTest(CliCase):
+    """`--format json` is refused, exit 2, for every mode but sweep and status."""
+
+    def test_json_is_refused_for_page_install_and_session_check(self) -> None:
+        for mode in ("page", "install", "session-check"):
+            with self.subTest(mode=mode):
+                self.out.seek(0)
+                self.out.truncate()
+                self.err.seek(0)
+                self.err.truncate()
+                with mock.patch.object(launchd_agent, "install_agent") as install:
+                    code = self.main("--mode", mode, "--format", "json")
+                self.assertEqual(code, 2)
+                install.assert_not_called()
+                self.assertEqual(self.out.getvalue(), "")
+                self.assertEqual(
+                    self.err.getvalue(),
+                    f"crashsieve: --format json is for sweep and status, not {mode}\n",
+                )
+        self.assertFalse(self.state.exists())
+
+    def test_check_format_passes_sweep_status_and_the_table_form(self) -> None:
+        for mode, form in (
+            ("sweep", "json"),
+            ("status", "json"),
+            ("page", "table"),
+            ("session-check", "table"),
+        ):
+            with self.subTest(mode=mode, form=form):
+                args = argparse.Namespace(mode=mode, format=form)
+                # Returns, raising nothing: the mode goes on to its handler.
+                cs_agent_modes.check_format(args)
+
+    def test_check_format_raises_the_usage_error(self) -> None:
+        args = argparse.Namespace(mode="record", format="json")
+        with self.assertRaisesRegex(UsageError, "not record"):
+            cs_agent_modes.check_format(args)
+
+    def test_help_names_the_status_format(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), self.assertRaises(SystemExit):
+            crashsieve.main(["--help"], self.host)
+        self.assertIn("sweep and status: the output's form", stdout.getvalue())
+        # The epilog wraps, so its words are compared with the line breaks taken out.
+        flat = " ".join(stdout.getvalue().split())
+        self.assertIn("session-check exits 0 once its options parse", flat)
+        self.assertNotIn("session-check always exits 0", flat)
 
 
 if __name__ == "__main__":

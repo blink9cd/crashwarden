@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 import ck_agent
+import ck_config
 import launchd_agent
 from _ck_fixtures import crash_ips, write_file
 
@@ -25,6 +26,26 @@ _SCRIPT = Path(__file__).resolve().parents[1] / "crashkeep.py"
 #: How long launchd may take to start the run after the folder changes, plus the throttle.
 _DEADLINE_S = ck_agent.THROTTLE_S + 60
 _POLL_S = 1.0
+
+
+def _live_config_text(archive: Path, src: Path) -> str:
+    """The throwaway agent's config text: its archive and its one temporary source.
+
+    Discovery is off: the real agent would otherwise scan the real Application Support
+    and copy real dumps into the test's temporary archive.
+    """
+    return f'archive = "{archive}"\nsources = ["{src}"]\ndiscover_crashpad = false\n'
+
+
+class LiveConfigTest(unittest.TestCase):
+    """The live agent's config, checked without installing anything."""
+
+    def test_the_live_config_turns_crashpad_discovery_off(self) -> None:
+        # Regression: discovery is on by default, so the real agent would scan the real
+        # Application Support and copy real dumps into the test's archive.
+        text = _live_config_text(Path("/a"), Path("/s"))
+        config = ck_config.parse_config(text, home=Path("/h"), base=Path("/b"))
+        self.assertFalse(config.discover_crashpad)
 
 
 def _agent_log(state: Path) -> str:
@@ -49,7 +70,7 @@ class LiveAgentTest(unittest.TestCase):  # pragma: no cover - an explicit opt-in
         """A spec for a throwaway agent watching `src`, with its config written to disk."""
         config = self.root / "config.toml"
         config.write_text(
-            f'archive = "{archive}"\nsources = ["{src}"]\n',
+            _live_config_text(archive, src),
             encoding="utf-8",
             newline="\n",
         )

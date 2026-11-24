@@ -95,6 +95,43 @@ class ParseTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ConfigError):
                 self.parse(text)
 
+    def test_discover_crashpad_defaults_on(self) -> None:
+        self.assertTrue(self.parse('archive = "a"').discover_crashpad)
+
+    def test_discover_crashpad_can_be_turned_off(self) -> None:
+        config = self.parse('archive = "a"\ndiscover_crashpad = false')
+        self.assertFalse(config.discover_crashpad)
+
+    def test_discover_crashpad_must_be_a_boolean(self) -> None:
+        with self.assertRaisesRegex(
+            ConfigError, "`discover_crashpad` must be true or false"
+        ):
+            self.parse('archive = "a"\ndiscover_crashpad = 1')
+
+    def test_daily_at_parses_to_a_calendar_interval(self) -> None:
+        config = self.parse('archive = "a"\ndaily_at = "06:30"')
+        self.assertEqual(config.daily_at, {"Hour": 6, "Minute": 30})
+
+    def test_daily_at_defaults_to_noon(self) -> None:
+        self.assertEqual(
+            self.parse('archive = "a"').daily_at, {"Hour": 12, "Minute": 0}
+        )
+        self.assertEqual(ck_config.DEFAULT_DAILY_AT, {"Hour": 12, "Minute": 0})
+
+    def test_each_malformed_daily_at_raises_config_error(self) -> None:
+        for value in ('"6:30"', "630", '"24:00"', '"06:60"', "true"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ConfigError, "daily_at"),
+            ):
+                self.parse(f'archive = "a"\ndaily_at = {value}')
+
+    def test_the_default_daily_at_is_a_fresh_copy_each_time(self) -> None:
+        first = self.parse('archive = "a"')
+        first.daily_at["Hour"] = 3
+        self.assertEqual(self.parse('archive = "a"').daily_at["Hour"], 12)
+        self.assertEqual(ck_config.DEFAULT_DAILY_AT["Hour"], 12)
+
     # Property: whatever the text, parsing either returns a Config or raises ConfigError.
     @given(st.text(max_size=300))
     def test_fuzz_parse_config(self, text: str) -> None:

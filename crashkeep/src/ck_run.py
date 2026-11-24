@@ -4,8 +4,14 @@ A source folder that does not exist is silently empty (a Mac without a `Retired`
 normal); one that exists but cannot be read is recorded, for `--mode status` to report. One
 bad file fails only itself. A file whose name alone decides it (anything but an `.ips`) is
 not opened to classify it, so an unreadable one skipped by its type is a skip, not a
-failure. The classifier sees at most `PREFIX_BYTES` of each `.ips`, and its reasons are
+failure. A listed file gone by the time it is read, at the prefix read or the copy's, was
+pruned by macOS on its own schedule: it is counted as pruned, never as a failure. The
+classifier sees at most `PREFIX_BYTES` of each `.ips`, and its reasons are
 never stored: a skip is only counted, so a hostile header cannot grow the record.
+
+With an `inbox` configured, the run then lists it as it lists a source and hands its files
+to `ck_inbox`, which keeps the sanitizer reports and their sidecars; an inbox that cannot
+be listed is an unreadable-source line, and a missing one is empty.
 
 Every failure and unreadable-source line has its control characters and lone surrogates
 spelled out, because it names a file the tool did not name, and is printed and stored for
@@ -28,6 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 import ck_copy
+import ck_inbox
 import ck_libs
 import ck_state
 from ck_classify import PREFIX_BYTES, Kind, Verdict, classify, classify_by_name
@@ -37,7 +44,7 @@ ck_libs.install(Path(__file__).resolve(), ("run_lock",))
 
 import run_lock  # noqa: E402 - found only once ck_libs.install above has run
 
-SKIPPED = "skipped"
+SKIPPED = ck_copy.SKIPPED
 
 
 @dataclass(frozen=True)
@@ -105,22 +112,66 @@ def _read_prefix(path: Path) -> bytes:
         os.close(descriptor)
 
 
-def _verdict(path: Path) -> Verdict:
-    """Classify `path`, opening it only when its name alone does not decide (an `.ips`)."""
+#: The verdict for anything but a minidump in a discovered source.
+_NOT_A_DUMP = Verdict(Kind.SKIP, "not a minidump in a discovered folder")
+
+
+def _verdict(path: Path, *, dumps_only: bool = False) -> Verdict:
+    """Classify `path`, opening it only when its name alone does not decide (an `.ips`).
+
+    With `dumps_only` (a discovered source), anything but a minidump is skipped unread:
+    a browser's crash folder can hold sidecars carrying URLs (Firefox's `.extra`).
+    """
     by_name = classify_by_name(path.name)
+    if dumps_only:
+        return (
+            by_name
+            if by_name is not None and by_name.kind is Kind.DUMP
+            else _NOT_A_DUMP
+        )
     if by_name is not None:
         return by_name
     return classify(path.name, _read_prefix(path))
 
 
+def _archive_inbox(
+    config: Config, now: datetime, counts: Counter[str], failures: list[str]
+) -> tuple[str, ...]:
+    """Keep the inbox's reports into `counts` and `failures`; its unreadable line, if any."""
+    if config.inbox is None:
+        return ()
+    listing = list_sources((config.inbox,))
+    inbox = ck_inbox.archive_inbox(listing.files, config.archive, now=now)
+    counts.update(inbox.counts)
+    failures.extend(inbox.failures)
+    return listing.unreadable
+
+
+def _clipped(lines: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Each line clipped to the record's per-entry bound."""
+    return tuple(ck_state.clip_line(line) for line in lines)
+
+
 def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunRecord:
-    """Keep every real crash report in the sources; return the run's record."""
+    """Keep every real crash report in the sources, then the inbox's; return the record.
+
+    A discovered source keeps its minidumps only. The folders discovery found and could
+    not list go into the record by name, at most `MAX_DISCOVERY_KEPT` of each, a name too
+    long to carry left out (`ck_state.fit_names`), with counts of the rest. Failure and
+    unreadable-source lines are capped too (`MAX_FAILURES_KEPT`, `MAX_UNREADABLE_KEPT`),
+    with exact counts beyond them, and each kept line is clipped (`ck_state.clip_line`),
+    so planted folders cannot grow the record past what its reader accepts.
+    """
     listing = list_sources(config.sources)
+    discovered = frozenset(config.discovered)
     counts: Counter[str] = Counter()
     failures: list[str] = []
     for path in listing.files:
         try:
-            verdict = _verdict(path)
+            verdict = _verdict(path, dumps_only=path.parent in discovered)
+        except FileNotFoundError:
+            counts[ck_copy.PRUNED] += 1
+            continue
         except OSError as exc:
             counts[ck_copy.FAILED] += 1
             # Not str(exc): it already quotes the path, which the line leads with.
@@ -135,14 +186,25 @@ def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunR
         counts[result.outcome] += 1
         if result.outcome == ck_copy.FAILED:
             failures.append(ck_state.shown(f"{path}: {result.detail}"))
+    finished = now()
+    unreadable = listing.unreadable + _archive_inbox(config, finished, counts, failures)
+    found_names, discovered_more = ck_state.fit_names(config.discovered_names)
+    unlisted_names, unlisted_more = ck_state.fit_names(config.unlisted_names)
     return ck_state.RunRecord(
-        finished=now().isoformat(timespec="seconds"),
+        finished=finished.isoformat(timespec="seconds"),
         copied=counts[ck_copy.COPIED],
         present=counts[ck_copy.PRESENT],
         skipped=counts[SKIPPED],
         failed=counts[ck_copy.FAILED],
-        unreadable=listing.unreadable,
-        failures=tuple(failures[: ck_state.MAX_FAILURES_KEPT]),
+        pruned=counts[ck_copy.PRUNED],
+        unreadable=_clipped(unreadable[: ck_state.MAX_UNREADABLE_KEPT]),
+        failures=_clipped(failures[: ck_state.MAX_FAILURES_KEPT]),
+        discovered=found_names,
+        unlisted=unlisted_names,
+        waiting=counts[ck_inbox.WAITING],
+        unreadable_more=max(0, len(unreadable) - ck_state.MAX_UNREADABLE_KEPT),
+        discovered_more=discovered_more,
+        unlisted_more=unlisted_more,
     )
 
 

@@ -1,0 +1,54 @@
+{"bug_type": "309", "app_name": "sampleours", "name": "sampleours", "os_version": "macOS 11.2 (20D64)"}
+{
+  "captureTime": "2021-03-05 15:00:00.0000 +0000",
+  "procName": "sampleours",
+  "procPath": "/opt/sample/bin/sampleours",
+  "parentProc": "sampleshell",
+  "responsibleProc": "sampleours",
+  "exception": {
+    "type": "EXC_CRASH",
+    "signal": "SIGTERM"
+  },
+  "termination": {
+    "indicator": "Invented termination: SIGTERM"
+  },
+  "faultingThread": 0,
+  "threads": [
+    {
+      "id": 0,
+      "name": "main",
+      "frames": [
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "__kill"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "sample_stop"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "main"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 32
+        }
+      ],
+      "triggered": true
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "sampleours",
+      "uuid": "00000000-0000-0000-0000-00000000000c"
+    },
+    {
+      "name": "libsystem_kernel.dylib",
+      "uuid": "00000001-0000-0000-0000-00000000000c"
+    }
+  ]
+}

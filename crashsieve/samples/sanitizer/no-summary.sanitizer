@@ -1,0 +1,6 @@
+==1212==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f2c in read_chunk_length /<build>/src/chunk.c:41:12
+    #1 0x100003e10 in parse_chunks /<build>/src/chunk.c:87:9
+SUMMARY: AddressSanitizer:
+==1212==ABORTING

@@ -19,7 +19,10 @@ nothing. ``--mode scrub`` also passes what it just removed, so a copy of one els
 caught too: each removed string of two or more characters as a whole word, each removed
 integer of three or more digits as a whole number inside a string and as the whole value of
 an integer field naming a process by id (``termination.byPid``), and each removed parent or
-responsible process name, at any length, in any field naming a process. Locations are
+responsible process name, at any length, in any field naming a process. The names and the
+removed values are not looked for inside the scrub's own text (``<home>``, ``<temp-dir>``,
+``<redacted>``, an ``<unknown-key-N>`` placeholder), which carries nothing from the report;
+next to it they still are. Locations are
 printed with any key that fails the check, or is neither on a keep-list nor a plain
 identifier, masked; values never are, so a finding cannot leak what it found.
 """
@@ -71,6 +74,19 @@ _PID_FIELD_SUFFIX = "Pid"
 #: The Unicode normal form names and text are both compared in, so a name typed composed
 #: matches text written decomposed (as macOS file names are) and the reverse.
 _NORMAL_FORM: Final = "NFC"
+#: The text the scrub writes itself: the marker, the home and temp tokens, and an unknown
+#: key's placeholder. Its words carry nothing from the report, yet an account whose home
+#: folder is named ``home`` matched ``<home>`` and failed every scrub, so the name and
+#: removed-value searches skip it. Matched case-sensitively, as the scrub writes it.
+_OWN_TEXT = re.compile(
+    "|".join(
+        [re.escape(t) for t in (REDACTED, ips_redact.HOME_TOKEN, ips_redact.TEMP_TOKEN)]
+        + [ips_redact.PLACEHOLDER_KEY.pattern]
+    )
+)
+#: What stands for the scrub's own text in a search: its brackets, so a name next to a
+#: placeholder still meets a word boundary and is still found.
+_OWN_TEXT_STAND_IN = "<>"
 
 
 @dataclass(frozen=True)
@@ -143,6 +159,11 @@ def _searchable(text: str) -> str:
     return text if decoded == text else f"{text}\n{decoded}"
 
 
+def _without_own_text(text: str) -> str:
+    """*text* with each piece of the scrub's own text replaced by :data:`_OWN_TEXT_STAND_IN`."""
+    return _OWN_TEXT.sub(_OWN_TEXT_STAND_IN, text)
+
+
 def _is_binary_uuid(where: str, text: str) -> bool:
     """Whether *text* is exactly one UUID in a field where a binary's own UUID belongs."""
     return (
@@ -154,23 +175,24 @@ def _is_binary_uuid(where: str, text: str) -> bool:
 def _string_reasons(where: str, text: str, search: _Search) -> Iterator[str]:
     """Why the string *text* at *where* must not ship, in a fixed order."""
     plain = _searchable(text)
+    content = _without_own_text(plain)
     if ips_redact.HOME_PATH.search(plain):
         yield "home path survives"
     if ips_redact.TEMP_PATH.search(plain):
         yield "per-user temp path survives"
-    if any(pattern.search(plain) for pattern in search.names):
+    if any(pattern.search(content) for pattern in search.names):
         yield "the current user name survives"
     binary_uuid = _is_binary_uuid(where, text)
     if not binary_uuid and _IDENTIFIER.search(plain):
         yield "a value shaped like a redacted identifier survives"
-    if _removed_survives(where, plain, search, binary_uuid):
+    if _removed_survives(where, content, search, binary_uuid):
         yield "a redacted value survives"
 
 
 def _removed_survives(
     where: str, plain: str, search: _Search, binary_uuid: bool
 ) -> bool:
-    """Whether a value the scrub removed is in *plain*, the text at *where*.
+    """Whether a value the scrub removed is in *plain*, the text at *where* less its own.
 
     Numbers are not looked for in a binary's UUID, whose all-digit groups would match one
     by chance; process names only in a field naming a process, where any length counts.

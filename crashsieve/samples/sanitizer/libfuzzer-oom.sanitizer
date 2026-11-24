@@ -1,0 +1,12 @@
+==8989== ERROR: libFuzzer: out-of-memory (malloc(2147483648))
+   To change the out-of-memory limit use -rss_limit_mb=<N>
+
+    #0 0x1006c4b58 in __sanitizer_print_stack_trace+0x28 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x54b58)
+    #1 0x10002c1d4 in fuzzer::PrintStackTrace()+0x30 (grow_fuzz:arm64+0x10002c1d4)
+    #2 0x10001f300 in fuzzer::MallocHook(void const volatile*, unsigned long)+0x90 (grow_fuzz:arm64+0x10001f300)
+    #3 0x1006c3a10 in wrap_malloc+0x40 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x53a10)
+    #4 0x100003c30 in grow_buffer /<build>/src/buffer.c:40:17
+    #5 0x100003b20 in append_bytes /<build>/src/buffer.c:58:9
+    #6 0x100003a10 in LLVMFuzzerTestOneInput /<build>/src/fuzz_buffer.c:10:3
+
+SUMMARY: libFuzzer: out-of-memory (malloc(2147483648))

@@ -25,6 +25,7 @@ from _cs_cli_harness import (  # noqa: E402 - as above
     CliCase,
     crashsieve,
 )
+from _cs_dump_fixtures import dump_bytes  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
 
 
@@ -313,6 +314,31 @@ class CaptureModeTest(CliCase):
             err,
         )
         self.assertIn("1 in conflict", self.out.getvalue())
+
+    def test_a_minidump_signature_is_refused_and_nothing_written(self) -> None:
+        dumps = self.root / "dumps"
+        write_report(dumps, "a.dmp", dump_bytes())
+        (row,) = crashsieve.cs_sweep.sweep([dumps], since=None).rows
+        root = self.root / "bugs"
+        root.mkdir()
+        self.write_config(f'evidence_root = "{root}"\n')
+        code = self.main(
+            "--mode",
+            "capture",
+            "--path",
+            str(dumps),
+            "--signature",
+            cs_group.signature_id(row),
+            "--entry",
+            "sample-overflow",
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            self.err.getvalue(),
+            "crashsieve: a minidump is not captured: it holds the process's memory, "
+            "and ips_scrub cannot scrub it\n",
+        )
+        self.assertEqual(list(root.iterdir()), [])
 
     def test_a_second_capture_finds_them_present(self) -> None:
         self.capture("--signature", self.first)

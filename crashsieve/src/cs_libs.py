@@ -36,6 +36,11 @@ LIBRARIES: Libraries = (
     _shared("run_lock"),
     _shared("bounded_run"),
     _shared("os_schedule_gen"),
+    # The signed launcher's loader, the suite's own sibling folder, as ips_scrub is.
+    ("cw_launcher", ("cw_launcher",)),
+    # The shared status report crashkeep, crashsieve and devicepull print as JSON, found
+    # the same way.
+    ("cw_status", ("cw_status",)),
     _shared("launchd_agent"),
 )
 

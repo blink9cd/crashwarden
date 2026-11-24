@@ -1,3 +1,7 @@
 # Sample crashkeep config: relative paths resolve against this file's folder.
 archive = "out/archive"
 sources = ["reports"]
+# The hand run must never look in the real Application Support for Crashpad folders.
+discover_crashpad = false
+# Sanitizer reports are taken from this folder too (crashkeep.md, its inbox section).
+inbox = "inbox"

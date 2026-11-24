@@ -19,6 +19,11 @@ LIBRARIES = (
     "run_lock",
     "bounded_run",
     "os_schedule_gen",
+    # The signed launcher's loader, a sibling of crashkeep's folder in both layouts.
+    "cw_launcher",
+    # The shared status report crashkeep, crashsieve and devicepull print as JSON, a
+    # sibling of this command's folder in both layouts.
+    "cw_status",
     "launchd_agent",
 )
 

@@ -119,6 +119,14 @@ class SystemdUnitContentTests(unittest.TestCase):
         """
         self.assertIn(f"TimeoutStartSec={sa.RUN_TIME_LIMIT_SECONDS}", self.service)
 
+    def test_the_shared_ceiling_is_three_hours(self) -> None:
+        """The value itself, pinned: a sweep that runs every stage live under the read
+        trace takes most of two hours, and its read-map step still needs time left of
+        the limit, so the ceiling is three hours; two was too short."""
+        self.assertEqual(
+            (sa.RUN_TIME_LIMIT_HOURS, sa.RUN_TIME_LIMIT_SECONDS), (3, 10800)
+        )
+
     def test_the_timer_is_persistent_so_a_missed_week_still_runs(self) -> None:
         """The counterpart of the Windows task's StartWhenAvailable: a box that was
         asleep at the scheduled instant sweeps on next boot instead of skipping."""
@@ -226,7 +234,7 @@ class LaunchdPlistContentTests(unittest.TestCase):
 
     def test_installing_a_schedule_does_not_also_start_a_sweep(self) -> None:
         """False by default, as arming a systemd timer does not run its service: a bare
-        --mode run at load starts a two-hour sweep. The sweep opts in behind --if-due."""
+        --mode run at load starts an hours-long sweep. The sweep opts in behind --if-due."""
         self.assertIs(self.plist["RunAtLoad"], False)
 
     def test_a_dead_run_leaves_output_somewhere_readable(self) -> None:

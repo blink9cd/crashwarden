@@ -24,8 +24,10 @@ from _cs_alert_fixtures import (  # noqa: E402 - as above
     sweep_folder,
     write_burst,
 )
+from _cs_dump_fixtures import dump_bytes  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
 from cs_alert_record import AlertRecord, LeadMark  # noqa: E402 - as above
+from cs_minidump import SIMULATED_CODE  # noqa: E402 - as above
 from cs_notify import BURST, LEAD, NEW  # noqa: E402 - as above
 
 
@@ -123,6 +125,15 @@ class DecideTest(unittest.TestCase):
             sweep_folder(self.reports), store_of(), AlertRecord()
         )
         self.assertEqual(self.kinds(decision), [(NEW, self.first)])
+
+    def test_a_simulated_dump_alone_is_no_new_finding(self) -> None:
+        dumps = self.reports.parent / "dumps"
+        write_report(dumps, "sim.dmp", dump_bytes(code=SIMULATED_CODE))
+        result = sweep_folder(dumps)
+        self.assertEqual(len(result.simulated), 1)
+        decision = cs_alert.decide(result, store_of(), AlertRecord())
+        self.assertEqual(decision.findings, ())
+        self.assertEqual(decision.record.signatures, frozenset())
 
     def test_the_records_other_fields_are_carried_unchanged(self) -> None:
         record = AlertRecord(

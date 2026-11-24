@@ -23,7 +23,8 @@ VERDICTS = (
 _KEYS = ("slug", "label", "verdict", "first_seen", "summary", "link", "signatures")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
-_SIGNATURE = re.compile(r"[0-9a-f]{12}\Z")
+#: A signature as the store and the page accept it: twelve lowercase hex digits.
+SIGNATURE = re.compile(r"[0-9a-f]{12}\Z")
 # A home-folder path in any spelling a committed file could leak: any case (macOS folders
 # are case-insensitive), `/` or `\` separators, an optional drive letter, and the root
 # account's homes. It counts unless a letter, digit, `.`, `~` or `-` comes right before it:
@@ -113,7 +114,7 @@ def _signatures(raw: dict[str, object], slug: str) -> tuple[str, ...]:
     """Return the entry's signatures, each a 12-character lowercase hex ID."""
     signatures = raw.get("signatures", [])
     if not isinstance(signatures, list) or not all(
-        isinstance(s, str) and _SIGNATURE.match(s) for s in signatures
+        isinstance(s, str) and SIGNATURE.match(s) for s in signatures
     ):
         raise StoreError(f"{slug}: signatures must be a list of 12-character hex IDs")
     return tuple(signatures)

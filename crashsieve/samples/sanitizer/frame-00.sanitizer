@@ -1,0 +1,8 @@
+==1212==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x602000000015 at pc 0x000100003f2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 1 at 0x602000000015 thread T0
+    #0 0x100003f10 in scan_word /<build>/src/words.c:12:9
+    #1 0x100003e20 in split_words /<build>/src/words.c:30:12
+    #00 0x100003d30 in tokenize /<build>/src/words.c:44:3
+    #3 0x100003c40 in main /<build>/src/main.c:9:3
+
+SUMMARY: AddressSanitizer: stack-buffer-overflow /<build>/src/words.c:12:9 in scan_word

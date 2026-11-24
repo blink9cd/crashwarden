@@ -16,6 +16,7 @@ from typing import Any
 from unittest import mock
 
 import ck_agent
+import ck_config
 import launchd_agent
 
 HOME = Path("/nonexistent-home")
@@ -59,11 +60,62 @@ class PlistTest(unittest.TestCase):
         )
         self.assertEqual(plist["WatchPaths"], ["/r1", "/r2"])
         self.assertIs(plist["RunAtLoad"], True)
-        self.assertEqual(plist["StartCalendarInterval"], ck_agent.DAILY_AT)
+        self.assertEqual(plist["StartCalendarInterval"], ck_agent.DEFAULT_DAILY_AT)
         self.assertEqual(plist["ThrottleInterval"], ck_agent.THROTTLE_S)
         self.assertEqual(plist["ProcessType"], launchd_agent.PROCESS_TYPE_BACKGROUND)
         self.assertEqual(plist["StandardOutPath"], "/state/" + ck_agent.LOG_NAME)
         self.assertEqual(plist["StandardErrorPath"], "/state/" + ck_agent.LOG_NAME)
+        # Unrouted, the job inherits launchd's own environment unchanged.
+        self.assertNotIn("EnvironmentVariables", plist)
+
+    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher(
+        self,
+    ) -> None:
+        # Pinned whole, so a launcher change cannot move a key in the direct form.
+        expected = {
+            "Label": ck_agent.LABEL,
+            "ProgramArguments": [
+                "/opt/py/bin/python3",
+                "/opt/ck/crashkeep.py",
+                *ck_agent.script_args(Path("/cfg/config.toml"), Path("/state")),
+            ],
+            "WatchPaths": ["/r1", "/r2"],
+            "RunAtLoad": True,
+            "StartCalendarInterval": dict(ck_agent.DEFAULT_DAILY_AT),
+            "ThrottleInterval": ck_agent.THROTTLE_S,
+            "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+            "StandardOutPath": "/state/" + ck_agent.LOG_NAME,
+            "StandardErrorPath": "/state/" + ck_agent.LOG_NAME,
+        }
+        self.assertEqual(ck_agent.render_plist(_spec()), plistlib.dumps(expected))
+
+    def test_the_script_args_run_the_tool_on_its_config_and_state(self) -> None:
+        self.assertEqual(
+            ck_agent.script_args(Path("/cfg/config.toml"), Path("/state")),
+            ["--mode", "run", "--config", "/cfg/config.toml", "--state", "/state"],
+        )
+
+    def test_a_given_program_replaces_only_the_program_arguments(self) -> None:
+        program = ("/opt/launcher", "--python", "/opt/py/bin/python", "--", "--mode")
+        direct = plistlib.loads(ck_agent.render_plist(_spec()))
+        through = plistlib.loads(ck_agent.render_plist(_spec(program=program)))
+        self.assertEqual(through["ProgramArguments"], list(program))
+        del direct["ProgramArguments"], through["ProgramArguments"]
+        self.assertEqual(through, direct)
+
+    def test_the_plist_carries_the_scratch_environment_it_is_given(self) -> None:
+        scratch = {"TMPDIR": "/opt/fake/scratch/tmp"}
+        plist = plistlib.loads(ck_agent.render_plist(_spec(scratch=scratch)))
+        self.assertEqual(plist["EnvironmentVariables"], scratch)
+
+    def test_the_plist_runs_daily_at_the_specs_time(self) -> None:
+        spec = _spec(daily_at={"Hour": 6, "Minute": 30})
+        plist = plistlib.loads(ck_agent.render_plist(spec))
+        self.assertEqual(plist["StartCalendarInterval"], {"Hour": 6, "Minute": 30})
+
+    def test_the_default_daily_time_is_the_configs(self) -> None:
+        self.assertEqual(ck_agent.DEFAULT_DAILY_AT, ck_config.DEFAULT_DAILY_AT)
+        self.assertEqual(_BASE.daily_at, {"Hour": 12, "Minute": 0})
 
     def test_the_plist_carries_the_specs_label(self) -> None:
         plist = plistlib.loads(
@@ -81,6 +133,11 @@ class PlistTest(unittest.TestCase):
             {"config_path": Path("/a\x1fb")},
             {"config_path": Path("/a\x7fb")},
             {"watch": ()},
+            {"scratch": {"TMPDIR": "tmp"}},
+            {"scratch": {"TMPDIR": "/a\nb"}},
+            {"program": ()},
+            {"program": ("launcher", "--python")},
+            {"program": ("/a\nb", "--python")},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 ck_agent.render_plist(_spec(**change))
@@ -109,6 +166,24 @@ class PlistTest(unittest.TestCase):
             self.assertEqual(
                 ck_agent.watched_sources((here, here / "missing", a_file)), (here,)
             )
+
+
+class ScratchEnvironmentTest(unittest.TestCase):
+    """scratch_environment, against an invented home and fstab, never the real ones."""
+
+    def setUp(self) -> None:
+        """A temporary home and the path of an fstab beside it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        self.fstab = Path(tmp.name) / "fstab"
+
+    def test_no_scratch_volume_routes_nothing(self) -> None:
+        self.assertEqual(ck_agent.scratch_environment(self.home, self.fstab), {})
+        self.fstab.write_text(
+            "UUID=0000-1111 /elsewhere apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(ck_agent.scratch_environment(self.home, self.fstab), {})
 
 
 class InstallTest(unittest.TestCase):
@@ -160,4 +235,52 @@ class InstallTest(unittest.TestCase):
             ck_agent.uninstall(HOME, ctl, label="local.crashkeep.selftest", plist_at=at)
         uninstall.assert_called_once_with(
             ctl, label="local.crashkeep.selftest", plist_path=at
+        )
+
+
+class WatchListTest(unittest.TestCase):
+    """watch_list: existing sources, then each recorded discovered folder, unchecked."""
+
+    def setUp(self) -> None:
+        """A temporary home."""
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def make_dir(self, relative: str) -> Path:
+        """Create `relative` under the home and return it."""
+        folder = self.home / relative
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_recorded_folders_join_the_watch_list_without_an_existence_check(
+        self,
+    ) -> None:
+        source = self.make_dir("src")
+        got = ck_agent.watch_list(
+            (source,), ("discord/Crashpad/completed",), home=self.home
+        )
+        self.assertEqual(
+            (
+                source,
+                self.home / "Library/Application Support/discord/Crashpad/completed",
+            ),
+            got,
+        )
+
+    def test_a_recorded_folder_already_watched_is_not_repeated(self) -> None:
+        folder = self.make_dir("Library/Application Support/A/Crashpad/completed")
+        twice = ("A/Crashpad/completed", "A/Crashpad/completed")
+        self.assertEqual(
+            (folder,), ck_agent.watch_list((folder,), twice, home=self.home)
+        )
+
+    def test_a_recorded_folder_named_twice_is_watched_once(self) -> None:
+        twice = ("B/Crashpad/pending", "B/Crashpad/pending")
+        got = ck_agent.watch_list((), twice, home=self.home)
+        self.assertEqual(
+            (self.home / "Library/Application Support/B/Crashpad/pending",), got
+        )
+
+    def test_a_missing_source_is_still_left_out(self) -> None:
+        self.assertEqual(
+            (), ck_agent.watch_list((self.home / "missing",), (), home=self.home)
         )

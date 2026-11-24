@@ -2,7 +2,35 @@
 
 The record is read back from disk, so its parser treats the file as untrusted: a malformed,
 oversized or mistyped record yields no record, and the read says it was malformed, so
-status can tell it from a run that never recorded.
+status can tell it from a run that never recorded. A count added after the first version
+(`pruned`, `waiting`) is optional on read, so a record an earlier version wrote still loads,
+as 0; so are the folder names added later (`discovered`, `unlisted`), which load as empty.
+`waiting`, `unreadable_more`, `discovered_more` and `unlisted_more` are left out of a
+record when 0, so a run with no inbox writes no `waiting` key, as a record from before the
+inbox had none; `pruned`, `discovered`
+and `unlisted` are always written, so such a record is not byte for byte one an earlier
+version wrote.
+
+The record is bounded on the write side too. A run keeps at most `MAX_FAILURES_KEPT`
+failure lines and `MAX_UNREADABLE_KEPT` unreadable-source lines, with exact counts beyond
+them (`failed`, `unreadable_more`): any process running as you can plant thousands of
+unlistable crash folders for discovery to find, one line each. Each entry is bounded too,
+by its JSON-encoded size (`MAX_ENTRY_JSON_BYTES`): a line past it is clipped (`clip_line`),
+and a folder name past it is dropped and counted (`fit_names`), because a name near the
+file system's 255-byte limit costs six JSON bytes per control character or two-byte
+character, and 200 of them each way overran the record. The count caps times that bound
+stay under `MAX_RECORD_BYTES` (a test derives it), so a record that would still serialize
+past it, never written (`RecordTooLarge`), is a backstop only: the reader would refuse it
+as malformed, so the write fails loudly and the previous record stays.
+
+`discovered` names each crash folder the run's discovery found and `unlisted` each folder
+it could not list, both relative to Application Support, as POSIX paths, at most
+`MAX_DISCOVERY_KEPT` of each, with `discovered_more` and `unlisted_more` counting the names
+not kept (past the cap, or too long to carry). A name is a path only: nothing read from inside a folder is
+ever recorded. Install watches the `discovered` ones, so a name of any other shape (an
+absolute path, a `..` part, a discovered name not ending in a report folder or holding a
+control character, which the plist refuses) makes the record malformed rather than steering
+the watch list or failing install.
 
 A line a run stores names files the tool did not name, so it goes through `shown`, and
 status prints what it reads back through `shown` again, for a record an earlier version
@@ -14,9 +42,11 @@ Importing this module puts the shared `atomic_write` and `stdio_utf8` libraries 
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TypeGuard
 
 import ck_libs
 
@@ -24,6 +54,8 @@ ck_libs.install(Path(__file__).resolve(), ("atomic_write", "stdio_utf8"))
 
 import atomic_write  # noqa: E402 - found only once ck_libs.install above has run
 import stdio_utf8  # noqa: E402 - as above
+from ck_config import has_control_character  # noqa: E402 - as above
+from ck_discover import REPORT_FOLDERS  # noqa: E402 - as above
 
 
 def shown(line: str) -> str:
@@ -38,13 +70,63 @@ LAST_RUN_NAME = "last.json"
 LOCK_NAME = "run.lock"
 STATE_FILE_MODE = 0o600
 STATE_DIR_MODE = 0o700
-#: Far above any record a run writes (its failure lines are capped below); a larger file
-#: is not one of ours and is not parsed.
+#: Far above any record a run writes (its entries are capped by count and by size below);
+#: a larger file is not one of ours and is not parsed, nor written (`RecordTooLarge`).
 MAX_RECORD_BYTES = 1024 * 1024
 #: How many failure lines a record keeps; the counts stay exact beyond it.
 MAX_FAILURES_KEPT = 20
+#: How many unreadable-source lines a record keeps; `unreadable_more` counts the rest.
+MAX_UNREADABLE_KEPT = 20
 _COUNTS = ("copied", "present", "skipped", "failed")
 _LISTS = ("unreadable", "failures")
+#: Counts an earlier version's record lacks; each reads as 0 when missing.
+_OPTIONAL_COUNTS = (
+    "pruned",
+    "waiting",
+    "unreadable_more",
+    "discovered_more",
+    "unlisted_more",
+)
+#: Written only when not 0, so a run with no inbox, with every source read, and with
+#: every folder named, writes none of these keys.
+_OMITTED_AT_ZERO = ("waiting", "unreadable_more", "discovered_more", "unlisted_more")
+#: How many folder names a record keeps in each of `discovered` and `unlisted`; far above
+#: any Mac's count, so a longer list is not one a run wrote.
+MAX_DISCOVERY_KEPT = 200
+#: The relative name of Application Support itself, which only `unlisted` may hold.
+APP_SUPPORT_NAME = "."
+#: The most JSON bytes, quotes included, one stored line or folder name may take. Folder
+#: names sit near 255 bytes per part, so an ordinary name is far below it.
+MAX_ENTRY_JSON_BYTES = 1024
+#: Ends a line `clip_line` shortened, so a reader knows the rest was cut.
+CLIP_MARK = " [clipped]"
+
+
+def json_size(text: str) -> int:
+    """How many bytes `text` takes as a JSON string, quotes included, as `record_bytes` writes it."""
+    return len(json.dumps(text))
+
+
+def clip_line(line: str) -> str:
+    """`line`, cut to end in `CLIP_MARK` when its JSON form is past `MAX_ENTRY_JSON_BYTES`."""
+    if json_size(line) <= MAX_ENTRY_JSON_BYTES:
+        return line
+    budget = MAX_ENTRY_JSON_BYTES - json_size(CLIP_MARK)
+    # Each character's own cost, without the two quotes `json_size` adds around it.
+    costs = itertools.accumulate(json_size(character) - 2 for character in line)
+    kept = sum(1 for total in itertools.takewhile(lambda t: t <= budget, costs))
+    return line[:kept] + CLIP_MARK
+
+
+def fit_names(names: tuple[str, ...]) -> tuple[tuple[str, ...], int]:
+    """The names a record keeps, and how many it does not.
+
+    A name past `MAX_ENTRY_JSON_BYTES` is dropped, not clipped, since a clipped path names
+    another folder; then at most `MAX_DISCOVERY_KEPT` are kept, in order.
+    """
+    fitting = tuple(name for name in names if json_size(name) <= MAX_ENTRY_JSON_BYTES)
+    kept = fitting[:MAX_DISCOVERY_KEPT]
+    return kept, len(names) - len(kept)
 
 
 @dataclass(frozen=True)
@@ -58,6 +140,20 @@ class RunRecord:
     failed: int
     unreadable: tuple[str, ...]
     failures: tuple[str, ...]
+    #: Files listed but gone before they were read (a source's pruned by macOS): not failures.
+    pruned: int = 0
+    #: The crash folders discovery found, relative to Application Support.
+    discovered: tuple[str, ...] = ()
+    #: The folders discovery could not list, by path only, relative to Application Support.
+    unlisted: tuple[str, ...] = ()
+    #: Inbox reports with a start line and no SUMMARY line yet: not failures.
+    waiting: int = 0
+    #: Unreadable sources past the `MAX_UNREADABLE_KEPT` lines kept in `unreadable`.
+    unreadable_more: int = 0
+    #: Discovered folders past those named in `discovered`: over the cap, or too long.
+    discovered_more: int = 0
+    #: Unlisted folders past those named in `unlisted`: over the cap, or too long.
+    unlisted_more: int = 0
 
 
 @dataclass(frozen=True)
@@ -69,9 +165,21 @@ class RecordRead:
     malformed: bool = False
 
 
+class RecordTooLarge(OSError):
+    """A record would serialize past `MAX_RECORD_BYTES`, which its reader refuses.
+
+    An `OSError`, like every other failure to write the record, so the run reports it as
+    it would an unwritable state folder, and the previous record is left in place.
+    """
+
+
 def record_bytes(record: RunRecord) -> bytes:
-    """Serialize `record` as JSON."""
-    return json.dumps(asdict(record), indent=2).encode()
+    """Serialize `record` as JSON, leaving each `_OMITTED_AT_ZERO` count out when 0."""
+    data = asdict(record)
+    for key in _OMITTED_AT_ZERO:
+        if not data[key]:
+            del data[key]
+    return json.dumps(data, indent=2).encode()
 
 
 def _is_count(value: object) -> bool:
@@ -82,6 +190,35 @@ def _is_count(value: object) -> bool:
 def _is_lines(value: object) -> bool:
     """A list of strings."""
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_relative_name(text: object) -> TypeGuard[str]:
+    """A relative POSIX path with no empty, `.` or `..` part: a recorded folder's shape."""
+    if not isinstance(text, str) or not text or text.startswith("/"):
+        return False
+    return all(part not in ("", ".", "..") for part in text.split("/"))
+
+
+def is_names(value: object, *, report_folders: bool) -> bool:
+    """A capped list of relative names; discovered ones must end in a report folder.
+
+    A discovered name, which install bakes into the plist, also holds no control character
+    or DEL, the plist's own refusal (`ck_config.has_control_character`), so such a name
+    makes the record malformed rather than failing install. An unlisted name is only
+    shown, spelled out, so it is not held to that; an unlisted list may also name
+    Application Support itself, as `APP_SUPPORT_NAME`. Shared with the install record,
+    which holds discovered names of the same shape.
+    """
+    if not isinstance(value, list) or len(value) > MAX_DISCOVERY_KEPT:
+        return False
+    if report_folders:
+        return all(
+            _is_relative_name(item)
+            and not has_control_character(item)
+            and item.rsplit("/", 1)[-1] in REPORT_FOLDERS
+            for item in value
+        )
+    return all(item == APP_SUPPORT_NAME or _is_relative_name(item) for item in value)
 
 
 # fuzz-target
@@ -99,7 +236,13 @@ def parse_run_record(data: bytes) -> RunRecord | None:
         return None
     if not all(_is_count(obj.get(key)) for key in _COUNTS):
         return None
+    if not all(_is_count(obj.get(key, 0)) for key in _OPTIONAL_COUNTS):
+        return None
     if not all(_is_lines(obj.get(key)) for key in _LISTS):
+        return None
+    if not is_names(obj.get("discovered", []), report_folders=True):
+        return None
+    if not is_names(obj.get("unlisted", []), report_folders=False):
         return None
     return RunRecord(
         finished=obj["finished"],
@@ -109,6 +252,13 @@ def parse_run_record(data: bytes) -> RunRecord | None:
         failed=obj["failed"],
         unreadable=tuple(obj["unreadable"]),
         failures=tuple(obj["failures"]),
+        pruned=obj.get("pruned", 0),
+        discovered=tuple(obj.get("discovered", [])),
+        unlisted=tuple(obj.get("unlisted", [])),
+        waiting=obj.get("waiting", 0),
+        unreadable_more=obj.get("unreadable_more", 0),
+        discovered_more=obj.get("discovered_more", 0),
+        unlisted_more=obj.get("unlisted_more", 0),
     )
 
 
@@ -117,11 +267,17 @@ def write_last_run(state: Path, record: RunRecord) -> None:
 
     `mkdir`'s mode reaches the leaf only; a run takes its lock in `state` first, and
     `run_lock`'s private mode makes every missing parent 0700 before this is reached.
+
+    :raises RecordTooLarge: the record is past `MAX_RECORD_BYTES`; nothing is written.
     """
+    data = record_bytes(record)
+    if len(data) > MAX_RECORD_BYTES:
+        raise RecordTooLarge(
+            f"{LAST_RUN_NAME} would be {len(data)} bytes, past the {MAX_RECORD_BYTES} "
+            "its reader accepts; the previous record is kept"
+        )
     state.mkdir(parents=True, exist_ok=True, mode=STATE_DIR_MODE)
-    atomic_write.replace_bytes(
-        state / LAST_RUN_NAME, record_bytes(record), mode=STATE_FILE_MODE
-    )
+    atomic_write.replace_bytes(state / LAST_RUN_NAME, data, mode=STATE_FILE_MODE)
 
 
 def read_last_run(state: Path) -> RecordRead:

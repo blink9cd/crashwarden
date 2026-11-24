@@ -9,7 +9,12 @@ notification says alerting is not working, at most once a day. A notification th
 shown leaves the record's announced sets as they were, so the next run tries again. A
 failed run on a missing or refused record sets the record's `reset_pending`, so the run
 that finally notifies still says the record was reset. A run whose record would grow past
-the size its reader accepts announces nothing and records that as its problem.
+the size its reader accepts announces nothing and records that as its problem. A run that
+sweeps and can record writes the sweep page through its page writer, if it has one, after
+any notification and before the record; a page that cannot be written becomes the record's
+problem when the run has none of its own and the record still fits with it, and sends no
+failure notification. A run that cannot record (a held lock, a store or archive problem, a
+full record) leaves the page as it was.
 
 Two texts per problem: `detail`, which may name a path and goes only to the record, stderr
 and status; and `reason`, a fixed phrase that is all the notification carries.
@@ -32,6 +37,7 @@ import cs_store
 import cs_sweep
 import run_lock
 from cs_alert_record import RecordRead
+from cs_page_build import PageWriter
 
 Notify = Callable[[str, str], bool]
 REASON_STORE_MISSING = "the store is missing"
@@ -124,6 +130,31 @@ def _fail(
     return AlertOutcome(problem=problem.detail)
 
 
+def _settle(
+    request: AlertRequest,
+    result: cs_sweep.Sweep,
+    store: cs_store.Store,
+    chosen: cs_alert_record.AlertRecord,
+    page: PageWriter | None,
+) -> str:
+    """Write the page for `chosen`, then the record once; the run's problem.
+
+    The page is written after the notification, so its failure can never cost one. Its
+    problem becomes the record's only when the run found none of its own, and only when
+    the record still fits with it: `chosen` was checked to fit without it, and a record
+    that could not be written would cost what the run announced. Either way the page
+    problem is still the run's, so `alert` reports it.
+    """
+    problem = "" if page is None else page(result, store, chosen)
+    if not problem or chosen.problem:
+        cs_alert_record.write_alert_record(request.state, chosen)
+        return chosen.problem
+    noted = replace(chosen, problem=problem)
+    fitting = noted if cs_alert_record.fits(noted) else chosen
+    cs_alert_record.write_alert_record(request.state, fitting)
+    return problem
+
+
 def _announce(
     request: AlertRequest,
     paths: Sequence[Path],
@@ -132,8 +163,9 @@ def _announce(
     *,
     now: Callable[[], datetime],
     notify: Notify,
+    page: PageWriter | None,
 ) -> AlertOutcome:
-    """Sweep, decide, notify once for every finding, and record what was shown."""
+    """Sweep, decide, notify once for every finding, write the page, record what was shown."""
     result = cs_sweep.sweep(paths, since=None, window=request.window)
     decision = cs_alert.decide(result, store, read.record)
     finished = now().isoformat(timespec="seconds")
@@ -149,31 +181,34 @@ def _announce(
         )
         return _fail(request.state, read, full, now=now, notify=notify)
     if not decision.findings:
-        cs_alert_record.write_alert_record(request.state, done)
-        return AlertOutcome()
+        problem = _settle(request, result, store, done, page)
+        return AlertOutcome(problem=problem)
     message = cs_notify.alert_message(decision.findings, fresh=_pending(read))
     if notify(cs_notify.TITLE, message):
-        cs_alert_record.write_alert_record(request.state, done)
-        return AlertOutcome(findings=decision.findings, message=message)
-    # Not shown: keep the record as it was read, so the next run announces these again.
-    cs_alert_record.write_alert_record(
-        request.state,
-        replace(
+        chosen = done
+    else:
+        # Not shown: keep the record as it was read, so the next run announces these again.
+        chosen = replace(
             read.record,
             finished=finished,
             problem=NOTIFY_FAILED,
             reset_pending=_pending(read),
-        ),
-    )
-    return AlertOutcome(
-        findings=decision.findings, message=message, problem=NOTIFY_FAILED
-    )
+        )
+    problem = _settle(request, result, store, chosen, page)
+    return AlertOutcome(findings=decision.findings, message=message, problem=problem)
 
 
 def run_alert(
-    request: AlertRequest, *, now: Callable[[], datetime], notify: Notify
+    request: AlertRequest,
+    *,
+    now: Callable[[], datetime],
+    notify: Notify,
+    page: PageWriter | None = None,
 ) -> AlertOutcome:
     """Run once under the lock; `busy` when another run holds it.
+
+    `page`, when given, writes the sweep page after any notification; a run that fails
+    before its sweep writes none.
 
     :raises OSError: the state folder or an existing record cannot be read or written.
     """
@@ -190,4 +225,4 @@ def run_alert(
         paths = _archive(request.archive)
         if isinstance(paths, Problem):
             return _fail(request.state, read, paths, now=now, notify=notify)
-        return _announce(request, paths, store, read, now=now, notify=notify)
+        return _announce(request, paths, store, read, now=now, notify=notify, page=page)

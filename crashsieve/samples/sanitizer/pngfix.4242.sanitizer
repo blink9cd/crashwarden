@@ -1,0 +1,7 @@
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x603000000040 at pc 0x000100003e60 bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 4 at 0x603000000040 thread T0
+    #0 0x100003e60 in check_crc /<build>/src/crc.c:22:14
+    #1 0x100003d50 in fix_chunk /<build>/src/fix.c:70:7
+    #2 0x100003c40 in main /<build>/src/fix.c:130:5
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /<build>/src/crc.c:22:14 in check_crc

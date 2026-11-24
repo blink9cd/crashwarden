@@ -335,6 +335,21 @@ class BuildKeepalivePlistTest(unittest.TestCase):
             plistlib.loads(built)["EnvironmentVariables"],
         )
 
+    def test_an_empty_path_value_writes_no_path(self) -> None:
+        # An empty PATH would blank the agent's search path rather than leave launchd's own,
+        # so it is left out, as os_schedule_gen's launchd plist leaves it out.
+        built = launchd_agent.build_keepalive_plist(
+            label=LABEL,
+            program_arguments=["/opt/tool/app"],
+            working_directory="/opt/tool",
+            log_paths=("/opt/tool/out.log", "/opt/tool/err.log"),
+            path_value="",
+            environment={"INVENTED": "1"},
+        )
+        self.assertEqual(
+            {"INVENTED": "1"}, plistlib.loads(built)["EnvironmentVariables"]
+        )
+
     def test_extra_environment_may_not_set_path(self) -> None:
         # path_value is the agent's whole PATH; a second source would silently win.
         with self.assertRaises(ValueError) as caught:

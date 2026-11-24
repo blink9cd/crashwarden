@@ -1,0 +1,13 @@
+# An invented devicepull config: the two ids are placeholders, not real devices.
+stale_days = 7
+
+[[devices]]
+id = "sample-tv"          # the living-room box
+enabled = false
+destination = "pulled/tv"
+
+[[devices]]
+id = "sample-phone"
+enabled = false
+route = "idevicecrashreport"
+destination = "pulled/phone"

@@ -15,14 +15,15 @@ from unittest import mock
 import cs_libs
 
 # cs_capture imports the shared atomic_write library, so a suite imported alone (by a
-# runner that imports each grouped file on its own, not the aggregator) installs the shared libraries first, through the
-# same bounded lookup the tool runs.
+# runner that imports each test file on its own, not the aggregator) installs the shared
+# libraries first, through the same bounded lookup the tool runs.
 cs_libs.install(Path(cs_libs.__file__))
 
 import atomic_write  # noqa: E402 - import follows the library install above
 import bounded_run  # noqa: E402 - as above
 import cs_capture  # noqa: E402 - as above
 import ips_parse  # noqa: E402 - as above
+from _cs_dump_fixtures import dump_bytes  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
 from cs_capture import CaptureError  # noqa: E402 - as above
 
@@ -89,6 +90,14 @@ class CaptureTest(unittest.TestCase):
             (self.dest / cs_capture.SUMS_NAME).read_text(encoding="utf-8"),
             f"{digest}  a.ips\n",
         )
+
+    def test_a_minidump_is_refused_before_anything_is_written(self) -> None:
+        a = write_report(self.src, "a.ips", report_bytes("one"))
+        dump = write_report(self.src, "b.dmp", dump_bytes())
+        with self.assertRaises(CaptureError) as caught:
+            cs_capture.capture([a, dump], self.dest)
+        self.assertEqual(str(caught.exception), cs_capture.MINIDUMP_REFUSED)
+        self.assertFalse(self.dest.exists())
 
     @unittest.skipIf(
         sys.platform == "win32", "POSIX file modes do not apply on Windows"
@@ -240,6 +249,12 @@ class RefusedSourceTest(unittest.TestCase):
         self.assertEqual([name for name, _ in result.refused], ["a.ips"])
         self.assertIn("4", result.refused[0][1])
         self.assertFalse((self.dest / "a.ips").exists())
+
+    def test_an_upper_case_dmp_is_refused_like_a_dump(self) -> None:
+        dump = write_report(self.root / "src", "x.DMP", dump_bytes())
+        with self.assertRaises(CaptureError) as caught:
+            cs_capture.capture([self.report, dump], self.dest)
+        self.assertEqual(str(caught.exception), cs_capture.MINIDUMP_REFUSED)
 
     def test_the_report_bound_is_the_parsers(self) -> None:
         self.assertEqual(cs_capture.MAX_REPORT_BYTES, ips_parse.MAX_BYTES)

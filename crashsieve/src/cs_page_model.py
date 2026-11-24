@@ -1,0 +1,289 @@
+"""The sweep page's model: a sweep, the store and the alert record, as nine triage groups.
+
+This layer is pure: nothing here reads a file, the clock or the store's file, so every rule
+is tested on invented sweeps. It holds raw values, report text included, exactly as the
+sweep read them, and leaves every escape to the renderer, which alone knows its output's
+syntax.
+
+- A signature the store does not know waits for a look; so does an open lead whose report
+  count grew past its mark (`cs_alert.grown_leads`), which is also under Investigating.
+- A known signature goes to the group its entry's verdict maps to (`VERDICT_GROUP`), as
+  part of its entry's row for its OS family (`cs_page_entry`).
+- A suspect burst waits while any of its signatures is unrecorded; once all are recorded it
+  has been triaged and is not shown.
+- Signatures sort newest last-seen first, by capture time, never by display string.
+- Each signature carries its newest report's OS family, size, error detail, sample stack
+  and launcher (`cs_error`, `cs_size`), and the distinct kinds of all its reports
+  (`cs_sweep.source_label`), newest first; each report carries its own.
+- Each group holds at most `GROUP_ROWS` rows: a verdict group its newest entries, Waiting
+  its newest signatures, then bursts; the rest are only counted (`rows_hidden`), so no later step sees more.
+- Simulated lists the sweep's simulated dumps, newest first, at most `SIMULATED_ROWS`; a
+  simulated dump is no crash, so it is in no signature and never waiting.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from types import MappingProxyType
+from typing import Final
+
+from cs_alert import grown_leads
+from cs_alert_record import AlertRecord
+from cs_error import error_detail, launched_by, os_family, sample_stack
+from cs_group import by_signature
+from cs_page_entry import Keyed, entry_rows, sorted_entries, sorted_views
+from cs_page_views import BurstView as BurstView
+from cs_page_views import EntryView as EntryView
+from cs_page_views import Group as Group
+from cs_page_views import PageModel as PageModel
+from cs_page_views import ReportView as ReportView
+from cs_page_views import SignatureView as SignatureView
+from cs_page_views import SimulatedView as SimulatedView
+from cs_row import Row, capture_time
+from cs_size import size_of
+from cs_store import Entry, Store
+from cs_sweep import Sweep, source_label
+
+#: Every group's key and title, in the order the page lists them.
+GROUPS: Final = (
+    ("waiting", "Needs triage"),
+    ("investigating", "Investigating"),
+    ("worth", "Worth reporting"),
+    ("reported", "Reported"),
+    ("fixed", "Fixed upstream"),
+    ("ours", "Ours"),
+    ("ignored", "Ignored"),
+    ("unreadable", "Unreadable"),
+    ("simulated", "Simulated"),
+)
+#: The group each store verdict files a known signature under.
+VERDICT_GROUP: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "open-lead": "investigating",
+        "candidate": "worth",
+        "filed": "reported",
+        "fixed-upstream": "fixed",
+        "ours": "ours",
+        "not-worth-reporting": "ignored",
+    }
+)
+#: The most reports shown under one signature; the rest are counted as earlier.
+REPORTS_PER_SIGNATURE: Final = 20
+#: The most unreadable files listed; the rest are counted as hidden.
+UNREADABLE_ROWS: Final = 200
+#: The most simulated dumps listed; the rest are counted as hidden.
+SIMULATED_ROWS: Final = 200
+#: The most rows one group lists (signatures and bursts, or entries); the rest are
+#: counted as hidden.
+GROUP_ROWS: Final = 200
+#: The most signatures one entry row lists; the rest are counted.
+ENTRY_SIGNATURES: Final = 20
+#: How the page shows a time: to the minute, with its UTC offset.
+DISPLAY_FORMAT: Final = "%Y-%m-%d %H:%M %z"
+#: Needs triage's key, owned here for every page module.
+WAITING: Final = "waiting"
+UNREADABLE: Final = "unreadable"
+#: Simulated's key, owned here for every page module.
+SIMULATED: Final = "simulated"
+_TITLES: Final[Mapping[str, str]] = MappingProxyType(dict(GROUPS))
+
+
+#: A row paired with its parsed capture time.
+_Timed = tuple[datetime, Row]
+
+
+def _partition(rows: Sequence[Row]) -> tuple[list[_Timed], list[Row]]:
+    """Rows with a parseable capture time, paired with it, and the rest; both in file order.
+
+    Each row's time is parsed here once, and every later step reuses the pairs.
+    """
+    timed: list[_Timed] = []
+    untimed: list[Row] = []
+    for row in rows:
+        when = capture_time(row)
+        if when is None:
+            untimed.append(row)
+        else:
+            timed.append((when, row))
+    return timed, untimed
+
+
+def _seen(timed: Sequence[_Timed]) -> tuple[datetime | None, datetime | None]:
+    """The earliest and latest of the parsed times, or None for both when there are none."""
+    times = [when for when, _ in timed]
+    return (min(times), max(times)) if times else (None, None)
+
+
+def _shown(when: datetime | None) -> str:
+    """`when` in the page's display format, or empty when there is none."""
+    return "" if when is None else when.strftime(DISPLAY_FORMAT)
+
+
+def _newest_first(timed: Sequence[_Timed], untimed: Sequence[Row]) -> list[Row]:
+    """Timed rows newest first, then the untimed rows in file order."""
+    # A stable sort, so equal times keep file order too.
+    ordered = sorted(timed, key=lambda pair: pair[0], reverse=True)
+    return [row for _, row in ordered] + list(untimed)
+
+
+def _reports(rows: Sequence[Row], cap: int) -> tuple[ReportView, ...]:
+    """The first `cap` of already-ordered rows as report views."""
+    return tuple(
+        ReportView(
+            r.time,
+            r.file,
+            r.termination,
+            r.frames,
+            r.producer,
+            r.target,
+            r.link,
+            source_label(r),
+        )
+        for r in rows[:cap]
+    )
+
+
+def _view(
+    sig: str,
+    rows: Sequence[Row],
+    entry: Entry | None,
+    cap: int,
+    grown_from: int | None,
+    store_path: str,
+) -> Keyed:
+    """The signature's view, keyed by its last-seen instant.
+
+    Process, path, exception and signal come from the newest row; a signature with no
+    parseable time takes them from its first row in file order.
+    """
+    timed, untimed = _partition(rows)
+    ordered = _newest_first(timed, untimed)
+    newest = ordered[0]
+    first, last = _seen(timed)
+    reports = _reports(ordered, cap)
+    view = SignatureView(
+        signature=sig,
+        process=newest.process,
+        path=newest.path,
+        exception=newest.exception,
+        signal=newest.signal,
+        count=len(rows),
+        first_seen=_shown(first),
+        last_seen=_shown(last),
+        entry=entry,
+        reports=reports,
+        earlier=len(rows) - len(reports),
+        grown_from=grown_from,
+        record_store=store_path,
+        os=os_family(newest.os_version),
+        size=size_of(newest),
+        detail=error_detail(newest),
+        stack=sample_stack(newest),
+        launched_by=launched_by(newest),
+        last_instant=last,
+        # dict.fromkeys keeps each kind once, in the order first met: newest first.
+        sources=tuple(dict.fromkeys(source_label(r) for r in ordered)),
+    )
+    return last, view
+
+
+def _sorted(views: Sequence[Keyed]) -> tuple[SignatureView, ...]:
+    """`views` in display order, their keys dropped."""
+    return tuple(view for _, view in sorted_views(views))
+
+
+def _bursts(result: Sweep, store: Store) -> tuple[BurstView, ...]:
+    """Each suspect burst with at least one signature the store does not know."""
+    return tuple(
+        BurstView(b.id, b.process, b.build, b.start, b.end, b.signatures)
+        for b in result.bursts
+        if b.suspect and any(store.lookup(s) is None for s in b.signatures)
+    )
+
+
+def _limited(
+    key: str,
+    views: Sequence[Keyed],
+    bursts: tuple[BurstView, ...],
+    rows: int,
+) -> Group:
+    """Group `key`: its first `rows` signatures in display order, then bursts; rest counted."""
+    signatures = _sorted(views)
+    kept = signatures[:rows]
+    kept_bursts = bursts[: rows - len(kept)]
+    hidden = len(signatures) + len(bursts) - len(kept) - len(kept_bursts)
+    return Group(key, _TITLES[key], kept, kept_bursts, rows_hidden=hidden)
+
+
+def _waiting(views: Sequence[Keyed], bursts: tuple[BurstView, ...], rows: int) -> Group:
+    """Needs triage: unrecorded signatures, grown leads and untriaged bursts."""
+    waiting = [k for k in views if k[1].entry is None or k[1].grown_from is not None]
+    return _limited(WAITING, waiting, bursts, rows)
+
+
+def _by_verdict(views: Sequence[Keyed], key: str, rows: int, cap: int) -> Group:
+    """The group `key`: a row per entry and OS whose verdict maps to it, newest first."""
+    held: list[tuple[Entry, Keyed]] = []
+    for when, view in views:
+        if view.entry is not None and VERDICT_GROUP[view.entry.verdict] == key:
+            held.append((view.entry, (when, view)))
+    entries = sorted_entries(entry_rows(held, cap))
+    kept = entries[:rows]
+    hidden = len(entries) - len(kept)
+    return Group(key, _TITLES[key], entries=kept, rows_hidden=hidden)
+
+
+def _unreadable(result: Sweep) -> Group:
+    """Unreadable: the first UNREADABLE_ROWS files in sweep order, the rest counted."""
+    kept = result.unreadable[:UNREADABLE_ROWS]
+    hidden = len(result.unreadable) - len(kept)
+    return Group(
+        UNREADABLE, _TITLES[UNREADABLE], unreadable=kept, unreadable_hidden=hidden
+    )
+
+
+def _simulated(result: Sweep) -> Group:
+    """Simulated: the newest SIMULATED_ROWS simulated dumps, the rest counted."""
+    ordered = _newest_first(*_partition(result.simulated))
+    kept = tuple(
+        SimulatedView(r.process, r.time, r.file) for r in ordered[:SIMULATED_ROWS]
+    )
+    hidden = len(ordered) - len(kept)
+    return Group(SIMULATED, _TITLES[SIMULATED], simulated=kept, simulated_hidden=hidden)
+
+
+def build_model(
+    result: Sweep,
+    store: Store,
+    record: AlertRecord,
+    *,
+    built: datetime,
+    archive: Sequence[str],
+    reports_cap: int = REPORTS_PER_SIGNATURE,
+    group_rows: int = GROUP_ROWS,
+    entry_signatures: int = ENTRY_SIGNATURES,
+    store_path: str = "",
+) -> PageModel:
+    """The page model for `result`, triaged by `store` and `record`, built at `built`.
+
+    `store_path` is where `store` was read from, "" for none: the record command names it.
+    """
+    # Each grown lead's mark: the report count it grew from.
+    grown = {lead[0]: lead[3] for lead in grown_leads(result, store, record)}
+    views = [
+        _view(sig, rows, store.lookup(sig), reports_cap, grown.get(sig), store_path)
+        for sig, rows in by_signature(result.rows).items()
+    ]
+    apart = (WAITING, UNREADABLE, SIMULATED)
+    verdict_keys = [key for key, _ in GROUPS if key not in apart]
+    groups = (
+        _waiting(views, _bursts(result, store), group_rows),
+        *(
+            _by_verdict(views, key, group_rows, entry_signatures)
+            for key in verdict_keys
+        ),
+        _unreadable(result),
+        _simulated(result),
+    )
+    return PageModel(built.strftime(DISPLAY_FORMAT), tuple(archive), groups)

@@ -12,6 +12,7 @@ the string the code under test just produced.
 
 from __future__ import annotations
 
+import inspect
 import plistlib
 import unittest
 import xml.etree.ElementTree as ET
@@ -25,6 +26,7 @@ _NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 _WEEKLY = sa.WeeklySchedule(weekday="Monday", hour=4, minute=45)
 _START = date(2026, 1, 5)
 _PROGRAM = "/opt/example/bin/report"
+_SAMPLES = Path(sa.__file__).resolve().parent / "samples"
 
 
 def _exec_fields(xml: str) -> "dict[str, str | None]":
@@ -259,6 +261,88 @@ class LaunchdKeywordTests(unittest.TestCase):
             path,
             Path("/opt/example/user/Library/LaunchAgents/local.nightly-report.plist"),
         )
+
+
+class LaunchdEnvironmentTests(unittest.TestCase):
+    """``environment=``: further variables beside PATH, and no second source of PATH."""
+
+    def test_no_environment_matches_the_stored_sample_plists(self) -> None:
+        # The committed samples were rendered before environment= existed, so a call
+        # that names no environment must still reproduce them byte for byte: the weekly
+        # one with a PATH, the daily one with no EnvironmentVariables key at all.
+        weekly = sa.build_launchd_plist(
+            sa.WeeklySchedule(weekday="Sunday", hour=3, minute=15),
+            "/usr/bin/python3",
+            None,
+            None,
+            "/usr/local/bin:/usr/bin:/bin",
+            label="weekly-backup",
+            args=("/opt/example/backup.py", "--mode", "run"),
+            working_directory="/opt/example",
+            log_paths=(
+                "/var/tmp/example-logs/weekly-backup.out.log",
+                "/var/tmp/example-logs/weekly-backup.err.log",
+            ),
+        )
+        daily = sa.build_launchd_plist(
+            sa.DailySchedule(hour=2, minute=30),
+            _PROGRAM,
+            None,
+            None,
+            "",
+            label="nightly-report",
+            args=("--out=/var/tmp/report dir",),
+        )
+        samples = (("weekly/weekly-backup", weekly), ("daily/nightly-report", daily))
+        for name, built in samples:
+            with self.subTest(sample=name):
+                self.assertEqual((_SAMPLES / f"{name}.plist").read_bytes(), built)
+
+    def test_extra_environment_is_written_beside_path(self) -> None:
+        built = sa.build_launchd_plist(
+            _WEEKLY,
+            _PROGRAM,
+            None,
+            None,
+            FAKE_PATH,
+            environment={"TMPDIR": "/var/tmp/scratch/tmp/", "INVENTED": "1"},
+        )
+        self.assertEqual(
+            {"PATH": FAKE_PATH, "TMPDIR": "/var/tmp/scratch/tmp/", "INVENTED": "1"},
+            plistlib.loads(built)["EnvironmentVariables"],
+        )
+
+    def test_extra_environment_is_written_alone_when_path_is_inherited(self) -> None:
+        # An empty path_value means "inherit launchd's PATH", so no PATH key is written,
+        # with or without further variables; writing PATH empty would blank the search.
+        built = sa.build_launchd_plist(
+            _WEEKLY, _PROGRAM, None, None, "", environment={"TMPDIR": "/var/tmp/s/"}
+        )
+        self.assertEqual(
+            {"TMPDIR": "/var/tmp/s/"}, plistlib.loads(built)["EnvironmentVariables"]
+        )
+
+    def test_extra_environment_may_not_set_path(self) -> None:
+        # path_value is the agent's whole PATH; a second source would silently win.
+        for path_value in (FAKE_PATH, ""):
+            with self.subTest(path_value=path_value):
+                with self.assertRaises(ValueError) as caught:
+                    sa.build_launchd_plist(
+                        _WEEKLY,
+                        _PROGRAM,
+                        None,
+                        None,
+                        path_value,
+                        environment={"PATH": "/elsewhere"},
+                    )
+                self.assertIn("path_value", str(caught.exception))
+
+    def test_the_default_environment_cannot_be_changed_in_place(self) -> None:
+        # Shared by every call, so a caller mutating it would leak into the next plist.
+        signature = inspect.signature(sa.build_launchd_plist)
+        default = signature.parameters["environment"].default
+        with self.assertRaises(TypeError):
+            default["TMPDIR"] = "/var/tmp/leak/"
 
 
 class CronKeywordTests(unittest.TestCase):

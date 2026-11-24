@@ -14,6 +14,7 @@ import json
 import unittest
 
 import _ips_fixture  # noqa: F401 - puts the tool's src/ on sys.path
+import ips_check
 import ips_redact
 import ips_report
 from hypothesis import HealthCheck, example, given, settings
@@ -196,8 +197,8 @@ class RewritePathsPropertyTest(unittest.TestCase):
             self.assertNotIn(folder, out)
         self.assertIn(last, out)
 
-    # Seeds from the cost review: long slash runs and tilde chains, which a quadratic
-    # pattern or a pass per rewrite turned into a hang.
+    # Seeds: long slash runs and tilde chains, which a quadratic pattern or a pass per
+    # rewrite turned into a hang.
     @example("/" * 4096 + "Users/x" + "/" * 4096)
     @example("~a" * 2048)
     @example("(~a~b~c)" + "/" * 4096 + "var/folders/a")
@@ -208,3 +209,46 @@ class RewritePathsPropertyTest(unittest.TestCase):
         except ips_report.IpsError:
             return  # a string still changing after the pass bound is refused
         self.assertEqual(ips_redact.rewrite_paths(out), out)
+
+
+#: The text the scrub writes itself, glued with separators and lone bracket characters.
+_OWN_PIECES = st.sampled_from(
+    [
+        ips_report.REDACTED,
+        ips_redact.HOME_TOKEN,
+        ips_redact.TEMP_TOKEN,
+        "<unknown-key-1>",
+        "<unknown-key-700>",
+        "/*/",
+        " ",
+        "<",
+        ">",
+        "-",
+    ]
+)
+#: Names made of the words inside the scrub's own text, in either case.
+_NAMES = st.sampled_from(["home", "HOME", "temp", "dir", "redacted", "key", "unknown"])
+
+
+class OwnTextPropertyTest(unittest.TestCase):
+    """The scrub's own text never fails the name check; a name beside it always does."""
+
+    @given(st.lists(_OWN_PIECES, max_size=8).map("".join), _NAMES)
+    def test_own_text_alone_passes(self, text: str, name: str) -> None:
+        report = ips_report.Report({}, {"ktriageinfo": text})
+        self.assertEqual(ips_check.leftover_problems(report, (name,)), [])
+
+    @given(
+        st.lists(_OWN_PIECES, max_size=4).map("".join),
+        st.lists(_OWN_PIECES, max_size=4).map("".join),
+        _NAMES,
+    )
+    def test_a_name_beside_own_text_fails(
+        self, before: str, after: str, name: str
+    ) -> None:
+        report = ips_report.Report({}, {"ktriageinfo": before + name + after})
+        # Assembled pieces can also spell a home path (``/*/home/*/``), a second finding.
+        self.assertIn(
+            "body.ktriageinfo: the current user name survives",
+            ips_check.leftover_problems(report, (name,)),
+        )

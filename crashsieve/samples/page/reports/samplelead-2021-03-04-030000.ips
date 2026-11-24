@@ -1,0 +1,50 @@
+{"bug_type": "309", "app_name": "samplelead", "name": "samplelead", "os_version": "macOS 11.2 (20D64)"}
+{
+  "captureTime": "2021-03-04 03:00:00.0000 +0000",
+  "procName": "samplelead",
+  "procPath": "/opt/sample/bin/samplelead",
+  "parentProc": "sampleshell",
+  "responsibleProc": "samplelead",
+  "exception": {
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGSEGV",
+    "subtype": "KERN_INVALID_ADDRESS at 0x0000000104c0ffee"
+  },
+  "termination": {
+    "indicator": "Segmentation fault: 11"
+  },
+  "faultingThread": 1,
+  "threads": [
+    {
+      "id": 0,
+      "frames": []
+    },
+    {
+      "id": 1,
+      "name": "worker",
+      "frames": [
+        {
+          "imageIndex": 1,
+          "imageOffset": 16,
+          "symbol": "sample_read"
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 16,
+          "symbol": "main"
+        }
+      ],
+      "triggered": true
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "samplelead",
+      "uuid": "00000000-0000-0000-0000-00000000000d"
+    },
+    {
+      "name": "libsample.dylib",
+      "uuid": "00000001-0000-0000-0000-000000000000"
+    }
+  ]
+}

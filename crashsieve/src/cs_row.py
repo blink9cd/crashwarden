@@ -1,9 +1,13 @@
 """Turn one parsed crash report into one row of the fields a triage reads.
 
-It reads the report's body before any keep-list is applied (scrubbing is `ips_scrub`'s job,
+It reads the report's body, and the OS version from its header line, before any keep-list is applied (scrubbing is `ips_scrub`'s job,
 for what leaves the machine), so the parent and responsible process and the abort messages
 (`asi`) are available. The body is untrusted: every field is read through a checked accessor,
-and a missing or mistyped field reads as empty, never as an exception.
+and a missing or mistyped field reads as empty, never as an exception. Every file is read
+through `cs_read`, never through a link or on a pipe.
+
+The `ips_parse` and `atomic_write` libraries must already be importable: the caller installs
+them through `cs_libs.install` first.
 """
 
 from __future__ import annotations
@@ -14,12 +18,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from ips_parse import IpsError, ReadError, read_report
+from cs_read import OverCap, read_capped, read_head
+from ips_parse import MAX_BYTES as MAX_IPS_BYTES
+from ips_parse import IpsError, parse_report
 
 #: Frames kept per row; a signature uses fewer (cs_group.SIGNATURE_FRAMES).
 TOP_FRAMES = 8
-#: The body's `captureTime` format, which `hang_row` also reads and writes.
-_CAPTURE_FORMAT = "%Y-%m-%d %H:%M:%S.%f %z"
+#: The body's `captureTime` format, which `hang_row` also reads and writes, and
+#: `cs_dump_row` writes a dump's time in.
+CAPTURE_FORMAT = "%Y-%m-%d %H:%M:%S.%f %z"
 #: What an unsymbolized frame or an unknown image reads as.
 _UNKNOWN = "?"
 #: The most of a `.hang` file read for its header; the header is its first few lines.
@@ -29,6 +36,9 @@ _HANG_COMMAND = "Command"
 _HANG_PATH = "Path"
 _HANG_PARENT = "Parent"
 _HANG_TIME = "Date/Time"
+_HANG_OS = "OS Version"
+#: The exception a `.hang` report's row carries; it has no signal.
+HANG = "hang"
 #: macOS's hang file stem: the process, `_YYYY-MM-DD-HHMMSS`, then the host name.
 _HANG_STEM = re.compile(r"(.+?)_[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(?:_.*)?", re.DOTALL)
 #: A parent written with its process ID, `name [pid]`.
@@ -53,6 +63,24 @@ class Row:
     thread: str
     frames: tuple[str, ...]
     build: str
+    #: The OS the report was written on, as the report states it ("macOS 11.2 (20D64)").
+    os_version: str
+    #: Each kept frame's symbol, empty when unknown; one per frame, in the same order.
+    symbols: tuple[str, ...]
+    #: A sanitizer report's sidecar fields, shown and never signed; empty for every other
+    #: report kind (`cs_sanitizer`).
+    producer: str = ""
+    target: str = ""
+    link: str = ""
+
+
+@dataclass(frozen=True)
+class SanitizerRow(Row):
+    """A row read from a sanitizer report: the same fields, and in no burst.
+
+    Its own class, so grouping can tell it from an `.ips` row by what read it, never by a
+    field the report's own text could forge.
+    """
 
 
 @dataclass(frozen=True)
@@ -150,11 +178,12 @@ def _build(body: dict[str, object], process: str) -> str:
 
 
 # fuzz-target
-def row_from_body(file: str, body: dict[str, object]) -> Row:
-    """Build a row from a parsed body; never raises, whatever the body holds."""
+def row_from_body(file: str, body: dict[str, object], header: object = None) -> Row:
+    """Build a row from a parsed body and header line; never raises, whatever they hold."""
     images = _list(body, "usedImages")
     thread = _triggered_thread(body)
-    frames = tuple(_frame(f, images) for f in _list(thread, "frames")[:TOP_FRAMES])
+    kept = _list(thread, "frames")[:TOP_FRAMES]
+    frames = tuple(_frame(f, images) for f in kept)
     exception = _get(body, "exception")
     process = _text(body, "procName")
     return Row(
@@ -172,16 +201,30 @@ def row_from_body(file: str, body: dict[str, object]) -> Row:
         thread=_text(thread, "name"),
         frames=frames,
         build=_build(body, process),
+        os_version=_text(header, "os_version"),
+        symbols=tuple(_text(f, "symbol") for f in kept),
     )
 
 
 def read_row(path: Path) -> Row | Unreadable:
-    """Read and parse the `.ips` file at `path` into a row, or say why it could not be."""
+    """Read and parse the `.ips` file at `path` into a row, or say why it could not be.
+
+    Read through `cs_read.read_capped`, so a link or a pipe is unreadable rather than
+    followed or waited on; the reasons are `ips_parse.read_report`'s own wording.
+    """
     try:
-        report = read_report(path)
-    except (IpsError, ReadError) as exc:
+        data = read_capped(path, MAX_IPS_BYTES).data
+    except OverCap:
+        return Unreadable(
+            str(path), f"not a crash report: larger than {MAX_IPS_BYTES} bytes"
+        )
+    except OSError as exc:
+        return Unreadable(str(path), f"could not read: {exc.strerror or exc}")
+    try:
+        report = parse_report(data)
+    except IpsError as exc:
         return Unreadable(str(path), str(exc))
-    return row_from_body(str(path), report.body)
+    return row_from_body(str(path), report.body, report.head)
 
 
 # fuzz-target
@@ -215,13 +258,30 @@ def process_from_stem(stem: str) -> str:
     return match.group(1) if match else stem
 
 
-def _hang_time(stated: str, path: Path) -> str:
-    """The header's `Date/Time` when it parses, else the file's modification time."""
+def modified_text(mtime: float) -> str:
+    """A modification time in the capture format, in this machine's zone.
+
+    Empty when `datetime` cannot hold it: a volume may store a time past year 9999 (or a
+    NaN), and one such file must leave its report a row without a time, not end a sweep.
+    """
     try:
-        datetime.strptime(stated, _CAPTURE_FORMAT)
+        when = datetime.fromtimestamp(mtime).astimezone()
+    except (OverflowError, ValueError, OSError):
+        # OverflowError past time_t, ValueError past year 9999 or for NaN, and OSError
+        # where the platform's localtime() refuses the value.
+        return ""
+    return when.strftime(CAPTURE_FORMAT)
+
+
+def _hang_time(stated: str, path: Path) -> str:
+    """The header's `Date/Time` when it parses, else the file's modification time.
+
+    Empty when neither is a time (see `modified_text`).
+    """
+    try:
+        datetime.strptime(stated, CAPTURE_FORMAT)
     except ValueError:
-        when = datetime.fromtimestamp(os.stat(path).st_mtime).astimezone()
-        return when.strftime(_CAPTURE_FORMAT)
+        return modified_text(os.stat(path).st_mtime)
     return stated
 
 
@@ -231,11 +291,14 @@ def hang_row(path: Path) -> Row:
     The process is the header's `Command`, never the file name's host-name suffix, so one
     process's hangs share a signature and a recorded row names no machine.
 
-    :raises OSError: the file cannot be read (removed mid-sweep, say); the caller handles
-        it per file.
+    :raises OSError: the file cannot be read (removed mid-sweep, say), or is a link or
+        not a regular file (a pipe, say, which is never waited on); the caller handles it
+        per file.
     """
-    with path.open("rb") as handle:
-        header = hang_header(handle.read(HANG_PREFIX_BYTES))
+    head = read_head(path, HANG_PREFIX_BYTES)
+    if head is None:
+        raise OSError(f"{path.name} is not a regular file")
+    header = hang_header(head)
     return Row(
         file=str(path),
         time=_hang_time(header.get(_HANG_TIME, ""), path),
@@ -243,7 +306,7 @@ def hang_row(path: Path) -> Row:
         path=header.get(_HANG_PATH, ""),
         parent=parent_without_pid(header.get(_HANG_PARENT, "")),
         responsible="",
-        exception="hang",
+        exception=HANG,
         signal="",
         subtype="",
         termination="",
@@ -251,12 +314,14 @@ def hang_row(path: Path) -> Row:
         thread="",
         frames=(),
         build="",
+        os_version=header.get(_HANG_OS, ""),
+        symbols=(),
     )
 
 
 def capture_time(row: Row) -> datetime | None:
     """The row's capture time as an aware datetime, or None when it does not parse."""
     try:
-        return datetime.strptime(row.time, _CAPTURE_FORMAT)
+        return datetime.strptime(row.time, CAPTURE_FORMAT)
     except ValueError:
         return None

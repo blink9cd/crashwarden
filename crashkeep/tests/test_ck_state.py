@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import stat
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from hypothesis import given
@@ -22,6 +24,7 @@ RECORD = RunRecord(
     1,
     ("/x: Permission denied",),
     ("/y: boom",),
+    5,
 )
 
 
@@ -64,6 +67,9 @@ class RecordTest(unittest.TestCase):
             b"[" * 100_000 + b"]" * 100_000,
             good.replace(b'"copied": 2', b'"copied": -1'),
             good.replace(b'"copied": 2', b'"copied": true'),
+            good.replace(b'"pruned": 5', b'"pruned": -1'),
+            good.replace(b'"pruned": 5', b'"pruned": true'),
+            good.replace(b'"pruned": 5', b'"pruned": "5"'),
             good.replace(b'"finished": "2021', b'"finished": 7, "x": "2021'),
             good.replace(b'"unreadable": [', b'"unreadable": [1, '),
             good.replace(b'"failures": [', b'"failures": 3, "x": ['),
@@ -72,10 +78,99 @@ class RecordTest(unittest.TestCase):
             with self.subTest(data=data[:40]):
                 self.assertIsNone(ck_state.parse_run_record(data))
 
+    def test_the_pruned_count_round_trips(self) -> None:
+        parsed = ck_state.parse_run_record(ck_state.record_bytes(RECORD))
+        assert parsed is not None
+        self.assertEqual(parsed.pruned, 5)
+
+    def test_a_record_from_before_the_pruned_count_loads_with_none_pruned(self) -> None:
+        # An earlier version wrote no `pruned` key; its record still loads.
+        obj = json.loads(ck_state.record_bytes(RECORD))
+        del obj["pruned"]
+        parsed = ck_state.parse_run_record(json.dumps(obj).encode())
+        self.assertEqual(parsed, replace(RECORD, pruned=0))
+
     @given(st.binary(max_size=512))
     def test_fuzz_parse_run_record(self, data: bytes) -> None:
         result = ck_state.parse_run_record(data)
         self.assertTrue(result is None or isinstance(result, RunRecord))
+
+
+class DiscoveryFieldsTest(unittest.TestCase):
+    """The record's `discovered` and `unlisted` names: their shape, and every refusal."""
+
+    FOUND = replace(
+        RECORD,
+        discovered=("App/Crashpad/completed", "Firefox/Crash Reports/pending"),
+        unlisted=("Locked App", "."),
+    )
+
+    def with_field(self, key: str, value: object) -> bytes:
+        """FOUND's bytes with `key` set to `value`."""
+        obj = json.loads(ck_state.record_bytes(self.FOUND))
+        obj[key] = value
+        return json.dumps(obj).encode()
+
+    def test_both_fields_round_trip(self) -> None:
+        parsed = ck_state.parse_run_record(ck_state.record_bytes(self.FOUND))
+        self.assertEqual(parsed, self.FOUND)
+
+    def test_a_record_from_before_them_reads_both_as_empty(self) -> None:
+        obj = json.loads(ck_state.record_bytes(self.FOUND))
+        del obj["discovered"], obj["unlisted"]
+        parsed = ck_state.parse_run_record(json.dumps(obj).encode())
+        self.assertEqual(parsed, RECORD)
+        assert parsed is not None
+        self.assertEqual(((), ()), (parsed.discovered, parsed.unlisted))
+
+    def test_the_cap_is_two_hundred(self) -> None:
+        self.assertEqual(200, ck_state.MAX_DISCOVERY_KEPT)
+
+    def test_each_malformed_name_list_makes_the_record_malformed(self) -> None:
+        over = ["A/Crashpad/completed"] * (ck_state.MAX_DISCOVERY_KEPT + 1)
+        bad: list[tuple[str, object]] = []
+        for key in ("discovered", "unlisted"):
+            bad += [
+                (key, ["/abs/Crashpad/completed"]),
+                (key, ["a/../Crashpad/completed"]),
+                (key, ["a//Crashpad/completed"]),
+                (key, ["a/./Crashpad/completed"]),
+                (key, [""]),
+                (key, [7]),
+                (key, "A/Crashpad/completed"),
+                (key, over),
+            ]
+        bad += [("discovered", ["App/Crashpad/new"]), ("discovered", ["."])]
+        for key, value in bad:
+            with self.subTest(key=key, value=str(value)[:40]):
+                self.assertIsNone(
+                    ck_state.parse_run_record(self.with_field(key, value))
+                )
+
+    def test_a_discovered_name_with_a_control_character_or_nul_is_malformed(
+        self,
+    ) -> None:
+        for name in (
+            "A\x1b/Crashpad/completed",
+            "A\x00/Crashpad/completed",
+            "A\x7f/Crashpad/pending",
+        ):
+            with self.subTest(name=repr(name)):
+                data = self.with_field("discovered", [name])
+                self.assertIsNone(ck_state.parse_run_record(data))
+
+    def test_an_unlisted_name_with_a_control_character_still_loads(self) -> None:
+        # Unlisted names are only shown, spelled out by status; never watched.
+        data = self.with_field("unlisted", ["Locked\x1bApp"])
+        parsed = ck_state.parse_run_record(data)
+        assert parsed is not None
+        self.assertEqual(("Locked\x1bApp",), parsed.unlisted)
+
+    def test_exactly_the_cap_is_kept(self) -> None:
+        names = ["A/Crashpad/completed"] * ck_state.MAX_DISCOVERY_KEPT
+        parsed = ck_state.parse_run_record(self.with_field("discovered", names))
+        assert parsed is not None
+        self.assertEqual(tuple(names), parsed.discovered)
 
 
 if __name__ == "__main__":

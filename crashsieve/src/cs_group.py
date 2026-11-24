@@ -3,7 +3,10 @@
 A signature is the process, exception, signal and the crashed thread's top three frames. A
 burst is reports from one binary build within a time window. Memory corruption crashes
 wherever the damaged memory is next touched, so one bug shows up as several signatures; the
-burst ties them together, and a burst spanning two or more signatures is flagged.
+burst ties them together, and a burst spanning two or more signatures is flagged. A
+sanitizer report joins no burst, even with a build: a sanitizer stops at the first bad
+access, so the premise does not hold, and a fuzzer finds several bugs in one build within
+minutes, which would read as corruption.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from cs_row import Row, capture_time
+from cs_row import Row, SanitizerRow, capture_time
 
 #: Frames of the crashed thread a signature uses, top first.
 SIGNATURE_FRAMES = 3
@@ -93,11 +96,14 @@ def _order(pair: _Timed) -> tuple[datetime, str]:
 
 
 def _timed_by_build(rows: Sequence[Row]) -> dict[str, list[_Timed]]:
-    """Rows with a parseable time and a build, grouped by build and sorted by `_order`."""
+    """Rows with a parseable time and a build, grouped by build and sorted by `_order`.
+
+    A sanitizer report's row is left out whatever it holds.
+    """
     by_build: dict[str, list[_Timed]] = defaultdict(list)
     for row in rows:
         when = capture_time(row)
-        if when is not None and row.build:
+        if when is not None and row.build and not isinstance(row, SanitizerRow):
             by_build[row.build].append((when, row))
     for timed in by_build.values():
         timed.sort(key=_order)
@@ -121,7 +127,8 @@ def _split_on_gaps(timed: list[_Timed], window: timedelta) -> list[list[_Timed]]
 def find_bursts(rows: Sequence[Row], window: timedelta = DEFAULT_WINDOW) -> list[Burst]:
     """Bursts of two or more reports; a gap longer than `window` starts a new one.
 
-    A row without a parseable capture time or a build cannot be placed, so it is left out.
+    A row without a parseable capture time or a build cannot be placed, so it is left out,
+    and so is a sanitizer report's.
     Bursts come out ordered by their first report (time, then file, then build), so the
     result does not depend on the order `rows` arrived in.
     """

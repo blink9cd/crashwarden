@@ -11,8 +11,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import _cs_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
-import cs_config
-from cs_config import ConfigError, SieveConfig
+import cs_libs
+
+# cs_config reads `daily_at` through launchd_agent, which only cs_libs puts on sys.path.
+cs_libs.install(Path(cs_libs.__file__))
+
+import cs_config  # noqa: E402 - needs the library path installed above
+from cs_config import ConfigError, SieveConfig  # noqa: E402 - as above
 
 # crashkeep's own modules, from the sibling command's src/, so the test below compares
 # cs_config's restated run-record path with the rule crashkeep itself follows.
@@ -102,6 +107,43 @@ class SieveConfigTest(unittest.TestCase):
                 self.path.write_text(text, encoding="utf-8", newline="\n")
                 with self.assertRaises(ConfigError):
                     cs_config.load_sieve_config(self.path, home=HOME, required=True)
+
+    def parse(self, text: str) -> SieveConfig:
+        """`text` parsed with this test's folder as the config's own."""
+        return cs_config.parse_sieve_config(text, home=HOME, base=self.folder)
+
+    def test_daily_at_parses_to_a_calendar_interval(self) -> None:
+        got = self.parse('daily_at = "06:30"\n')
+        self.assertEqual(got.daily_at, {"Hour": 6, "Minute": 30})
+
+    def test_an_absent_daily_at_is_the_alert_agents_default(self) -> None:
+        self.assertEqual(self.parse("").daily_at, {"Hour": 12, "Minute": 15})
+        self.assertEqual(cs_config.DEFAULT_DAILY_AT, {"Hour": 12, "Minute": 15})
+        missing = cs_config.load_sieve_config(self.path, home=HOME, required=False)
+        self.assertEqual(missing.daily_at, {"Hour": 12, "Minute": 15})
+
+    def test_a_bad_daily_at_raises_the_config_error(self) -> None:
+        for text in ('daily_at = "6:30"\n', "daily_at = 630\n", 'daily_at = "24:00"\n'):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(ConfigError, "daily_at"),
+            ):
+                self.parse(text)
+
+    def test_the_three_paths_parse_as_before_beside_daily_at(self) -> None:
+        got = self.parse(
+            'store = "s.toml"\nledger = "~/l.md"\nevidence_root = "e"\n'
+            'daily_at = "23:59"\n'
+        )
+        self.assertEqual(
+            (got.store, got.ledger, got.evidence_root),
+            (self.folder / "s.toml", HOME / "l.md", self.folder / "e"),
+        )
+        self.assertEqual(got.daily_at, {"Hour": 23, "Minute": 59})
+
+    def test_an_unknown_key_is_still_refused_beside_daily_at(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "unknown key"):
+            self.parse('daily_at = "06:30"\nother = 1\n')
 
     @given(st.text(max_size=200))
     def test_fuzz_parse_sieve_config(self, text: str) -> None:

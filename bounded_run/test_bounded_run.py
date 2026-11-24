@@ -230,10 +230,10 @@ class GrandchildFixtureArgvTests(unittest.TestCase):
     """The fixture must ignore an argv it did not choose.
 
     A tool under test may launch it as its own subprocess and append flags of its own, so its
-    command line reads ``gc_child.py --path <dir>``. While its pid files were positional it took
-    those flags for them: it wrote its pid into a file named ``--path`` beside the caller, then
-    crashed writing to ``<dir>``, so the wedged direct child those tests model had already
-    exited, and every one of their assertions still passed.
+    command line reads ``gc_child.py --path <dir>``. Positional pid files would take those flags
+    for them: the fixture would write its pid into a file named ``--path`` beside the caller,
+    then crash writing to ``<dir>``, so the wedged direct child such a test models would
+    already have exited, and every one of its assertions would still pass.
     """
 
     def test_an_appended_argv_is_neither_written_to_nor_fatal(self) -> None:
@@ -294,7 +294,7 @@ class KillTreeGuardTests(unittest.TestCase):
     """``kill_tree`` refuses a pid no child can have, before either platform's kill."""
 
     def test_a_pid_below_two_is_refused_with_nothing_killed(self) -> None:
-        """Regression: pid 0 reached ``killpg(0)``, the caller's own group, and 1 is init."""
+        """Pid 0 would reach ``killpg(0)``, the caller's own group, and 1 is init."""
         for platform in ("darwin", "linux", "win32"):
             for pid in (0, 1, -1):
                 with (
@@ -353,9 +353,9 @@ _EXITING_LEADER = (
 class LiveExitedLeaderTests(unittest.TestCase):
     """The leader exits at once, leaving a grandchild holding the pipes in its group or job.
 
-    This is the regression test for both platforms' exited-leader defect: through a
-    ``getpgid`` lookup on macOS, and through ``taskkill /T`` on Windows, whose parent-pid walk
-    cannot start from a leader that no longer exists.
+    It pins the exited-leader case on both platforms: a ``getpgid`` lookup on macOS refuses
+    such a leader, and the parent-pid walk of ``taskkill /T`` on Windows cannot start from a
+    leader that no longer exists.
     """
 
     def test_bound_holds_when_the_leader_exits_before_its_grandchild(self) -> None:
@@ -417,8 +417,8 @@ class LiveUnregisteredTreeTests(unittest.TestCase):
                 pids.child_gone = True
 
 
-#: The grouped suites, split out to keep this file to a reviewable length. They run through
-#: load_tests below, so the coverage run of this file covers them.
+#: The grouped suites, in tests/. They run through load_tests below, so the coverage run of
+#: this file covers them.
 _TESTS = Path(__file__).resolve().parent / "tests"
 
 #: Per-file floors. A test deleted from a grouped suite drops its file below its floor and fails
@@ -429,13 +429,25 @@ _MIN_GROUPED_TESTS_BY_FILE = {
     "test_drain_interrupt.py": 6,
     "test_fixture_lifetime.py": 2,
     "test_inherit_stderr.py": 2,
-    "test_job_containment.py": 8,
+    "test_job_containment.py": 11,
     "test_kernel_job_api.py": 13,
     "test_live_registry.py": 11,
+    "test_memory_fail_closed.py": 18,
+    "test_memory_limit.py": 11,
+    "test_memory_readers.py": 26,
+    "test_memory_watchdog.py": 15,
     "test_nested_tree_kill.py": 1,
     "test_posix_tree.py": 29,
+    "test_root_unreadable.py": 10,
     "test_spawn_flags.py": 8,
     "test_spawn_window.py": 10,
+    "test_stream_bounded.py": 25,
+    "test_stream_deadline.py": 4,
+    "test_stream_kill_error.py": 3,
+    "test_stream_reap_order.py": 3,
+    "test_stream_tree.py": 5,
+    "test_tree_observer.py": 9,
+    "test_tree_walk_bound.py": 6,
 }
 
 

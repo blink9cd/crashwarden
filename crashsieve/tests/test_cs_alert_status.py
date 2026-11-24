@@ -32,13 +32,49 @@ def _judge(
     *,
     state: str = READ_OK,
     agent: AgentState = AgentState.LOADED,
+    drift: tuple[str, ...] = (),
 ) -> cs_alert_status.Verdict:
     """The verdict for `record` read as `state`, with launchd answering `agent`."""
     return cs_alert_status.judge(
         cs_alert_status.StatusFacts(
-            agent=agent, read=RecordRead(record, state), now=NOW
+            agent=agent,
+            read=RecordRead(record, state),
+            now=NOW,
+            drift=drift,
         )
     )
+
+
+#: One drift line, as cs_agent.drift words it.
+DRIFT = "the installed agent runs daily at 12:15, the config says 06:30; reinstall it"
+
+
+class OffAndDriftTest(unittest.TestCase):
+    """The off verdict, and drift joining the attention lines; judge is never off."""
+
+    def test_off_is_exit_0_with_the_shared_summary(self) -> None:
+        self.assertEqual(
+            cs_alert_status.OFF,
+            cs_alert_status.Verdict(0, ("off (switched off)",), off=True),
+        )
+
+    def test_an_enabled_agent_is_never_off(self) -> None:
+        self.assertFalse(_judge().off)
+        self.assertFalse(_judge(agent=AgentState.ABSENT).off)
+
+    def test_drift_alone_needs_attention(self) -> None:
+        self.assertEqual(_judge(drift=(DRIFT,)), cs_alert_status.Verdict(1, (DRIFT,)))
+
+    def test_drift_joins_a_malformed_record_and_a_recorded_problem(self) -> None:
+        malformed = _judge(AlertRecord(), state=READ_MALFORMED, drift=(DRIFT,))
+        self.assertEqual(malformed.code, 1)
+        self.assertEqual(malformed.lines[0], DRIFT)
+        self.assertIn("cannot be read", malformed.lines[1])
+        problem = _judge(
+            AlertRecord(finished=GOOD.finished, problem="the store is missing"),
+            drift=(DRIFT,),
+        )
+        self.assertEqual(problem.lines, (DRIFT, "the store is missing"))
 
 
 class JudgeTest(unittest.TestCase):

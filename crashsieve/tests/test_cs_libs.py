@@ -14,6 +14,9 @@ from pathlib import Path
 import cs_libs
 from cs_libs import Libraries
 
+#: The entries found from the suite folder, beside crashsieve, rather than at the root.
+SIBLINGS = ("ips_parse", "cw_launcher", "cw_status")
+
 
 def _start(root: Path) -> Path:
     """A start file whose last searched ancestor is `root`, its folder created."""
@@ -176,6 +179,10 @@ class LibrariesTableTest(unittest.TestCase):
         # the published layout alike.
         table = dict(cs_libs.LIBRARIES)
         self.assertEqual(table["ips_parse"], ("ips_scrub/src",))
+        # The launcher loader is the suite's own sibling folder, in both layouts alike.
+        self.assertEqual(table["cw_launcher"], ("cw_launcher",))
+        # The shared status module sits beside it, found the same way.
+        self.assertEqual(table["cw_status"], ("cw_status",))
         self.assertEqual(
             [name for name, _ in cs_libs.LIBRARIES],
             [
@@ -186,6 +193,8 @@ class LibrariesTableTest(unittest.TestCase):
                 "run_lock",
                 "bounded_run",
                 "os_schedule_gen",
+                "cw_launcher",
+                "cw_status",
                 "launchd_agent",
             ],
         )
@@ -199,7 +208,7 @@ class LibrariesTableTest(unittest.TestCase):
         # and ips_parse in the folder holding crashsieve, as in both real layouts.
         suite = start.parents[2]
         expected = [
-            _make_lib(suite if name == "ips_parse" else root, rel[0], name)
+            _make_lib(suite if name in SIBLINGS else root, rel[0], name)
             for name, rel in cs_libs.LIBRARIES
         ]
         self.assertEqual(cs_libs.library_dirs(start), expected)
@@ -213,7 +222,7 @@ class LibrariesTableTest(unittest.TestCase):
         # The published layout has no utilities/ folder: each shared library sits flat at
         # the root, and ips_scrub sits beside crashsieve, as in the source tree.
         expected = [
-            _make_lib(root, rel[0] if name == "ips_parse" else name, name)
+            _make_lib(root, rel[0] if name in SIBLINGS else name, name)
             for name, rel in cs_libs.LIBRARIES
         ]
         self.assertEqual(cs_libs.library_dirs(start), expected)

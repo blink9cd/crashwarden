@@ -9,9 +9,14 @@ older than `STALE_AFTER` needs attention too: without it, every run could fail w
 still read healthy.
 
 `judge` is pure: the caller gathers the facts (the agent's state from launchd, the last run's
-record, the archive's size from `archive_bytes`, the time now) and prints the verdict's lines.
-Every line is spelled out by `ck_state.shown`, so a record an earlier version wrote, before
+record, the archive's size from `archive_bytes`, the time now, and any further reasons:
+an unread launchd switch, and config edits the installed plist has not taken) and prints
+the verdict's lines. A switched-off agent never reaches `judge`: the caller reads launchd's
+switch first and reports it off. Every line is spelled out by `ck_state.shown`, so a record an earlier version wrote, before
 its failure lines were, cannot print a raw escape.
+
+Beside its lines a verdict carries notes, which never change its exit code: the only note
+is `discovery_note`, what the last run's discovery found and could not list.
 
 Importing this module puts the shared libraries on `sys.path` first, through `ck_libs`, so it
 imports alone as well as from the tool or the suite.
@@ -30,7 +35,11 @@ import ck_libs
 
 ck_libs.install(Path(__file__).resolve())
 
-from ck_state import RunRecord, shown  # noqa: E402 - kept beside the import that needs ck_libs
+from ck_state import (  # noqa: E402 - kept beside the import that needs ck_libs
+    APP_SUPPORT_NAME,
+    RunRecord,
+    shown,
+)
 from launchd_agent import AgentState  # noqa: E402 - findable only after ck_libs.install
 
 EXIT_HEALTHY = 0
@@ -42,6 +51,8 @@ _TENTHS = 10
 #: The agent runs daily and at each login, so a record older than this means runs are
 #: failing before they record; three days leaves room for a Mac asleep over a weekend.
 STALE_AFTER = timedelta(days=3)
+#: How the note names Application Support itself, recorded as `APP_SUPPORT_NAME`.
+_APP_SUPPORT_SHOWN = "Application Support"
 
 
 @dataclass(frozen=True)
@@ -56,14 +67,19 @@ class StatusFacts:
     now: datetime
     #: True when the record file is there but malformed, so `record` is None.
     record_malformed: bool = False
+    #: Further reasons the caller found, one line each: an unread launchd switch, and
+    #: each config edit the installed plist has not taken (`ck_agent.drift`).
+    attention: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """The exit code and the lines to print."""
+    """The exit code, the lines to print, and notes, which never change the code."""
 
     code: int
     lines: tuple[str, ...]
+    #: Printed after the lines, each spelled out; a JSON report shows each as a row.
+    notes: tuple[str, ...] = ()
 
 
 def file_bytes(path: Path) -> int:
@@ -102,8 +118,21 @@ def _mb_rounded_up(size: int) -> float:
     return math.ceil(size * _TENTHS / _MB) / _TENTHS
 
 
+def _healthy_line(record: RunRecord, archive_bytes: int) -> str:
+    """The one healthy line; files gone before read or still waiting are named, not judged.
+
+    Gone, not pruned by macOS: the count takes in inbox files a producer removed too.
+    """
+    pruned = f", {record.pruned} gone before read" if record.pruned else ""
+    waiting = f", {record.waiting} waiting in the inbox" if record.waiting else ""
+    return (
+        f"healthy: last run {record.finished} kept {record.copied} new{pruned}"
+        f"{waiting}, archive {archive_bytes / _MB:.1f} MB"
+    )
+
+
 def _run_problems(record: RunRecord) -> list[str]:
-    """One line for failed copies, if any, and one per unreadable source."""
+    """One line for failed copies, if any, one per unreadable source kept, one for the rest."""
     problems = []
     if record.failed:
         first = record.failures[0] if record.failures else "no detail kept"
@@ -112,6 +141,8 @@ def _run_problems(record: RunRecord) -> list[str]:
             f"report(s), first: {first}"
         )
     problems.extend(f"a source could not be read: {line}" for line in record.unreadable)
+    if record.unreadable_more:
+        problems.append(f"{record.unreadable_more} more source(s) could not be read")
     return problems
 
 
@@ -152,34 +183,66 @@ def _problems(facts: StatusFacts, record: RunRecord) -> list[str]:
             f"the archive is {_mb_rounded_up(facts.archive_bytes):.1f} MB, "
             f"over the {facts.warn_size_mb} MB warning"
         )
+    problems.extend(facts.attention)
     return problems
 
 
+def discovery_note(record: RunRecord | None) -> str | None:
+    """One line naming what the last run discovered and could not list, or None.
+
+    None for no record, and for one from before discovery was recorded (nothing found or
+    refused). A folder the record does not name is counted, and said to be not named.
+    """
+    if record is None:
+        return None
+    found = len(record.discovered) + record.discovered_more
+    refused = len(record.unlisted) + record.unlisted_more
+    if not (found or refused):
+        return None
+    head = f"discovered {found} crash folders"
+    if record.discovered_more:
+        head += f" ({record.discovered_more} not named)"
+    if not refused:
+        return f"{head}; listed every folder"
+    names = [
+        _APP_SUPPORT_SHOWN if name == APP_SUPPORT_NAME else name
+        for name in record.unlisted
+    ]
+    if record.unlisted_more:
+        names.append(f"{record.unlisted_more} not named")
+    return f"{head}; could not list {refused}: {', '.join(names)}"
+
+
 def judge(facts: StatusFacts) -> Verdict:
-    """Turn the facts into an exit code and one line per finding, each spelled out."""
+    """Turn the facts into an exit code and one line per finding, each spelled out.
+
+    The discovery note rides along on every exit code, spelled out like the lines.
+    """
     verdict = _verdict(facts)
-    return Verdict(verdict.code, tuple(shown(line) for line in verdict.lines))
+    note = discovery_note(facts.record)
+    return Verdict(
+        verdict.code,
+        tuple(shown(line) for line in verdict.lines),
+        () if note is None else (shown(note),),
+    )
 
 
 def _verdict(facts: StatusFacts) -> Verdict:
     """The exit code and lines, as built from the record's text."""
+    # The caller's further reasons are kept on every path, ahead of an exit-2 line, so an
+    # unread switch or a pending config edit is never dropped by a verdict decided early.
+    extra = facts.attention
     if facts.agent is AgentState.ABSENT:
-        return Verdict(EXIT_UNJUDGED, ("the launchd agent is not installed",))
+        return Verdict(EXIT_UNJUDGED, (*extra, "the launchd agent is not installed"))
     record = facts.record
     if record is None and facts.record_malformed:
         return Verdict(
             EXIT_ATTENTION,
-            ("the last-run record is malformed; the next run replaces it",),
+            ("the last-run record is malformed; the next run replaces it", *extra),
         )
     if record is None:
-        return Verdict(EXIT_UNJUDGED, ("no recorded run yet",))
+        return Verdict(EXIT_UNJUDGED, (*extra, "no recorded run yet"))
     problems = _problems(facts, record)
     if problems:
         return Verdict(EXIT_ATTENTION, tuple(problems))
-    return Verdict(
-        EXIT_HEALTHY,
-        (
-            f"healthy: last run {record.finished} kept {record.copied} new, "
-            f"archive {facts.archive_bytes / _MB:.1f} MB",
-        ),
-    )
+    return Verdict(EXIT_HEALTHY, (_healthy_line(record, facts.archive_bytes),))

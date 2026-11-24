@@ -25,9 +25,11 @@ import cs_libs
 # first, through the same bounded lookup the tool runs.
 cs_libs.install(Path(cs_libs.__file__))
 
-import cs_group  # noqa: E402 - import follows the library install above
+import cs_agent  # noqa: E402 - import follows the library install above
+import cs_group  # noqa: E402 - as above
 import cs_row  # noqa: E402 - as above
 import cs_store  # noqa: E402 - as above
+import cw_launcher  # noqa: E402 - as above
 from _cs_alert_fixtures import FakeNotifier  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
 
@@ -91,7 +93,24 @@ class CliCase(unittest.TestCase):
             launchctl=lambda: mock.sentinel.ctl,
             python=PYTHON,
             script=SCRIPT,
+            # Absent until a test writes it, so no test reads the system's fstab.
+            fstab=self.root / "fstab",
+            # Not a virtual environment, so the launcher form keeps PYTHON as given.
+            prefix="/opt/py",
+            base_prefix="/opt/py",
         )
+        # No launcher in this tree unless a test gives one, so no case loads a client.
+        no_launcher = mock.patch.object(
+            cw_launcher, "launcher_client", return_value=None
+        )
+        no_launcher.start()
+        self.addCleanup(no_launcher.stop)
+        # The alert agent reads as switched on unless a test says otherwise, so status
+        # never asks the fake Host's launchctl, which is no Launchctl at all. A test that
+        # hands the Host a real Launchctl stops this, to read the switch through it.
+        self.switched_on = mock.patch.object(cs_agent, "disabled", return_value=False)
+        self.switched_on.start()
+        self.addCleanup(self.switched_on.stop)
         write_report(self.reports, "a.ips", report_bytes(time=T0))
         write_report(self.reports, "b.ips", report_bytes(time=T1))
         write_report(

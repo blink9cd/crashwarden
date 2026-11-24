@@ -62,6 +62,15 @@ class LibraryDirsTest(unittest.TestCase):
         found = ck_libs.library_dirs(Path(ck_libs.__file__).resolve())
         self.assertEqual([folder.name for folder in found], list(ck_libs.LIBRARIES))
 
+    def test_cw_status_is_found_beside_cw_launcher(self) -> None:
+        """The shared status module is a sibling of the launcher loader, in the source layout."""
+        names = list(ck_libs.LIBRARIES)
+        self.assertEqual(names[names.index("cw_launcher") + 1], "cw_status")
+        found = ck_libs.library_dirs(
+            Path(ck_libs.__file__).resolve(), ("cw_launcher", "cw_status")
+        )
+        self.assertEqual(found[1], found[0].parent / "cw_status")
+
     def test_the_real_bound_is_exact(self) -> None:
         """One ancestor fewer misses the libraries: the bound has no margin to search."""
         with self.assertRaises(ImportError):
