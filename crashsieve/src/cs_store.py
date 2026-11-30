@@ -38,6 +38,13 @@ _HOME_PATH = re.compile(
     r"(?:(?:users|home)[\\/][^\\/\s]+|(?:var[\\/])?root[\\/])",
     re.IGNORECASE,
 )
+
+
+def holds_home_path(text: str) -> bool:
+    """Whether `text` holds a home-folder path, the store's own test, for sibling readers."""
+    return _HOME_PATH.search(text) is not None
+
+
 _SURROGATE = re.compile("[\ud800-\udfff]")
 # TOML's short escapes; every other character TOML basic strings forbid gets \uXXXX.
 _SHORT_ESCAPES = {
@@ -101,7 +108,7 @@ def _string(raw: dict[str, object], key: str, *, allow_empty: bool) -> str:
     if not isinstance(value, str) or (not value and not allow_empty):
         kind = "string" if allow_empty else "non-empty string"
         raise StoreError(f"`{key}` must be a {kind}")
-    if _HOME_PATH.search(value):
+    if holds_home_path(value):
         raise StoreError(f"`{key}` holds a home-folder path")
     # A lone surrogate is a str but not Unicode text: TOML cannot hold it, and encoding
     # the rendered store to UTF-8 would crash on it.

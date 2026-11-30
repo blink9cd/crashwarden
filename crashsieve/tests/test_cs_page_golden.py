@@ -28,7 +28,8 @@ import cs_libs
 
 cs_libs.install(Path(cs_libs.__file__))
 
-import cs_store  # noqa: E402 - needs the library path installed above
+import cs_buckets  # noqa: E402 - needs the library path installed above
+import cs_store  # noqa: E402 - as above
 from cs_alert_record import AlertRecord, read_alert_record  # noqa: E402 - as above
 from cs_page_health import Health  # noqa: E402 - as above
 from cs_page_model import (  # noqa: E402 - as above
@@ -82,10 +83,12 @@ _CAPPED_REPORTS: Final = 2
 _CAPPED_BYTES: Final = 38659
 
 
-def _model(*, reports_cap: int | None = None) -> PageModel:
-    """The model for the sample reports, store and alert record."""
+def _model(
+    *, reports_cap: int | None = None, rules: cs_buckets.Rules = cs_buckets.Rules()
+) -> PageModel:
+    """The model for the sample reports, store and alert record, sorted by `rules`."""
     with contextlib.chdir(_HERE):
-        result = sweep([_REPORTS], since=None)
+        result = sweep([_REPORTS], since=None, rules=rules)
         store = cs_store.load_store(_SAMPLES / "signatures.toml")
         record = read_alert_record(_SAMPLES).record
     cap = REPORTS_PER_SIGNATURE if reports_cap is None else reports_cap
@@ -143,6 +146,12 @@ class GoldenTests(unittest.TestCase):
         model = _model(reports_cap=_CAPPED_REPORTS)
         page = render_page(model, _HEALTH, cap=_CAPPED_BYTES)
         self._check("capped.html", page)
+
+    def test_buckets_matches_its_golden(self) -> None:
+        """The sample rules: two quiet buckets listed apart, one silent one only counted."""
+        with contextlib.chdir(_HERE):
+            rules = cs_buckets.load_buckets(_SAMPLES / "buckets.toml")
+        self._check("buckets.html", render_page(_model(rules=rules), _HEALTH))
 
     def test_waiting_matches_its_golden(self) -> None:
         """The waiting list from the all-groups model: counts, a grown lead, hostile names."""

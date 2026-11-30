@@ -70,6 +70,10 @@ class SignatureView:
     #: Each distinct kind among all its reports, listed or not (`cs_sweep.source_label`),
     #: newest report's first.
     sources: tuple[str, ...] = ()
+    #: Its bucket's name (`cs_sweep.bucket_of`), "" when wild or when no rules were given.
+    bucket: str = ""
+    #: The link a claim lent its bucket, "" for none.
+    bucket_link: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,11 +129,21 @@ class SimulatedView:
 
 
 @dataclass(frozen=True)
+class BucketCount:
+    """One silent bucket's unrecorded signatures and their reports, counted, never listed."""
+
+    name: str
+    signatures: int
+    reports: int
+
+
+@dataclass(frozen=True)
 class Group:
     """One triage group and the rows it holds.
 
-    Waiting holds signatures and bursts; a verdict group holds entries; Unreadable holds
-    files; Simulated holds simulated dumps.
+    Waiting and Lab and agent runs hold signatures and bursts; a verdict group holds
+    entries; Silent buckets holds bucket counts; Unreadable holds files; Simulated holds
+    simulated dumps.
     """
 
     key: str
@@ -144,10 +158,12 @@ class Group:
     #: Simulated dumps, newest first, at most the cap; the rest are counted.
     simulated: tuple[SimulatedView, ...] = ()
     simulated_hidden: int = 0
+    #: Silent buckets' counts, one per bucket, by name.
+    bucket_counts: tuple[BucketCount, ...] = ()
 
     @property
     def count(self) -> int:
-        """Every row the group holds, hidden rows, unreadable files and dumps included."""
+        """Every row the group holds: hidden rows, files, dumps and silent signatures too."""
         return (
             len(self.signatures)
             + len(self.bursts)
@@ -157,14 +173,15 @@ class Group:
             + self.unreadable_hidden
             + len(self.simulated)
             + self.simulated_hidden
+            + sum(b.signatures for b in self.bucket_counts)
         )
 
 
 @dataclass(frozen=True)
 class PageModel:
-    """The whole page: when it was built, what it swept, and all nine groups."""
+    """The whole page: when it was built, what it swept, and its groups."""
 
     built: str
     archive: tuple[str, ...]
-    #: Always all nine, in GROUPS order.
+    #: All nine, in GROUPS order; with bucket rules, BUCKET_GROUPS's two follow Waiting.
     groups: tuple[Group, ...]

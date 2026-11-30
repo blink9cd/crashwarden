@@ -21,7 +21,7 @@ from types import MappingProxyType
 from typing import Final
 
 from cs_page_health import SCRIPT_NAME
-from cs_page_model import GROUPS, VERDICT_GROUP
+from cs_page_model import GROUPS, VERDICT_GROUP, WAITING
 from cs_page_text import Markup, element, join, plain, shown
 from cs_store import SIGNATURE, VERDICTS
 
@@ -51,10 +51,17 @@ _PLACEHOLDERS: Final = (
     ("--label", "<one line naming the crash>"),
     ("--summary", "<what you found>"),
 )
+_HOW: Final = (
+    f" Run this in the folder holding {SCRIPT_NAME}, with each placeholder replaced:"
+)
+#: What recording does, per group: only Needs triage's rows alert, and every other
+#: group (Lab and agent runs) just loses the row.
 _EXPLAIN: Final = (
     "Recording files this signature under a verdict, so it leaves Needs triage "
-    "and alerts stop for it. Run this in the folder holding "
-    f"{SCRIPT_NAME}, with each placeholder replaced:"
+    "and alerts stop for it." + _HOW
+)
+_EXPLAIN_LISTED: Final = (
+    "Recording files this signature under a verdict, so it leaves this list." + _HOW
 )
 
 
@@ -104,10 +111,11 @@ def _verdict_key() -> Markup:
     return element("ul", join(items), cls="verdicts")
 
 
-def record_box(signature: str, store: str = "") -> list[Markup]:
+def record_box(signature: str, store: str = "", group: str = WAITING) -> list[Markup]:
     """The record box for an unrecorded *signature*; nothing when its name is not valid.
 
-    *store* is the store the page was built with, "" for none.
+    *store* is the store the page was built with, "" for none; *group* is the key of the
+    group whose row shows the box, which decides what recording is said to do.
     """
     command = record_command(signature, store)
     if command is None:
@@ -115,7 +123,7 @@ def record_box(signature: str, store: str = "") -> list[Markup]:
     body = join(
         (
             element("h4", plain("Not recorded yet")),
-            element("p", plain(_EXPLAIN)),
+            element("p", plain(_EXPLAIN if group == WAITING else _EXPLAIN_LISTED)),
             element("pre", plain(command), cls="cmd"),
             element("p", plain("Verdicts:"), cls="caption"),
             _verdict_key(),

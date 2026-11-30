@@ -203,6 +203,22 @@ class SweepModeTest(CliCase):
             "--mode sweep, capture, alert, session-check, and page read", help_text
         )
 
+    def test_help_says_what_exit_1_and_the_icon_mean(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            with self.assertRaises(SystemExit):
+                self.main("--help")
+        help_text = " ".join(stdout.getvalue().split())
+        self.assertIn(
+            "1 when capture found a conflict, or when alert needs attention (its "
+            "line on stderr says why)",
+            help_text,
+        )
+        self.assertIn(
+            "--mode icon writes crashsieve's icon (the mark on a rounded teal square), "
+            "one SVG file, to --out",
+            help_text,
+        )
+
 
 class EntryPointTest(unittest.TestCase):
     """The real script, run as a child process with its real streams."""

@@ -123,7 +123,8 @@ class AlertModeTest(PageStubbedCase):
         with lock:
             self.assertEqual(self.alert(), 0)
         self.assertIn(
-            "another alert run is in progress; the next trigger runs again",
+            "another alert run is in progress, so this one did nothing; the agent's "
+            "next trigger runs again",
             self.out.getvalue(),
         )
 

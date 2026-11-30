@@ -113,15 +113,18 @@ def build_page(
     )
 
 
-def page_problem(exc: Exception) -> str:
-    """The problem text for `exc`: its message, with its type unless it was expected.
+def page_problem(
+    exc: Exception, expected: tuple[type[Exception], ...] = _EXPECTED_ERRORS
+) -> str:
+    """The problem text for `exc`: its message, with its type unless it was `expected`.
 
-    PageTargetError is an OSError, and LaunchdError comes from the alert row's launchd;
-    anything else is a defect, so its type is named to find it. Only the first line is
-    kept, clipped to a status line, so the problem is one line in status and on the page,
-    and its size cannot be what pushes the alert record past its bound.
+    For the alert's writer, PageTargetError is an OSError, and LaunchdError comes from the
+    alert row's launchd; `record`'s rebuild also expects `page`'s own refusals. Anything
+    else is a defect, so its type is named to find it. Only the first line is kept,
+    clipped to a status line, so the problem is one line in status and on the page, and
+    its size cannot be what pushes the alert record past its bound.
     """
-    if isinstance(exc, _EXPECTED_ERRORS):
+    if isinstance(exc, expected):
         problem = f"{PAGE_FAILED}: {exc}"
     else:
         problem = f"{PAGE_FAILED}: {type(exc).__name__}: {exc}"

@@ -237,6 +237,20 @@ class ParseTest(unittest.TestCase):
 class RefusalTest(unittest.TestCase):
     """Each refusal, and the first failing check giving the reason."""
 
+    def test_more_than_65536_lines_comes_first(self) -> None:
+        # 65,535 line feeds make 65,536 lines, the last one empty: accepted.
+        at_cap = "\n" * (65535 - REPORT.count("\n")) + REPORT
+        self.assertEqual(_parsed(at_cap), _parsed(REPORT))
+        self.assertEqual(_parsed("\n" + at_cap), text.TOO_MANY_LINES)
+        self.assertEqual(text.TOO_MANY_LINES, "more than 65536 lines")
+        # Counted on the bytes, before the UTF-8 check and before any line is made.
+        self.assertEqual(
+            text.parse_report(b"\xff" + b"\n" * 65536), text.TOO_MANY_LINES
+        )
+        self.assertEqual(
+            text.parse_report(b"x" * 5000 + b"\n" * 65536), text.TOO_MANY_LINES
+        )
+
     def test_not_utf8_comes_first(self) -> None:
         data = b"\xff" + b"x" * 5000 + b"\n"
         self.assertEqual(text.parse_report(data), text.NOT_UTF8)

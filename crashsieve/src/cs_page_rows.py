@@ -23,6 +23,7 @@ from cs_page_model import (
     ReportView,
     SignatureView,
     SimulatedView,
+    WAITING,
 )
 from cs_page_inline import inline
 from cs_page_record import record_box
@@ -129,6 +130,17 @@ def _entry_text(entry: Entry | None) -> list[Markup]:
     return parts
 
 
+def _claim_link(link: str) -> list[Markup]:
+    """The link a claim lent the signature's bucket, labeled; nothing when it has none.
+
+    A claim is its producer's file, untrusted like a sanitizer sidecar, so its link is
+    shown as text and never made a link.
+    """
+    if not link:
+        return []
+    return [element("p", join((plain("claim "), text(link))), cls="link")]
+
+
 def _shown_fields(view: ReportView) -> list[Markup]:
     """A sanitizer report's non-empty producer, target and link, each labeled, as text.
 
@@ -182,6 +194,8 @@ def _headline(view: SignatureView) -> Markup:
     ]
     if view.entry is not None:
         parts.append(_span("chip label", inline(view.entry.label)))
+    if view.bucket:
+        parts.append(_span("chip bucket", text(view.bucket)))
     if view.launched_by:
         launched = join((plain("launched by "), text(view.launched_by)))
         parts.append(_span("chip launched", launched))
@@ -204,10 +218,10 @@ def _growth(view: SignatureView) -> str:
     return f"grew to {now} from {view.grown_from} since its entry last changed"
 
 
-def _triage(view: SignatureView) -> list[Markup]:
-    """A Waiting row's next step: the record box when unrecorded, else its growth."""
+def _triage(view: SignatureView, group: str) -> list[Markup]:
+    """A triaged row's next step: the record box when unrecorded, else its growth."""
     if view.entry is None:
-        return record_box(view.signature, view.record_store)
+        return record_box(view.signature, view.record_store, group)
     if view.grown_from is None:
         return []
     return [element("p", plain(_growth(view)), cls="earlier growth")]
@@ -236,12 +250,17 @@ def _all_reports(view: SignatureView) -> list[Markup]:
     return [element("details", join((summary, reports, *hidden), _NL), cls="all")]
 
 
-def signature_row(view: SignatureView, *, waiting: bool) -> Markup:
-    """One signature row, a disclosure whose summary line is always visible."""
+def signature_row(
+    view: SignatureView, *, waiting: bool, group: str = WAITING
+) -> Markup:
+    """One signature row, a disclosure whose summary line is always visible.
+
+    A *waiting* row shows its next step, worded for the row's *group*.
+    """
     summary = element("summary", join((_headline(view), *_error(view), _subline(view))))
-    parts = [summary, *_entry_text(view.entry)]
+    parts = [summary, *_entry_text(view.entry), *_claim_link(view.bucket_link)]
     if waiting:
-        parts += _triage(view)
+        parts += _triage(view, group)
     parts += _stack(view)
     parts += _all_reports(view)
     return element("details", join(parts, _NL), cls="sig")

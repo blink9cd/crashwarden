@@ -1,6 +1,6 @@
 # Sanitizer reports: the format crashsieve reads and the rule it signs by
 
-**Rule version: 1.**
+**Rule version: 2.**
 
 crashsieve keeps and signs the text reports that AddressSanitizer, UndefinedBehaviorSanitizer,
 LeakSanitizer and libFuzzer print, from any program and any producer. This document is the
@@ -24,14 +24,24 @@ refused one, is a new rule version, listed under [Versions](#versions).
 [The program](#the-program)). A sidecar is always read through its report and is never a
 report itself.
 
+**Never end a report's name in `.claim`.** Its sidecar would then end in `.claim.json`,
+which is a claim file's name (crashsieve.md, *Claims*): crashkeep would take the sidecar
+for a claim and never keep it with its report, and a sweep with bucket rules would read it
+as a claim and list it as refused. A report named `<name>.sanitizer`, whose sidecar ends in
+`.sanitizer.json`, can never collide.
+
 ## Text
 
 1. A report file over 4 MiB (4,194,304 bytes) is refused.
-2. The file must be strict UTF-8 (RFC 3629): an invalid byte sequence, an overlong form or an
+2. A report of more than 65,536 lines is refused. The lines are those step 4 makes, so the
+   text after the last `\n` is a line even when it is empty: 65,535 `\n` bytes make 65,536
+   lines, and one more refuses the report. The count is of `\n` bytes, taken before the
+   UTF-8 check, so an implementation can refuse such a report without splitting it.
+3. The file must be strict UTF-8 (RFC 3629): an invalid byte sequence, an overlong form or an
    encoded surrogate refuses the report.
-3. The text is split into lines on `\n` (U+000A). One trailing `\r` (U+000D), when present,
+4. The text is split into lines on `\n` (U+000A). One trailing `\r` (U+000D), when present,
    is dropped from each line; a second one stays.
-4. A line longer than 4,096 bytes, measured in UTF-8 bytes after its `\r` is dropped, refuses
+5. A line longer than 4,096 bytes, measured in UTF-8 bytes after its `\r` is dropped, refuses
    the report. Every line counts, including those before the report's start.
 
 Every pattern in this document is matched with ASCII classes: `\s` is one of space, tab,
@@ -256,12 +266,13 @@ An invented example:
 
 A refused report is listed as unreadable with exactly one of the reasons below, never
 signed. The checks run in this order, and the first that fails gives the reason: the report
-file's size, its UTF-8, its lines' length, the start line, the `SUMMARY:` line, the frame
+file's size, its line count, its UTF-8, its lines' length, the start line, the `SUMMARY:` line, the frame
 count, then the sidecar's checks in their own order.
 
 | Check | Reason |
 | --- | --- |
 | The report file is over 4,194,304 bytes | `report over 4194304 bytes` |
+| The report holds more than 65,536 lines | `more than 65536 lines` |
 | The report is not strict UTF-8 | `not UTF-8` |
 | A line is over 4,096 bytes | `a line over 4096 bytes` |
 | No start line | `no report start line` |
@@ -287,4 +298,5 @@ for its type and then its length, and `time` for its form after every key's type
 
 | Version | What it is |
 | --- | --- |
-| `1` | The first rule: everything above |
+| `1` | The first rule: everything above but the line-count cap |
+| `2` | Version 1 with the line-count cap: a report of more than 65,536 lines is refused. No signature moves; only reports past the cap, which version 1 signed, are now refused. The cap bounds the work and memory one report can cost, since a 4 MiB report of very short lines is over a million lines |

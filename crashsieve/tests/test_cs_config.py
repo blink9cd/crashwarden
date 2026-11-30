@@ -145,6 +145,20 @@ class SieveConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "unknown key"):
             self.parse('daily_at = "06:30"\nother = 1\n')
 
+    def test_buckets_resolves_against_the_configs_folder(self) -> None:
+        got = self.parse('buckets = "buckets.toml"\n')
+        self.assertEqual(got.buckets, self.folder / "buckets.toml")
+        self.assertEqual(got.store, None)
+
+    def test_an_absent_buckets_key_is_none(self) -> None:
+        self.assertIsNone(self.parse('store = "s.toml"\n').buckets)
+        missing = cs_config.load_sieve_config(self.path, home=HOME, required=False)
+        self.assertIsNone(missing.buckets)
+
+    def test_an_empty_buckets_value_is_refused(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "`buckets` must be a non-empty"):
+            self.parse('buckets = ""\n')
+
     @given(st.text(max_size=200))
     def test_fuzz_parse_sieve_config(self, text: str) -> None:
         try:

@@ -30,7 +30,8 @@ from cs_page_health import Health
 from cs_page_health_view import health
 from cs_page_mark import MARK, favicon_href
 from cs_page_model import (
-    GROUPS,
+    BUCKET_GROUPS,
+    LAB_AGENT,
     WAITING,
     BurstView,
     EntryView,
@@ -46,7 +47,7 @@ from cs_page_rows import (
     simulated_row,
     unreadable_row,
 )
-from cs_page_style import STYLE
+from cs_page_style import BUCKETED_STYLE, STYLE
 from cs_page_text import Markup, element, join, plain, text
 
 TITLE: Final = "crashwarden sweep"
@@ -61,40 +62,49 @@ _BURSTS: Final = "Suspect bursts"
 #: Any one row's model: a signature, a store entry's row, or a suspect burst.
 _Item = SignatureView | EntryView | BurstView
 _DROPPED: Final = "Report details left out: the page passed its size cap."
+#: The bucket groups' keys: a page holding them ships ``BUCKETED_STYLE``.
+_BUCKET_KEYS: Final = frozenset(key for key, _ in BUCKET_GROUPS)
+#: The groups whose unrecorded rows offer the next step, the record box.
+_TRIAGED: Final = (WAITING, LAB_AGENT)
 _ROWS_DROPPED: Final = (
     "Rows left out: the page passed its size cap. "
     "The session line and --mode sweep still list every finding."
 )
 
 
-def style_source() -> str:
-    """The policy's style source: the SHA-256 of ``STYLE``'s UTF-8 bytes, quoted."""
-    digest = hashlib.sha256(STYLE.encode("utf-8")).digest()
+def style_source(style: str = STYLE) -> str:
+    """The policy's style source: the SHA-256 of *style*'s UTF-8 bytes, quoted."""
+    digest = hashlib.sha256(style.encode("utf-8")).digest()
     return f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
 
 
-def policy() -> str:
-    """The page's whole content security policy.
+def policy(style: str = STYLE) -> str:
+    """The page's whole content security policy, pinning *style*.
 
     Only the favicon's ``data:`` image may load. A directive added later goes after the
     style hash: everything before it is ``cs_page_write.STABLE_OPENING``, which a page an
     earlier build wrote must still start with for ``--to`` to replace it.
     """
     return (
-        f"default-src 'none'; style-src {style_source()}; img-src data:; "
+        f"default-src 'none'; style-src {style_source(style)}; img-src data:; "
         "form-action 'none'; base-uri 'none'"
     )
 
 
-#: Every byte up to and including the generator meta: an existing page starts with it.
-PAGE_OPENING: Final[str] = (
-    "<!doctype html>\n"
-    '<html lang="en">\n'
-    "<head>\n"
-    '<meta charset="utf-8">\n'
-    f'<meta http-equiv="Content-Security-Policy" content="{policy()}">\n'
-    '<meta name="generator" content="crashsieve sweep page">\n'
-)
+def page_opening(style: str = STYLE) -> str:
+    """Every byte up to and including the generator meta, for a page shipping *style*."""
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{policy(style)}">\n'
+        '<meta name="generator" content="crashsieve sweep page">\n'
+    )
+
+
+#: A page with no bucket rules opens with exactly this, as every earlier build's did.
+PAGE_OPENING: Final[str] = page_opening()
 
 
 def _span(cls: str, body: Markup) -> Markup:
@@ -102,15 +112,21 @@ def _span(cls: str, body: Markup) -> Markup:
     return element("span", body, cls=cls)
 
 
-def _head() -> Markup:
+def _style_of(groups: Sequence[Group]) -> str:
+    """``BUCKETED_STYLE`` when the page holds the bucket groups, else ``STYLE``."""
+    keys = {g.key for g in groups}
+    return BUCKETED_STYLE if keys & _BUCKET_KEYS else STYLE
+
+
+def _head(style: str) -> Markup:
     """The fixed opening, then the referrer, viewport, favicon, title and the style block."""
     rest = (
         '<meta name="referrer" content="no-referrer">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<link rel="icon" href="{favicon_href()}">\n'
-        f"<title>{TITLE}</title>\n<style>{STYLE}</style>\n</head>"
+        f"<title>{TITLE}</title>\n<style>{style}</style>\n</head>"
     )
-    return Markup(PAGE_OPENING + rest)
+    return Markup(page_opening(style) + rest)
 
 
 def _header(model: PageModel, *, rows_dropped: bool) -> Markup:
@@ -132,16 +148,16 @@ def _header(model: PageModel, *, rows_dropped: bool) -> Markup:
 
 
 def _input(key: str, *, checked: bool) -> Markup:
-    """Group *key*'s hidden radio input; *key* is a constant from ``GROUPS``."""
+    """Group *key*'s hidden radio input; *key* is a constant from the page model."""
     mark = " checked" if checked else ""
     return Markup(
         f'<input type="radio" name="group" id="g-{key}" class="tab-input"{mark}>'
     )
 
 
-def _inputs() -> Markup:
-    """One radio input per group, in ``GROUPS`` order; Waiting starts checked."""
-    return join((_input(key, checked=key == WAITING) for key, _ in GROUPS), _NL)
+def _inputs(groups: Sequence[Group]) -> Markup:
+    """One radio input per group, in the model's order; Waiting starts checked."""
+    return join((_input(g.key, checked=g.key == WAITING) for g in groups), _NL)
 
 
 def _tabs(groups: Sequence[Group]) -> Markup:
@@ -196,6 +212,35 @@ def _simulated(group: Group) -> list[Markup]:
     return _files(rows, group.simulated_hidden, "simulated")
 
 
+def _bucket_counts(group: Group) -> list[Markup]:
+    """Silent buckets' counts, one line per bucket, in a closed disclosure; none if empty.
+
+    A bucket name is the rules file's, so it passes ``text`` like any outside value.
+    """
+    if not group.bucket_counts:
+        return []
+    total = sum(b.signatures for b in group.bucket_counts)
+    buckets = plural(len(group.bucket_counts), "silent bucket")
+    summary = element("summary", plain(f"{plural(total, 'signature')} in {buckets}"))
+    lines = (
+        element(
+            "li",
+            join(
+                (
+                    text(b.name),
+                    plain(
+                        f": {plural(b.signatures, 'signature')}, "
+                        f"{plural(b.reports, 'report')}"
+                    ),
+                )
+            ),
+        )
+        for b in group.bucket_counts
+    )
+    listed = element("ul", join(lines))
+    return [element("details", join((summary, listed), _NL), cls="buckets")]
+
+
 def _hidden_rows(group: Group) -> str:
     """How many signatures and bursts are not listed: "and N more", else "not shown"."""
     if group.signatures or group.bursts or group.entries:
@@ -222,10 +267,10 @@ def _items(group: Group) -> list[tuple[str, _Item]]:
     return items
 
 
-def _row(item: _Item, *, waiting: bool) -> Markup:
-    """One row's markup, whichever kind of row it is."""
+def _row(item: _Item, *, waiting: bool, group: str) -> Markup:
+    """One row's markup, whichever kind of row it is, as a row of group *group*."""
     if isinstance(item, SignatureView):
-        return signature_row(item, waiting=waiting)
+        return signature_row(item, waiting=waiting, group=group)
     if isinstance(item, EntryView):
         return entry_row(item)
     return burst_row(item)
@@ -240,12 +285,12 @@ def row_costs(group: Group) -> Iterator[Markup]:
     than the count a kept prefix shows, so the charge bounds the page it renders. Rows are
     rendered lazily, so a caller can stop early.
     """
-    waiting = group.key == WAITING
+    waiting = group.key in _TRIAGED
     items = _items(group)
     totals = Counter(title for title, _ in items)
     opened: set[str] = set()
     for title, item in items:
-        row = _row(item, waiting=waiting)
+        row = _row(item, waiting=waiting, group=group.key)
         if title in opened:
             yield row
         else:
@@ -259,13 +304,13 @@ def listed_rows(group: Group) -> Iterator[Markup]:
     The sections are the OS families in ``OS_FAMILIES`` order, then the bursts; each
     keeps the model's order, newest first.
     """
-    waiting = group.key == WAITING
+    waiting = group.key in _TRIAGED
     items = _items(group)
     for title in (*OS_FAMILIES, _BURSTS):
         held = [item for held_title, item in items if held_title == title]
         if held:
             yield _heading(title, len(held))
-            yield from (_row(item, waiting=waiting) for item in held)
+            yield from (_row(item, waiting=waiting, group=group.key) for item in held)
 
 
 def _rows(group: Group) -> Iterator[Markup]:
@@ -275,6 +320,7 @@ def _rows(group: Group) -> Iterator[Markup]:
         yield element("p", plain(_hidden_rows(group)), cls="earlier")
     yield from _unreadable(group)
     yield from _simulated(group)
+    yield from _bucket_counts(group)
 
 
 def panel_parts(group: Group, *, dropped: bool) -> Iterator[Markup]:
@@ -318,8 +364,8 @@ def page(
     )
     main = element("main", join((_NL, join(panels, _NL), _NL)))
     shell = element(
-        "div", join((_NL, _inputs(), _NL, nav, _NL, main, _NL)), cls="shell"
+        "div", join((_NL, _inputs(model.groups), _NL, nav, _NL, main, _NL)), cls="shell"
     )
     header = _header(model, rows_dropped=rows_dropped)
     body = element("body", join((_NL, header, _NL, shell, _NL)))
-    return join((_head(), body, Markup("</html>\n")), _NL)
+    return join((_head(_style_of(model.groups)), body, Markup("</html>\n")), _NL)

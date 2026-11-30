@@ -19,6 +19,12 @@ syntax.
   its newest signatures, then bursts; the rest are only counted (`rows_hidden`), so no later step sees more.
 - Simulated lists the sweep's simulated dumps, newest first, at most `SIMULATED_ROWS`; a
   simulated dump is no crash, so it is in no signature and never waiting.
+- With bucket rules (the sweep tagged its signatures, `cs_sweep.bucket_of`), an unrecorded
+  signature waits under Needs triage only when its bucket is a `headline` one; a `quiet`
+  one goes to Lab and agent runs, and a `silent` one is only counted, per bucket, under
+  Silent buckets. A burst goes with its most visible unrecorded signature. Known beats
+  bucket: a recorded signature, a grown lead included, goes where its verdict says. With no
+  rules neither bucket group exists, so the model is the nine groups it always was.
 """
 
 from __future__ import annotations
@@ -30,9 +36,12 @@ from typing import Final
 
 from cs_alert import grown_leads
 from cs_alert_record import AlertRecord
+from cs_bucketing import display_rank
+from cs_buckets import HEADLINE, QUIET, SILENT, WILD, Bucket
 from cs_error import error_detail, launched_by, os_family, sample_stack
-from cs_group import by_signature
+from cs_group import Burst, by_signature
 from cs_page_entry import Keyed, entry_rows, sorted_entries, sorted_views
+from cs_page_views import BucketCount as BucketCount
 from cs_page_views import BurstView as BurstView
 from cs_page_views import EntryView as EntryView
 from cs_page_views import Group as Group
@@ -43,9 +52,9 @@ from cs_page_views import SimulatedView as SimulatedView
 from cs_row import Row, capture_time
 from cs_size import size_of
 from cs_store import Entry, Store
-from cs_sweep import Sweep, source_label
+from cs_sweep import Sweep, bucket_of, source_label
 
-#: Every group's key and title, in the order the page lists them.
+#: Every group's key and title, in the order the page lists them, with no bucket rules.
 GROUPS: Final = (
     ("waiting", "Needs triage"),
     ("investigating", "Investigating"),
@@ -86,7 +95,15 @@ WAITING: Final = "waiting"
 UNREADABLE: Final = "unreadable"
 #: Simulated's key, owned here for every page module.
 SIMULATED: Final = "simulated"
-_TITLES: Final[Mapping[str, str]] = MappingProxyType(dict(GROUPS))
+#: The two groups a page with bucket rules adds right after Needs triage: quiet buckets'
+#: unrecorded signatures, then silent buckets' counts.
+LAB_AGENT: Final = "lab-agent"
+SILENT_BUCKETS: Final = "build"
+BUCKET_GROUPS: Final = (
+    (LAB_AGENT, "Lab and agent runs"),
+    (SILENT_BUCKETS, "Silent buckets"),
+)
+_TITLES: Final[Mapping[str, str]] = MappingProxyType(dict(GROUPS + BUCKET_GROUPS))
 
 
 #: A row paired with its parsed capture time.
@@ -151,8 +168,9 @@ def _view(
     cap: int,
     grown_from: int | None,
     store_path: str,
+    bucket: Bucket = WILD,
 ) -> Keyed:
-    """The signature's view, keyed by its last-seen instant.
+    """The signature's view, keyed by its last-seen instant; a wild bucket is not named.
 
     Process, path, exception and signal come from the newest row; a signature with no
     parseable time takes them from its first row in file order.
@@ -184,6 +202,8 @@ def _view(
         last_instant=last,
         # dict.fromkeys keeps each kind once, in the order first met: newest first.
         sources=tuple(dict.fromkeys(source_label(r) for r in ordered)),
+        bucket="" if bucket.name == WILD.name else bucket.name,
+        bucket_link=bucket.link,
     )
     return last, view
 
@@ -193,12 +213,22 @@ def _sorted(views: Sequence[Keyed]) -> tuple[SignatureView, ...]:
     return tuple(view for _, view in sorted_views(views))
 
 
-def _bursts(result: Sweep, store: Store) -> tuple[BurstView, ...]:
-    """Each suspect burst with at least one signature the store does not know."""
+def _burst_display(burst: Burst, result: Sweep, store: Store) -> str | None:
+    """The most visible display among the burst's unrecorded signatures; None for none."""
+    shown = [
+        bucket_of(result, s).display
+        for s in burst.signatures
+        if store.lookup(s) is None
+    ]
+    return min(shown, key=display_rank) if shown else None
+
+
+def _bursts(result: Sweep, store: Store, display: str) -> tuple[BurstView, ...]:
+    """Each suspect burst whose most visible unrecorded signature shows as `display`."""
     return tuple(
         BurstView(b.id, b.process, b.build, b.start, b.end, b.signatures)
         for b in result.bursts
-        if b.suspect and any(store.lookup(s) is None for s in b.signatures)
+        if b.suspect and _burst_display(b, result, store) == display
     )
 
 
@@ -216,10 +246,54 @@ def _limited(
     return Group(key, _TITLES[key], kept, kept_bursts, rows_hidden=hidden)
 
 
-def _waiting(views: Sequence[Keyed], bursts: tuple[BurstView, ...], rows: int) -> Group:
-    """Needs triage: unrecorded signatures, grown leads and untriaged bursts."""
-    waiting = [k for k in views if k[1].entry is None or k[1].grown_from is not None]
+def _unrecorded(
+    views: Sequence[Keyed], displays: Mapping[str, str], display: str
+) -> list[Keyed]:
+    """The views of the unrecorded signatures whose bucket shows as `display`."""
+    return [
+        k for k in views if k[1].entry is None and displays[k[1].signature] == display
+    ]
+
+
+def _waiting(
+    views: Sequence[Keyed],
+    displays: Mapping[str, str],
+    bursts: tuple[BurstView, ...],
+    rows: int,
+) -> Group:
+    """Needs triage: unrecorded headline signatures, grown leads and untriaged bursts."""
+    waiting = [
+        k
+        for k in views
+        if k[1].grown_from is not None
+        or (k[1].entry is None and displays[k[1].signature] == HEADLINE)
+    ]
     return _limited(WAITING, waiting, bursts, rows)
+
+
+def _silent(views: Sequence[Keyed], displays: Mapping[str, str]) -> Group:
+    """Silent buckets: each silent bucket's unrecorded signatures and reports, by name."""
+    counts: dict[str, tuple[int, int]] = {}
+    for _, view in _unrecorded(views, displays, SILENT):
+        signatures, reports = counts.get(view.bucket, (0, 0))
+        counts[view.bucket] = (signatures + 1, reports + view.count)
+    held = tuple(BucketCount(name, *counts[name]) for name in sorted(counts))
+    return Group(SILENT_BUCKETS, _TITLES[SILENT_BUCKETS], bucket_counts=held)
+
+
+def _bucket_groups(
+    views: Sequence[Keyed],
+    displays: Mapping[str, str],
+    result: Sweep,
+    store: Store,
+    rows: int,
+) -> tuple[Group, ...]:
+    """Lab and agent runs, then Silent buckets; none when the sweep tagged nothing."""
+    if not result.buckets:
+        return ()
+    quiet = _unrecorded(views, displays, QUIET)
+    lab = _limited(LAB_AGENT, quiet, _bursts(result, store, QUIET), rows)
+    return lab, _silent(views, displays)
 
 
 def _by_verdict(views: Sequence[Keyed], key: str, rows: int, cap: int) -> Group:
@@ -271,14 +345,27 @@ def build_model(
     """
     # Each grown lead's mark: the report count it grew from.
     grown = {lead[0]: lead[3] for lead in grown_leads(result, store, record)}
+    signatures = by_signature(result.rows)
+    buckets = {sig: bucket_of(result, sig) for sig in signatures}
     views = [
-        _view(sig, rows, store.lookup(sig), reports_cap, grown.get(sig), store_path)
-        for sig, rows in by_signature(result.rows).items()
+        _view(
+            sig,
+            rows,
+            store.lookup(sig),
+            reports_cap,
+            grown.get(sig),
+            store_path,
+            buckets[sig],
+        )
+        for sig, rows in signatures.items()
     ]
+    displays = {sig: bucket.display for sig, bucket in buckets.items()}
     apart = (WAITING, UNREADABLE, SIMULATED)
     verdict_keys = [key for key, _ in GROUPS if key not in apart]
+    waiting_bursts = _bursts(result, store, HEADLINE)
     groups = (
-        _waiting(views, _bursts(result, store), group_rows),
+        _waiting(views, displays, waiting_bursts, group_rows),
+        *_bucket_groups(views, displays, result, store, group_rows),
         *(
             _by_verdict(views, key, group_rows, entry_signatures)
             for key in verdict_keys

@@ -1,0 +1,64 @@
+import Foundation
+import Testing
+
+@testable import MenubarCore
+
+/// A ready read with `total` crashes waiting and no rows listed.
+private func waiting(_ total: Int) -> WaitingRead {
+  .ready(WaitingSnapshot(built: Sample.built, waitingTotal: total, rows: []))
+}
+
+/// Each waiting count with the count text the bar shows for it.
+private let counts: [(Int, String?)] = [(0, nil), (1, "1"), (99, "99"), (100, "99+")]
+
+/// Each set of health lights with the dot it draws on its own.
+private let lightSets: [([Light], BarDot?)] = [
+  ([], nil),
+  ([.good, .good, .good], nil),
+  ([.pending, .pending, .pending], nil),
+  ([.good, .pending], nil),
+  ([.good, .attention, .good], .attention),
+  ([.unknown, .good], .unknown),
+  ([.pending, .unknown], .unknown),
+  ([.unknown, .attention], .attention),
+  ([.attention, .unknown, .pending], .attention),
+]
+
+@Test(arguments: counts, lightSets)
+func theCountAndTheDotAreIndependent(count: (Int, String?), lights: ([Light], BarDot?)) {
+  let state = BarState.make(waiting: waiting(count.0), lights: lights.0)
+  #expect(state == BarState(count: count.1, dot: lights.1))
+}
+
+@Test func aLargeCountStillReadsNinetyNinePlus() {
+  #expect(BarState.make(waiting: waiting(12_345), lights: []).count == "99+")
+}
+
+@Test func aStaleFileDrawsTheGrayDotWhileTheAlertsAreOn() {
+  let state = BarState.make(waiting: .stale(built: Sample.built), lights: [.good])
+  #expect(state == BarState(count: nil, dot: .unknown))
+}
+
+@Test func aStaleFileDrawsNoDotWhileTheAlertsAreSwitchedOff() {
+  // The alert agent rewrites the file; switched off, it goes stale by design.
+  let state = BarState.make(
+    waiting: .stale(built: Sample.built), lights: [.good, .off], alertsOff: true)
+  #expect(state == BarState(count: nil, dot: nil))
+}
+
+@Test func anyOtherUnjudgedFileStillDrawsTheGrayDotWhileTheAlertsAreOff() {
+  let state = BarState.make(
+    waiting: .unjudged("waiting.json is missing"), lights: [.off], alertsOff: true)
+  #expect(state.dot == .unknown)
+}
+
+@Test func aMissingFileDrawsTheGrayDotEvenWhileTheAlertsAreOff() {
+  #expect(BarState.make(waiting: .missing, lights: [.off], alertsOff: true).dot == .unknown)
+}
+
+@Test(arguments: lightSets)
+func aWaitingFileThatCannotBeJudgedDrawsTheGrayDotUnlessOrangeWins(lights: ([Light], BarDot?)) {
+  let state = BarState.make(waiting: .unjudged("waiting.json is missing"), lights: lights.0)
+  #expect(state.count == nil)
+  #expect(state.dot == (lights.1 == .attention ? .attention : .unknown))
+}

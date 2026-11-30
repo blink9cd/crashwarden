@@ -36,12 +36,19 @@ named `Crashpad` (in any case) up to three levels down, so
 its `completed` and `pending` folders, those that exist, are added to the sources after the
 configured ones; `new` holds dumps still being written and is never a source. No link is
 followed: a linked `Library` or `Application Support` finds nothing, and neither does a linked
-folder below them or a `completed` or `pending` that is itself a link. A folder this user
-cannot list is passed over, since it belongs to another program, but no longer silently: the
-run records its path, relative to Application Support, in `last.json`'s `unlisted`, and
-status names it in the discovery note (*Exit codes*, below). Only the path is recorded;
-nothing inside such a folder is read, and nothing read from inside any discovered folder is
-ever recorded. A folder that vanishes between being found and being listed is not recorded.
+folder below them or a `completed` or `pending` that is itself a link. Apple's own data
+stores are passed over before anything else, by name alone: neither listed, looked into,
+nor recorded. They are Contacts, call history, FaceTime, usage history, device backups and
+similar stores at fixed paths below Application Support (`APPLE_DATA_STORES` in
+`ck_discover.py`), plus any data vault (a folder whose name ends `.dv`) at any level. macOS
+closes them to the agent, none holds crash reports, and skipping them keeps them unsearched
+whatever grants the agent is later given. An app's own folder of the same name at another
+path is searched as usual. Any other folder this user cannot list is passed over, since
+it belongs to another program, but not silently: the run records its path, relative to
+Application Support, in `last.json`'s `unlisted`, and status names it in the discovery
+note (*Exit codes*, below). Only the path is recorded; nothing inside such a folder is read,
+and nothing read from inside any discovered folder is ever recorded. A folder that
+vanishes between being found and being listed is not recorded.
 Each run also records every crash folder it found, in `discovered`. A crash folder whose name
 below Application Support holds a control character (NUL included) or DEL is dropped, neither
 kept from nor recorded: the record and the agent's plist both refuse such a name, and any
@@ -86,8 +93,8 @@ browser whose name holds no marker word is still never searched. All three err o
 toward treating a folder as a browser's, since searching a browser's profile is what the
 rule forbids; a browser with none of these names and none of that layout is searched like
 an app, so it is not caught until it is added. Inside a browser's folder crashkeep looks only at
-the crash folders in `BROWSER_CRASH_FOLDERS`: `Crashpad/completed`, `Crashpad/pending`, and <!-- claim-check: ignore -->
-Firefox's `Crash Reports/pending`. It checks them in the browser's folder itself and, only when <!-- claim-check: ignore -->
+the crash folders in `BROWSER_CRASH_FOLDERS`: `Crashpad/completed`, `Crashpad/pending`, and
+Firefox's `Crash Reports/pending`. It checks them in the browser's folder itself and, only when
 that holds none of them, in each of its immediate subfolders (Brave keeps its under
 `Brave-Browser`, Arc under `User Data`). A browser folder whose `Crashpad` holds neither
 `completed` nor `pending` counts as having none of its own, an accepted edge: its immediate
@@ -175,6 +182,7 @@ deleted:
 | --- | --- | --- |
 | a report: any file not ending `.json` | its text, read whole, holds a start line and, after it, a line starting `SUMMARY:` | `<name>.sanitizer`, or `<name>` when it already ends `.sanitizer` |
 | a sidecar: `<report name>.json` | its report is kept, or already kept, in this run | the report's archived name plus `.json` |
+| a claim: `<name>.claim.json` | on first sight, as it is (it is never parsed), never deleted, and never taken for a sidecar; its format is crashsieve's, in the "Claims" section of crashsieve's companion doc | its own name, in the month folder of its own modification time |
 
 - A start line is one holding `ERROR: <tool>Sanitizer:`, `ERROR: libFuzzer:`, or
   `runtime error:`. crashkeep looks for a start line and a `SUMMARY:` line only, over the
@@ -189,12 +197,16 @@ deleted:
   report's modification time), named after the report's archived name, numeric suffix
   included (`<stem>.1.sanitizer.json`), so the pair can never split. A sidecar whose report
   waits waits with it; one whose report is absent or skipped is skipped; a sidecar is never
-  kept alone. A different file already at the sidecar's name (a producer wrote the sidecar
-  again after its report was kept, say) stays as it is, and the new sidecar is skipped and
-  counted: never overwritten, never given a suffix of its own, and never a failure, which
-  would fail every later run.
-- A report over 4 MiB, or a sidecar over 64 KiB, fails loudly (exit `1`, status needs
-  attention) until it is moved, as an over-cap minidump does.
+  kept alone.
+- **A rewritten sidecar or claim is skipped.** A different file already at a sidecar's or
+  claim's archived name (a producer wrote it again after it was kept, say) stays as it is,
+  and the new one is skipped and counted: never overwritten, never given a suffix of its
+  own, and never a failure, which would fail every later run. A claim over the sidecar cap
+  fails, as below.
+- A report over 4 MiB or over 65,536 lines, or a sidecar or claim over 64 KiB, fails loudly (exit
+  `1`, status needs attention) until it is moved, as an over-cap minidump does. Both report
+  caps are the contract's, so crashkeep never keeps a report crashsieve would refuse for
+  its size, and the line count is taken from the bytes before any line is split out.
 - Copies are written as every copy is: temporary file, rename, read-back SHA-256, mode
   `0600`, and a numeric suffix rather than overwriting a different same-named copy.
 - An inbox file gone before it is read counts as pruned, as a source file does, though
@@ -223,8 +235,8 @@ never waits on a named pipe; the copy reads at most 64 MiB, failing a larger fil
 fails that file only.
 
 A known limit: a minidump over that 64 MiB cap is never kept, and fails loudly on every run
-(exit `1`, and status needs attention) until it is moved or the cap is raised. No minidump seen
-on the author's Mac comes near it; the largest is under 3 MB.
+(exit `1`, and status needs attention) until it is moved or the cap is raised. No minidump
+seen in testing came near it; the largest was under 3 MB.
 
 ### Crashes no system report records
 
@@ -320,7 +332,7 @@ is relative to the config file's own folder.
 | `daily_at` | no | the daily run's time, `"HH:MM"` on a 24-hour clock with two digits each, such as `"06:30"`; default `"12:00"`. Anything else fails the config load |
 | `inbox` | no | the folder sanitizer reports are written into (*Sanitizer reports from an inbox*); it may not be the archive, inside it, or a source. Unset means no inbox |
 
-No folder on any one machine is a default for `archive`: you choose it at install.
+`archive` has no default: you choose it at install.
 
 `sources`, `inbox`, and `daily_at` are baked into the agent's plist at install, so an edit
 to any of them takes effect only when install runs again. Until then `--mode status` needs
@@ -438,8 +450,8 @@ off.
   waiting in the inbox for its `SUMMARY:` line, or another run held the lock. The run
   prints one line of counts: new, already kept, skipped, pruned, and failed, then waiting
   when any report waits.
-- `1`: at least one report failed to copy, an inbox report over 4 MiB or a sidecar over
-  64 KiB included; each failure is one line on stderr, with any
+- `1`: at least one report failed to copy, an inbox report over 4 MiB or 65,536 lines or
+  a sidecar over 64 KiB included; each failure is one line on stderr, with any
   control character in a file name spelled out (`\x1b`), and the next run tries it again.
 - `2`: no config or an invalid one, or the state folder could not be written, a record
   that would pass the reader's 1 MiB cap included (the previous record stays).
@@ -508,7 +520,7 @@ one.
 
 ## Samples
 
-`samples/` runs crashkeep over six invented crash reports and an inbox holding four invented
+`samples/` runs crashkeep over six invented crash reports and an inbox holding five invented
 files; [samples/README.md](samples/README.md) gives the command and
 [samples/expected.md](samples/expected.md) the result.
 

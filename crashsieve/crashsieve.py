@@ -7,9 +7,9 @@ ledger` regenerates the triage ledger's tables from the store; `--mode capture` 
 signature's or one burst's reports as evidence. `--mode alert` notifies about new
 signatures, suspect bursts and grown open leads; `--mode session-check` prints one line
 naming each unrecorded signature and each open lead grown since its store entry last
-changed. `--mode page` writes the sweep page; `--mode icon` writes the mark's teal tile, a
-standalone SVG, to `--out`. `--mode install`, `uninstall`, `status`, `enable` and
-`disable` manage, judge and switch the alert agent.
+changed. `--mode page` writes the sweep page; `--mode icon` writes crashsieve's icon (the
+mark on a rounded teal square), a standalone SVG, to `--out`. `--mode install`,
+`uninstall`, `status`, `enable` and `disable` manage, judge and switch the alert agent.
 Design: crashsieve.md.
 
 The script puts its own `src/` folder on `sys.path`, then the shared libraries
@@ -30,15 +30,17 @@ sys.path.insert(0, str(_HERE / "src"))
 import cs_libs  # noqa: E402 - follows the sys.path bootstrap above
 
 cs_libs.install(_HERE / "src" / "cs_libs.py")
-import atomic_write  # noqa: E402 - follows the library bootstrap above
-import cs_agent  # noqa: E402 - as above
+import cs_agent  # noqa: E402 - follows the library bootstrap above
 import cs_agent_modes  # noqa: E402 - as above
 import cs_alert_modes  # noqa: E402 - as above
+import cs_bucketing  # noqa: E402 - as above
+import cs_buckets  # noqa: E402 - as above
 import cs_capture  # noqa: E402 - as above
 import cs_config  # noqa: E402 - as above
 import cs_ledger  # noqa: E402 - as above
 import cs_notify  # noqa: E402 - as above
 import cs_page_modes  # noqa: E402 - as above
+import cs_record_modes  # noqa: E402 - as above
 import cs_store  # noqa: E402 - as above
 import cs_sweep  # noqa: E402 - as above
 import cw_launcher  # noqa: E402 - as above
@@ -60,19 +62,19 @@ EXIT_OK = 0
 EXIT_CONFLICT = 1
 EXIT_USAGE = 2
 DEFAULT_WINDOW_MINUTES = 10
-# The store and the ledger are committed files, so they are written readable by everyone.
-COMMITTED_MODE = 0o644
 EPILOG = (
-    "Prerequisites: Python 3.12 or later; nothing to install. --mode sweep, capture, alert, "
-    "session-check, and page read the reports under --path, or crashkeep's archive when --path is "
-    "not given. The store and the ledger come from --store and --ledger, else from the "
-    "optional config file; record and ledger write them, alert only reads the store. Exit 0 "
-    "on success, 1 when capture found a conflict or alert cannot alert or did not write the "
-    "sweep page, 2 on a usage or input error; session-check exits 0 once its options parse. --mode page "
-    "writes the sweep page, one static HTML file, to --to or sweep.html in the state folder, "
-    "mode 0600; either is refused inside a git work tree, and --to also refuses a file that "
-    "is not an earlier page. --mode icon writes the teal tile, one SVG file, to --out, "
-    "whose folder must exist. " + cs_agent_modes.EPILOG
+    "Prerequisites: Python 3.12 or later; nothing to install. --mode sweep, capture, "
+    "alert, session-check, and page read the reports under --path, or crashkeep's "
+    "archive when --path is not given. The store and the ledger come from --store and "
+    "--ledger, else from the optional config file; record and ledger write them, alert "
+    "only reads the store. record on the store the alert agent reads then rebuilds the "
+    "default page from crashkeep's archive, as page does. Exit 0 on success, 1 when "
+    "capture found a conflict, or when alert needs attention (its line on stderr says "
+    "why), 2 on a usage or input error; session-check exits 0 once its options parse. "
+    "--mode page writes the sweep page, one static HTML file, to --to or sweep.html in "
+    "the state folder, mode 0600; either is refused inside a git work tree, and --to "
+    "also refuses a file that is not an earlier page. --mode icon writes crashsieve's icon (the mark on a rounded teal "
+    "square), one SVG file, to --out, whose folder must exist. " + cs_agent_modes.EPILOG
 )
 
 
@@ -130,13 +132,14 @@ def _add_input_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--since",
         type=_iso_date,
-        help="sweep, capture: YYYY-MM-DD; drop reports captured before that day",
+        help="sweep, capture, record --bucket: YYYY-MM-DD; drop reports captured "
+        "before that day (undated reports are kept)",
     )
     parser.add_argument(
         "--window-minutes",
         type=_positive_int,
         default=DEFAULT_WINDOW_MINUTES,
-        help="sweep, capture, alert, session-check, page: the longest gap between two "
+        help="sweep, capture, alert, session-check, page, record: the longest gap between two "
         "reports of one build that keeps them in one burst",
     )
 
@@ -209,6 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--out", type=Path, help="icon only: the SVG file to write")
     cs_alert_modes.add_options(parser)
+    cs_record_modes.add_options(parser)
     return parser
 
 
@@ -225,12 +229,17 @@ def _inputs(args: argparse.Namespace, host: Host) -> list[Path]:
     return [archive]
 
 
-def _run_sweep(args: argparse.Namespace, host: Host) -> cs_sweep.Sweep:
-    """Sweep the chosen inputs with the chosen `--since` and window."""
+def _run_sweep(
+    args: argparse.Namespace,
+    host: Host,
+    rules: cs_buckets.Rules = cs_sweep.NO_RULES,
+) -> cs_sweep.Sweep:
+    """Sweep the chosen inputs with the chosen `--since`, window and bucket rules."""
     return cs_sweep.sweep(
         _inputs(args, host),
         since=args.since,
         window=timedelta(minutes=args.window_minutes),
+        rules=rules,
     )
 
 
@@ -270,66 +279,16 @@ def _do_sweep(
     """Print the sweep as a table or as JSON, or one signature's or burst's detail."""
     if args.signature is not None and args.burst is not None:
         raise UsageError("sweep takes at most one of --signature and --burst")
-    result = _run_sweep(args, host)
+    rules = cs_bucketing.rules_for(config)
+    result = _run_sweep(args, host, rules)
+    if args.bucket is not None:
+        result = cs_sweep.only_bucket(result, args.bucket, rules)
     store = _store(args.store or config.store)
     if args.signature is not None or args.burst is not None:
         host.out.write(_render_detail(args, result, store))
         return EXIT_OK
     render = cs_sweep.render_json if args.format == "json" else cs_sweep.render_table
     host.out.write(render(result, store))
-    return EXIT_OK
-
-
-def _new_entry(args: argparse.Namespace, host: Host) -> cs_store.Entry | None:
-    """The entry `--verdict`, `--label`, `--summary` and `--link` describe, if any.
-
-    :raises UsageError: a verdict without a label and a summary, or entry fields without
-        a verdict.
-    """
-    if args.verdict is None:
-        if args.label or args.summary or args.link:
-            raise UsageError(
-                "--label, --summary and --link describe a new entry: give --verdict too"
-            )
-        return None
-    if not args.label or not args.summary:
-        raise UsageError("a new entry needs --label and --summary with --verdict")
-    return cs_store.Entry(
-        slug=args.entry,
-        label=args.label,
-        verdict=args.verdict,
-        first_seen=host.now().date().isoformat(),
-        summary=args.summary,
-        link=args.link or "",
-        signatures=(),
-    )
-
-
-def _write_committed(path: Path, text: str) -> None:
-    """Replace the committed file at `path` with `text`, in one step."""
-    atomic_write.replace_bytes(path, text.encode("utf-8"), mode=COMMITTED_MODE)
-
-
-def _do_record(
-    args: argparse.Namespace, config: cs_config.SieveConfig, host: Host
-) -> int:
-    """Attach a signature to a store entry, creating the entry when `--verdict` is given."""
-    path = args.store or config.store
-    if path is None:
-        raise UsageError("record needs --store, or a store in the config")
-    if not args.signature or not args.entry:
-        raise UsageError("record needs --signature and --entry")
-    new = _new_entry(args, host)
-    updated = cs_store.record(
-        cs_store.load_store(path), signature=args.signature, slug=args.entry, new=new
-    )
-    text = cs_store.render_store(updated)
-    # Parsed once more right before writing: every rule the store file holds, the
-    # home-folder path refusal included, is checked on the exact text that is committed.
-    cs_store.parse_store(text)
-    _write_committed(path, text)
-    added = f"added {args.entry} ({args.verdict}); " if new is not None else ""
-    say(f"{added}recorded {args.signature} in {args.entry}", host.out)
     return EXIT_OK
 
 
@@ -356,7 +315,7 @@ def _do_ledger(
     text = cs_ledger.replace_block(
         _read_ledger(ledger_path), cs_ledger.render_block(store)
     )
-    _write_committed(ledger_path, text)
+    cs_record_modes.write_readable(ledger_path, text)
     count = len(store.entries)
     say(
         f"wrote {count} {'entry' if count == 1 else 'entries'} into {ledger_path}",
@@ -408,9 +367,9 @@ def _shown(text: str) -> str:
 _Handler = Callable[[argparse.Namespace, cs_config.SieveConfig, Host], int]
 _HANDLERS: Mapping[str, _Handler] = {
     "sweep": _do_sweep,
-    "record": _do_record,
     "ledger": _do_ledger,
     "capture": _do_capture,
+    **cs_record_modes.HANDLERS,
     **cs_alert_modes.HANDLERS,
     **cs_page_modes.HANDLERS,
     **cs_agent_modes.HANDLERS,
@@ -419,6 +378,7 @@ _ERRORS = (
     UsageError,
     cs_config.ConfigError,
     cs_store.StoreError,
+    cs_buckets.BucketsError,
     cs_ledger.LedgerError,
     cs_capture.CaptureError,
     launchd_agent.LaunchdError,

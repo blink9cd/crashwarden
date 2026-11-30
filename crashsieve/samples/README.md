@@ -15,6 +15,8 @@ were written by hand (below); none is a real crash report.
 | `signatures.toml` | A store with one entry, `sample-tool-overflow`, covering the first signature |
 | `ledger.md` | A ledger whose generated block has not been written yet |
 | `expected.md` | What the commands below print and write |
+| `buckets.toml` | An example bucket-rules file ("Buckets" in `../crashsieve.md`); every name in it is made up |
+| `claims/` | The claim contract's vectors: claim files, and `vectors.md` stating what each must give ("Claims" in `../crashsieve.md`) |
 
 Run every command from the `crashsieve` folder, the one holding `crashsieve.py`, with Python
 3.12 or later. The sweep prints a table:
@@ -30,8 +32,8 @@ hang report's:
 python crashsieve.py --mode sweep --path samples/reports --store samples/signatures.toml --signature 95ccb7f782d4
 ```
 
-The ledger command rewrites a copy of the sample ledger, so the committed one stays as it is
-(`out-*` files are ignored):
+The ledger command rewrites a copy of the sample ledger, so the shipped one stays as it is
+(delete the `out-*` copies afterward, as below; a git clone also ignores them):
 
 ```bash
 cp samples/ledger.md samples/out-ledger.md
@@ -46,15 +48,15 @@ python crashsieve.py --mode session-check --path samples/reports --store samples
 
 The alert run is optional: it posts one real macOS notification, so skip it if you do not
 want one. It also prints the notification's text; run it twice, and the second run has
-nothing new. Its record goes into `out-state/`, which is ignored:
+nothing new. Its record goes into `out-state/`, deleted with the rest below:
 
 ```bash
 python crashsieve.py --mode alert --path samples/reports --store samples/signatures.toml --state samples/out-state
 ```
 
 The one committed minidump is the sweep page's simulated sample (below). To check a sweep of
-dumps, write two from the test suite's invented layout (`tests/_cs_dump_fixtures.py`) into the ignored `out-dumps` folder, one a real crash and one
-simulated, and sweep them:
+dumps, write two from the test suite's invented layout (`tests/_cs_dump_fixtures.py`) into an
+`out-dumps` folder, one a real crash and one simulated, and sweep them:
 
 ```bash
 mkdir -p samples/out-dumps
@@ -63,7 +65,7 @@ python crashsieve.py --mode sweep --path samples/out-dumps
 ```
 
 Compare the output with `expected.md`, then delete `out-ledger.md`, the `out-state` folder,
-and the `out-dumps` folder.
+and the `out-dumps` folder; a git clone also ignores them.
 
 ## Sanitizer reports
 
@@ -107,7 +109,10 @@ CRASHSIEVE_REGOLD=1 python -m unittest test_crashsieve
 
 To see the page for the sample inputs, write it to a file outside any git work tree (`page`
 refuses a target inside one) and open it in a browser. Its file paths are absolute, and its
-build time and health rows are this machine's, so it differs from the golden there. `page`
+build time is now, so it differs from the golden there. So do its health rows: crashkeep's
+and devicepull's ask this machine's agents, while the "crashsieve alerts" row reads the
+sample's own `--state samples/page`, an invented `alerts.json` whose `finished` is empty, so
+it reads "Needs a look" whatever this machine has installed. `page`
 also writes `waiting.json` beside the page file, so the chosen folder must not hold an
 unrelated `waiting.json` (one is refused, at exit 2):
 

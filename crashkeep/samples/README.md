@@ -1,8 +1,8 @@
 # crashkeep samples
 
-Six invented crash reports and an inbox of invented sanitizer output, never real ones, and a
-config that points crashkeep at them, so a run can be checked by hand without touching the
-system's report folders or launchd.
+Six invented crash reports, an inbox holding invented sanitizer output and an invented claim
+file, never real ones, and a config that points crashkeep at them, so a run can be checked by
+hand without touching the system's report folders or launchd.
 
 | File | What it is | Expected |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ system's report folders or launchd.
 | `inbox/pngfix.4242` | an AddressSanitizer report as `log_path` writes it: start line and `SUMMARY:` | kept as `pngfix.4242.sanitizer` |
 | `inbox/example-tree.sanitizer` | a report a producer named deliberately | kept as it is named |
 | `inbox/example-tree.sanitizer.json` | that report's sidecar | kept beside it |
+| `inbox/example-run.claim.json` | a claim from an invented producer, `example-tool`: archived as it is, never parsed | kept as it is named |
 | `inbox/notes.txt` | a program's own output, with no report start line | skipped |
 
 No sample waits for its `SUMMARY:` line: whether an unfinished report waits or is kept
@@ -31,5 +32,6 @@ the run works from any directory. Run it from the `crashkeep` folder, the one ho
 python crashkeep.py --mode run --config samples/config.toml --state samples/out/state
 ```
 
-Compare what it prints and writes with [expected.md](expected.md), then delete the `out`
-folder it made beside this file; git ignores it.
+Compare what it prints and writes with [expected.md](expected.md), then run the same
+command again: the second run finds everything already kept, as expected.md shows. Delete
+the `out` folder it made beside this file afterward; a git clone also ignores it.

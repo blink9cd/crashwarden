@@ -91,6 +91,16 @@ class ReportStateTest(unittest.TestCase):
             ck_inbox.report_state(b"\xff\xfe\n" + report()), ReportState.REPORT
         )
 
+    def test_more_than_65536_lines_is_too_many_before_any_line_is_made(self) -> None:
+        # The contract's line cap: 65,535 line feeds make 65,536 lines, the last empty.
+        at_cap = b"\n" * (65535 - report().count(b"\n")) + report()
+        self.assertEqual(ck_inbox.MAX_LINES, 65536)
+        self.assertIs(ck_inbox.report_state(at_cap), ReportState.REPORT)
+        # Counted on the bytes: the lines are never split out, so the cap bounds memory.
+        with mock.patch.object(ck_inbox, "_lines", side_effect=AssertionError):
+            over = ck_inbox.report_state(b"\n" + at_cap)
+        self.assertIs(over, ReportState.TOO_MANY_LINES)
+
     @given(st.binary(max_size=2048), st.binary(max_size=512))
     def test_fuzz_report_state(self, data: bytes, more: bytes) -> None:
         state = ck_inbox.report_state(data)
@@ -208,6 +218,14 @@ class InboxRunTest(unittest.TestCase):
         self.assertEqual(self.counts(record), (0, 0, 0, 1, 0, 0))
         self.assertIn("big.1", record.failures[0])
         self.assertIn("ReadRefused", record.failures[0])
+
+    def test_a_report_over_the_line_cap_fails_and_names_itself(self) -> None:
+        self.put("many.1", b"\n" * ck_inbox.MAX_LINES + report())
+        record = self.run_once()
+        self.assertEqual(self.counts(record), (0, 0, 0, 1, 0, 0))
+        self.assertIn("many.1", record.failures[0])
+        self.assertIn("more than 65536 lines", record.failures[0])
+        self.assertFalse(self.archive.exists())
 
     def test_a_report_gone_before_its_read_is_pruned(self) -> None:
         self.put("a.sanitizer", report())

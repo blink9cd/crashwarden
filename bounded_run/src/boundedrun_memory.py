@@ -159,11 +159,19 @@ class TreeObserver:
     ``max_processes`` is the most processes one poll found in the tree, the child included:
     0 before any poll, 1 for a child that ran alone, more once any descendant was seen. A
     descendant that started and ended between two polls is never seen.
+
+    ``pid`` is the direct child's process ID, set as its watchdog is made, before the first
+    poll, so a caller that must name the child afterwards (a crash-report claim) can, however
+    the run ended: ``None`` only when no child was watched (it never started, the run was
+    refused before spawning, or the child started but containing it, in its Windows job,
+    raised before its watchdog was made). Once the run has ended that pid is free for
+    the system to reuse, so it names the child only together with the time it ran.
     """
 
     def __init__(self) -> None:
         """Start having seen nothing."""
         self.max_processes = 0
+        self.pid: int | None = None
 
 
 class MemoryBound(NamedTuple):
@@ -252,7 +260,12 @@ class MemoryWatchdog:
         unreaped: Callable[[], bool] = lambda: True,
         observer: TreeObserver | None = None,
     ) -> None:
-        """Watch *pid* against *limit* through *reader*, every *interval* seconds."""
+        """Watch *pid* against *limit* through *reader*, every *interval* seconds.
+
+        *observer*, when given, is told *pid* at once, before anything can fail or poll.
+        """
+        if observer is not None:
+            observer.pid = pid
         self._pid = pid
         self._unreaped = unreaped
         self._observer = observer

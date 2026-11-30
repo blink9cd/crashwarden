@@ -1,0 +1,17 @@
+# Invented bucket rules for the bucketed sweep page golden (`expected/buckets.html`).
+# Every name is made up: two quiet buckets and one silent one, over the sample reports.
+
+[[rule]]
+bucket = "lab"
+display = "quiet"
+process = "samplelong*"
+
+[[rule]]
+bucket = "agent"
+display = "quiet"
+process = "sample<*"
+
+[[rule]]
+bucket = "build"
+display = "silent"
+process = "SampleApp"

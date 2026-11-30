@@ -1,0 +1,1 @@
+{"format": 1, "producer": "example-tool", "process": "example_reader", "pid": 4321, "started": "2021-03-04T05:00:00+00:00", "ended": "2021-03-04T05:05:00+00:00", "bucket": "lab", "link": "bug_reports/example/"}

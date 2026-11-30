@@ -9,6 +9,9 @@ __pycache__/
 coverage.xml
 htmlcov/
 .venv/
-# `pip install ".[test]"` builds in place, leaving these beside the sources.
+# `pip install .` (with or without `[test]`) builds in place, leaving these beside the sources.
 build/
 *.egg-info/
+# SwiftPM build output and its per-package state, beside menubar's app package.
+.build/
+.swiftpm/

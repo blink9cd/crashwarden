@@ -321,6 +321,81 @@ class DiscoveryTest(_HomeCase):
         )
 
 
+#: The Apple data stores a launchd run on a real Mac could not list, as named relative to
+#: Application Support; written out here, not read from the subject, so a dropped entry fails.
+APPLE_STORES = (
+    "AddressBook",
+    "CallHistoryDB",
+    "CallHistoryTransactions",
+    "CloudDocs",
+    "DifferentialPrivacy",
+    "FaceTime",
+    "FileProvider",
+    "Knowledge",
+    "MobileSync",
+    "com.apple.avfoundation/Frecents",
+    "com.apple.sharedfilelist",
+)
+
+
+class AppleDataStoreTest(_HomeCase):
+    """Apple's own data stores are passed over unlisted, never searched or reported."""
+
+    def touched_in(self, *relative: str) -> list[str]:
+        """Discover, and return each path listed or looked up at or below `relative`."""
+        touched: list[str] = []
+        real_scandir, real_lexists = os.scandir, os.path.lexists
+        stores = tuple(self.root / name for name in relative)
+
+        def note(path: os.PathLike[str] | str) -> None:
+            if any(Path(path).is_relative_to(store) for store in stores):
+                touched.append(Path(path).relative_to(self.root).as_posix())
+
+        def scandir(path: os.PathLike[str] | str) -> object:
+            note(path)
+            return real_scandir(path)
+
+        def lexists(path: os.PathLike[str] | str) -> bool:
+            note(path)
+            return real_lexists(path)
+
+        with (
+            mock.patch.object(ck_discover.os, "scandir", side_effect=scandir),
+            mock.patch.object(ck_discover.os.path, "lexists", side_effect=lexists),
+        ):
+            self.got = ck_discover.discover(self.home)
+        return touched
+
+    def test_each_store_is_neither_listed_looked_into_found_nor_reported(self) -> None:
+        for name in APPLE_STORES:
+            self.make(f"{name}/Crashpad/completed")
+        self.assertEqual([], self.touched_in(*APPLE_STORES))
+        self.assertEqual(((), ()), (self.got.found, self.got.unlisted))
+
+    def test_a_data_vault_is_passed_over_at_any_depth(self) -> None:
+        vaults = ("com.apple.LaunchServicesTemplateApp.dv", "Vendor/Secrets.DV")
+        for name in vaults:
+            self.make(f"{name}/Crashpad/completed")
+        self.assertEqual([], self.touched_in(*vaults))
+        self.assertEqual((), self.got.found)
+
+    def test_a_store_is_matched_whatever_its_case(self) -> None:
+        self.make("addressbook/Crashpad/completed")
+        self.assertEqual([], self.touched_in("addressbook"))
+
+    def test_a_same_named_folder_elsewhere_is_still_searched(self) -> None:
+        found = self.make("Vendor/AddressBook/Crashpad/completed")
+        self.assertEqual((found,), ck_discover.discover(self.home).found)
+
+    @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
+    def test_a_locked_store_is_not_reported_while_a_locked_app_still_is(self) -> None:
+        store, app = self.make("Knowledge"), self.make("Locked App")
+        for folder in (store, app):
+            folder.chmod(0)
+            self.addCleanup(folder.chmod, 0o700)
+        self.assertEqual((app,), ck_discover.discover(self.home).unlisted)
+
+
 #: An invented app folder whose name holds an escape character, which any process running
 #: as the user can create under Application Support.
 CONTROL_NAMED = "Rogue\x1bApp"

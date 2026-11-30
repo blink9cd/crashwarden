@@ -55,7 +55,9 @@ class Finding:
     """One thing an alert announces.
 
     `key` is the signature ID (`NEW`, `LEAD`) or the burst ID (`BURST`); `count` is the
-    reports of a new signature or a lead, or the signatures of a burst.
+    reports of a new signature or a lead, or the signatures of a burst. `bucket` names a
+    new signature's headline bucket other than `wild`, so its text says which (`fuzz`);
+    it is empty otherwise, and with no bucket rules always.
     """
 
     kind: str
@@ -63,6 +65,7 @@ class Finding:
     process: str
     exception: str
     count: int
+    bucket: str = ""
 
 
 def safe_text(text: str) -> str:
@@ -88,6 +91,9 @@ def finding_text(finding: Finding) -> str:
             f"open lead seen again: {process} {exception} ({finding.key}), "
             f"{finding.count} reports"
         )
+    if finding.bucket:
+        bucket = safe_text(finding.bucket)
+        return f"new {bucket} crash: {process} {exception} ({finding.key})"
     return f"new: {process} {exception} ({finding.key})"
 
 

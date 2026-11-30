@@ -28,6 +28,8 @@ import cs_page_render as render
 from cs_page_health import Health
 from cs_page_model import (
     GROUPS,
+    LAB_AGENT,
+    SILENT_BUCKETS,
     SIMULATED,
     UNREADABLE,
     WAITING,
@@ -40,18 +42,20 @@ from cs_page_text import Markup
 
 #: The most bytes the page may take, in UTF-8.
 PAGE_CAP: Final = 4 * 1024 * 1024
-#: The groups whose place in the drop order is fixed: Simulated goes first, as no crash;
-#: Unreadable and then Waiting go last, as what most needs a look.
-_FIRST: Final = (SIMULATED,)
+#: The groups whose place in the drop order is fixed: Simulated goes first, as no crash,
+#: then the bucket groups, as runs their owners started; Unreadable and then Waiting go
+#: last, as what most needs a look.
+_FIRST: Final = (SIMULATED, SILENT_BUCKETS, LAB_AGENT)
 _LAST: Final = (UNREADABLE, WAITING)
 
 
 def drop_order(keys: Sequence[str]) -> tuple[str, ...]:
     """The order the groups `keys` lose details, then rows: every key, each once.
 
-    Simulated first, then every other group in reverse page order (the least pressing
-    verdict first), then Unreadable, then Waiting. Derived from the page's own groups, so
-    a group added to the page is never missing from it.
+    Simulated first, then Silent buckets and Lab and agent runs, then every other group in
+    reverse page order (the least pressing verdict first), then Unreadable, then Waiting.
+    Derived from the page's own groups, so a group added to the page is never missing
+    from it.
     """
     middle = [key for key in reversed(keys) if key not in (*_FIRST, *_LAST)]
     return (
@@ -61,7 +65,7 @@ def drop_order(keys: Sequence[str]) -> tuple[str, ...]:
     )
 
 
-#: The order groups lose their report details, and then their rows, past the cap.
+#: The order a page with no bucket rules drops its groups' report details, then rows.
 DROP_ORDER: Final = drop_order(tuple(key for key, _ in GROUPS))
 _SEPARATOR_BYTES: Final = len(render.PART_SEPARATOR.encode("utf-8"))
 #: A limit no measurement reaches: for the small floor panels, which must be known exactly.
@@ -162,11 +166,14 @@ def _kept(group: Group, rows: int) -> Group:
 
 
 def _fit_details(
-    whole: Sequence[_Choice], stripped: Sequence[_Choice], budget: int
+    whole: Sequence[_Choice],
+    stripped: Sequence[_Choice],
+    budget: int,
+    order: Sequence[str],
 ) -> list[_Choice] | None:
-    """The fewest groups stripped, in ``DROP_ORDER``, that fit *budget*; None if none do."""
-    rank = {key: index for index, key in enumerate(DROP_ORDER)}
-    for count in range(len(DROP_ORDER) + 1):
+    """The fewest groups stripped, in *order*, that fit *budget*; None if none do."""
+    rank = {key: index for index, key in enumerate(order)}
+    for count in range(len(order) + 1):
         chosen = [
             s if rank[w.group.key] < count else w for w, s in zip(whole, stripped)
         ]
@@ -202,11 +209,13 @@ def _keep_rows(choice: _Choice, floor: _Choice, room: int) -> tuple[_Choice, int
     return _Choice(_kept(choice.group, rows), choice.dropped, None), used
 
 
-def _fit_rows(stripped: Sequence[_Choice], budget: int) -> list[_Choice]:
+def _fit_rows(
+    stripped: Sequence[_Choice], budget: int, order: Sequence[str]
+) -> list[_Choice]:
     """Every group stripped, keeping rows newest first, Waiting's first, within *budget*.
 
     Each group starts at its floor, every listed row dropped, so the room left is shared
-    out in reverse ``DROP_ORDER``: the rows ``DROP_ORDER`` would drop first are kept last.
+    out in reverse *order*: the rows *order* would drop first are kept last.
     Once a group cannot keep every row, every group after it keeps none, even a row that
     would fit: otherwise Waiting could lose a row while Ignored kept a smaller one.
     """
@@ -217,7 +226,7 @@ def _fit_rows(stripped: Sequence[_Choice], budget: int) -> list[_Choice]:
     room = budget - sum(f.size or 0 for f in floors.values())
     by_key = {c.group.key: c for c in stripped}
     kept: dict[str, _Choice] = {}
-    for key in reversed(DROP_ORDER):
+    for key in reversed(order):
         kept[key], used = _keep_rows(by_key[key], floors[key], room)
         # A group that lost a row closes the page to every later one.
         room = room - used if kept[key].group == by_key[key].group else 0
@@ -238,11 +247,12 @@ def render_page(
     budget = cap - shell
     whole = [_measured(g, dropped=False, limit=budget) for g in model.groups]
     stripped = [_strip(w, budget) for w in whole]
-    chosen = _fit_details(whole, stripped, budget)
+    order = drop_order(tuple(g.key for g in model.groups))
+    chosen = _fit_details(whole, stripped, budget, order)
     rows_dropped = False
     if chosen is None:
         noticed = _size(render.page(model, health, frames, rows_dropped=True))
-        chosen = _fit_rows(stripped, cap - noticed)
+        chosen = _fit_rows(stripped, cap - noticed, order)
         # Below the floor a page with no rows to drop still cannot fit; it drops none,
         # so it says none were dropped.
         rows_dropped = any(c.group != s.group for c, s in zip(chosen, stripped))

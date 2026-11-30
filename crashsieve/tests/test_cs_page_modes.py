@@ -207,7 +207,9 @@ class PageModeTest(CliCase):
             "--mode", "page", "--path", str(absent), "--state", str(self.state)
         )
         self.assertEqual(code, 2)
-        self.assertIn(f"the archive {absent} is missing", self.err.getvalue())
+        # A --path the person named is not an archive, so the line names only the path.
+        self.assertIn(f"crashsieve: {absent} does not exist\n", self.err.getvalue())
+        self.assertNotIn("archive", self.err.getvalue())
         self.assertFalse((self.state / "sweep.html").exists())
 
     def test_to_is_checked_before_the_store_is_read(self) -> None:
@@ -273,7 +275,8 @@ class IconModeTest(CliCase):
         out = self.root / "absent" / "t.svg"
         self.assertEqual(self.icon("--out", str(out)), 2)
         self.assertEqual(
-            self.err.getvalue(), "crashsieve: --out's folder does not exist\n"
+            self.err.getvalue(),
+            f"crashsieve: --out's folder {out.parent} does not exist; create it first\n",
         )
         self.assertFalse(out.parent.exists())
 

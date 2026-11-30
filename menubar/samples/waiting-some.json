@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "built": "2026-11-23T09:00:00+00:00",
+  "groups": {
+    "waiting": 2,
+    "investigating": 0,
+    "worth": 0,
+    "reported": 0,
+    "fixed": 0,
+    "ours": 1,
+    "ignored": 2,
+    "unreadable": 0
+  },
+  "waiting": [
+    {
+      "signature": "0123456789ab",
+      "process": "SampleApp",
+      "reports": 3,
+      "grew_from": 1,
+      "last": "2026-11-23T08:30:00+00:00"
+    },
+    {
+      "signature": "ba9876543210",
+      "process": "sampletool",
+      "reports": 1,
+      "grew_from": null,
+      "last": "2026-11-22T21:15:00+00:00"
+    }
+  ]
+}

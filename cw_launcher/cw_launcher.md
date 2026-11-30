@@ -20,13 +20,10 @@ the direct form.
 
 ## Which launcher, in the author's source tree
 
-Crashwarden's own: the `stable_launcher` profile `crashwarden` (`PROFILE`), whose app is
-Crashwarden Launcher (bundle id `local.crashwarden.launcher`), drawn with crashsieve's teal
-tile (`projects/crashwarden/crashsieve/icon/tile.svg`). Its files are
-`utilities/stable_launcher/profiles/crashwarden/layout.json` and `allowlist.json`, and the
-allowlist holds crashkeep, crashsieve, and devicepull alone; the tree's general launcher
-holds none of them. macOS gives a privacy grant to one app, so this keeps the grants
-crashwarden's scripts need (Firefox's and Discord's data) with crashwarden's own commands.
+Crashwarden's own: the `stable_launcher` profile `crashwarden` (`PROFILE`), an app of its
+own whose allowlist holds crashkeep, crashsieve, and devicepull alone; the tree's general
+launcher holds none of them. macOS gives a privacy grant to one app, so this keeps the
+privacy grants crashwarden's scripts need with crashwarden's own commands.
 Every `locate` call names the profile, and a refusal's reinstall fix reads
 `stable_launcher.py --profile crashwarden install`.
 

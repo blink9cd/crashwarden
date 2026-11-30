@@ -2,7 +2,8 @@
 
 It is built from the same page model as the page, at the same instant, and written after
 the page, so a reader never sees a list newer than the page it points to. It holds each
-group's count (but Simulated's: a simulated dump is no crash) and the newest waiting
+group's count (but Simulated's, as a simulated dump is no crash, and the bucket groups',
+as their runs need no look) and the newest waiting
 signatures (bursts are counted, never listed), each with its process shown and clipped
 exactly as the page shows it, so the file carries no control, bidi or invisible character
 the page would have spelled out. The JSON is ASCII
@@ -26,7 +27,13 @@ from pathlib import Path
 from typing import Final
 
 import atomic_write
-from cs_page_model import SIMULATED, WAITING, PageModel, SignatureView
+from cs_page_model import (
+    BUCKET_GROUPS,
+    SIMULATED,
+    WAITING,
+    PageModel,
+    SignatureView,
+)
 from cs_page_text import FIELD_CAP, shown_clipped
 from cs_page_write import PAGE_MODE, PageTargetError
 
@@ -40,6 +47,9 @@ WAITING_OPENING: Final = '{\n  "format": 1,'
 _FORMAT: Final = 1
 _INDENT: Final = 2
 _OPENING_BYTES: Final = WAITING_OPENING.encode("ascii")
+#: The groups the list never counts: Simulated's dumps are no crash, and the bucket
+#: groups hold runs their owners started, so the list stays "needs a look" alone.
+_UNCOUNTED: Final = frozenset((SIMULATED, *(key for key, _ in BUCKET_GROUPS)))
 
 #: One listed row, as JSON-ready values.
 _Row = dict[str, str | int | None]
@@ -68,8 +78,7 @@ def _dumped(model: PageModel, built: datetime, rows: list[_Row]) -> str:
     document = {
         "format": _FORMAT,
         "built": built.isoformat(),
-        # Simulated dumps are no crash, so the list never counts them.
-        "groups": {g.key: g.count for g in model.groups if g.key != SIMULATED},
+        "groups": {g.key: g.count for g in model.groups if g.key not in _UNCOUNTED},
         "waiting": rows,
     }
     return json.dumps(document, indent=_INDENT, ensure_ascii=True) + "\n"

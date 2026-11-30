@@ -1,4 +1,4 @@
-"""A sanitizer report's text into its tool, kind and signed frames, by rule version 1.
+"""A sanitizer report's text into its tool, kind and signed frames, by rule version 2.
 
 The rule is `sanitizer-reports.md` beside this suite, and every pattern here is its pattern,
 matched with ASCII classes and `.` matching any character. Pure: bytes in, a `Parsed` or a
@@ -15,6 +15,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+#: The most lines a report may hold, counting the text after its last `\n` as one.
+MAX_LINES: Final = 65536
 #: The longest line, in UTF-8 bytes after its one `\r` is dropped.
 MAX_LINE_BYTES: Final = 4096
 #: The most frame lines a stack may hold.
@@ -38,6 +40,7 @@ RUNTIME_PREFIXES: Final = (
 #: The contract's whitespace: `\s` with ASCII classes, and the only characters trimmed.
 WHITESPACE: Final = " \t\n\r\v\f"
 
+TOO_MANY_LINES: Final = f"more than {MAX_LINES} lines"
 NOT_UTF8: Final = "not UTF-8"
 LONG_LINE: Final = f"a line over {MAX_LINE_BYTES} bytes"
 NO_START: Final = "no report start line"
@@ -75,7 +78,14 @@ def program_from_name(name: str) -> str:
 
 
 def _lines(data: bytes) -> list[bytes] | str:
-    """The lines of `data`, each without one trailing carriage return, or the refusal."""
+    """The lines of `data`, each without one trailing carriage return, or the refusal.
+
+    The line count is taken from the bytes before anything is decoded or split, so a
+    report of many short lines is refused without building a list of them: the cap bounds
+    memory as well as time.
+    """
+    if data.count(b"\n") >= MAX_LINES:
+        return TOO_MANY_LINES
     try:
         data.decode("utf-8")
     except UnicodeDecodeError:
@@ -183,8 +193,8 @@ def _stack(lines: Sequence[str]) -> list[str] | None:
 def parse_report(data: bytes) -> Parsed | str:
     """Parse a report's bytes, or give the first refusal the contract names.
 
-    The checks run in the contract's order: UTF-8, line length, start line, `SUMMARY:`
-    line, frame count. The file's size is the caller's check, made before reading.
+    The checks run in the contract's order: line count, UTF-8, line length, start line,
+    `SUMMARY:` line, frame count. The file's size is the caller's check, made before reading.
     """
     raw = _lines(data)
     if isinstance(raw, str):

@@ -2,6 +2,76 @@
 
 Notable changes to crashwarden, newest first.
 
+## 0.3.0 - 2026-11-30
+
+### Added
+
+- `menubar`, a fifth command, and Crashwarden.app, the menu-bar app it builds. The app
+  shows how many crashes wait for a look, the health of crashkeep's, crashsieve's, and
+  devicepull's agents, and when crashsieve last checked and devicepull last copied; it
+  opens the sweep page, checks for new crashes on demand, and switches each agent, and
+  each of devicepull's devices, off and on. The app itself opens no network
+  connection; checking for new crashes starts devicepull's agent, which reaches your
+  devices as its daily run does.
+  `menubar.py` builds it from source with SwiftPM, signs it with your own codesign
+  identity, set in `~/.config/swift_gate/signing.toml` (a certificate's, or `-` for an
+  ad hoc signature), installs it in
+  `~/Library/Application Support/crashwarden/menubar/`, and starts it at login from a
+  LaunchAgent. Its modes are `version`, `build`, `install`, `uninstall`, `status`,
+  `enable`, and `disable`. It needs macOS 14 or newer and the Swift toolchain, from Xcode
+  or its Command Line Tools. See `menubar/menubar.md`, and the front README's
+  *The signing identity*.
+- Seven more vendored libraries, each whole with its tests and doc: `signed_app`, which
+  bundles, signs, and installs the app; `swift_gate`, whose signing reader `signed_app`
+  uses, and which gates the app's Swift tests at 100% region coverage;
+  `pyproject_config`, `venv_prune`, `nested_checkout`, and `inkscape_locate`, which those
+  two import; and `tool_subdirs`, which `pyproject_config`'s suite imports.
+
+### Changed
+
+- crashsieve's `record` rebuilds the sweep page and `waiting.json` once it has written
+  the store, so a verdict recorded by hand leaves the waiting list at once rather than at
+  the next alert run. It does so only when the store it wrote is the one the alert agent
+  reads (the config's, before the agent's first run), and only from crashkeep's archive,
+  so `record` with `--path` leaves the page alone. A rebuild that fails prints one line
+  and leaves `record`'s exit at 0, since the store is already written. See
+  `crashsieve/crashsieve-page.md`.
+- crashkeep's discovery passes over Apple's own data stores below Application Support
+  (Contacts, call history, FaceTime, usage history, device backups, and any data vault)
+  by name, without listing them. macOS closes them to the agent and none holds crash
+  reports, so status no longer names them among the folders it could not list.
+- The front README's type-check runs mypy over one top-level folder at a time, since
+  some vendored libraries now ship test files of the same name.
+
+### Security
+
+- Signing is stricter. `swift_gate`'s scratch folder and the signing file are refused,
+  never re-moded, when another user owns them or the group or others may write them; the
+  identity may not hold control characters; git runs with its repository-local variables
+  cleared; `codesign`, `sips`, and `iconutil` run from `/usr/bin`, never from `PATH`; and
+  `menubar.py --mode build --sign` makes a missing output folder private and refuses one
+  that is another user's or writable by others, before it builds anything.
+- The output folder is judged as a secure path: it is made absolute and resolved once,
+  every folder from `/` down to it must be a real folder of yours or root's, writable by
+  others only when sticky (as `/tmp` is), and the output folder itself must be yours and
+  closed to others. The bundle is built, signed, and verified in that resolved folder,
+  so a link swapped after the check cannot redirect `codesign`. A relative `--out` works
+  from any working folder. ACLs are not read, so a folder open to you only through its
+  group, such as `/Applications`, is refused.
+- Every folder above `swift_gate`'s scratch folder, from `/` down, must be a real folder
+  owned by you or root and closed to others unless sticky, and its package folder is made
+  through the checked folder, never through a link. Deeply nested or malformed SwiftPM
+  output, and a link loop in `--scratch-path`, are refused cleanly rather than ending in a
+  traceback.
+- Crashwarden.app is signed with the hardened runtime, and `menubar`'s `status` checks it
+  against the signer recorded at install. Status also flags a file the settings name that
+  another user could change, and both settings readers, the app's and status's, refuse a
+  key given twice, a format that is not the integer 1, and a NUL.
+- crashsieve's signing rule is now version 2: a sanitizer report of more than 65,536 lines
+  is refused, and crashkeep's inbox fails one as it does an oversized report. No signature
+  changes.
+- crashsieve's `record` leaves the sweep page alone when the alert record cannot be read.
+
 ## 0.2.0 - 2026-11-24
 
 ### Added

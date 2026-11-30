@@ -67,8 +67,8 @@ block where an EOF does not.
 `memory_limit`, in bytes, also bounds the memory of the child's whole process tree: past it the
 tree is killed and `MemoryLimitExceeded` is raised; should the tree become unreadable, it is
 killed too and `MemoryWatchFailed` is raised. `tree_observer`, a `TreeObserver`, is filled in
-with how many processes that watchdog saw in the tree, so it needs `memory_limit`. See *Memory
-bound* below.
+with how many processes that watchdog saw in the tree and the child's pid, so it needs
+`memory_limit`. See *Memory bound* below.
 
 `hide_window=True` starts the child with no console window on Windows (`CREATE_NO_WINDOW`, added
 to the `CREATE_SUSPENDED` every child gets there), and is ignored elsewhere. It exists for a
@@ -443,6 +443,16 @@ protects a campaign of many runs (one run that sees a descendant is enough), not
 needs `memory_limit=`, the only thing that walks the tree; given alone it raises `ValueError`
 before spawning, rather than report 0 as though nothing had run.
 
+**Which child it was.** The same observer's `pid` is the direct child's process ID, set when
+its watchdog is made, before the first poll, so it is there however the run ended: returned,
+timed out, or killed for its memory. It is `None` only when no child was watched: the spawn
+failed, the call was refused first, or the child started but containing it (putting it in its
+Windows job) raised before its watchdog was made, so that error is raised with no pid named.
+The return value stays a `CompletedProcess`, which
+holds no pid, so every existing caller is unchanged. It exists for a caller that must name each
+child afterwards, a crash-report claim, say: the pid is free for reuse once the run has ended,
+so it names the child only beside the time it ran, which the caller measures itself.
+
 The value must be a positive `int`; anything else (`0`, a negative, a `float`, a `bool`) raises
 `ValueError` before anything is spawned.
 
@@ -500,7 +510,9 @@ reaped. `tests/test_memory_readers.py` pins the tree sum, both readers (the
 over a directory laid out like `/proc`, so both run on every host); `tests/test_memory_watchdog.py`
 pins the watchdog's outcomes and the watched drain's; `tests/test_memory_fail_closed.py` pins
 gone against unreadable on both readers, through `run_bounded`, and live under `sandbox-exec`;
-`tests/test_tree_observer.py` pins the process count and the no-kill-once-reaped check;
+`tests/test_tree_observer.py` pins the process count, the child's pid (live, against the pid
+each child reports for itself, through all three entry points and a breach), and the
+no-kill-once-reaped check;
 `tests/test_root_unreadable.py` pins an unseen, unreaped child as a failed watch, a zombie child
 as none, and the reap race's grace.
 

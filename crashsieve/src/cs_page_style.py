@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from cs_page_model import GROUPS
+from cs_page_model import BUCKET_GROUPS, GROUPS
 
 #: The light palette, on the bare root so the page reads correctly with no preference.
 LIGHT: Final[Mapping[str, str]] = MappingProxyType(
@@ -259,4 +259,10 @@ STYLE: Final[str] = (
     + _MOTION
     + _PHONE
     + "".join(_group_rules(key) for key, _ in GROUPS)
+)
+#: The style of a page with bucket rules: ``STYLE`` and its two bucket groups' rules. A
+#: page with no rules keeps ``STYLE`` itself, so its bytes and its policy's hash are the
+#: ones they were before buckets existed.
+BUCKETED_STYLE: Final[str] = STYLE + "".join(
+    _group_rules(key) for key, _ in BUCKET_GROUPS
 )

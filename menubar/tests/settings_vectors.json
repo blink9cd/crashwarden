@@ -1,0 +1,95 @@
+{
+  "about": "Settings files both readers must agree on: mb_layout.parse_settings in Python and MenubarSettings.parse in the app. Each vector's text is a whole settings file; accepted says whether both readers take it. Every path is invented.",
+  "vectors": [
+    {
+      "name": "as install writes it",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": true
+    },
+    {
+      "name": "with the designated requirement install records",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"requirement\": \"identifier \\\"local.sample.app\\\" and cdhash H\\\"0000000000000000000000000000000000000000\\\"\"}",
+      "accepted": true
+    },
+    {
+      "name": "a null requirement reads as none",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"requirement\": null}",
+      "accepted": true
+    },
+    {
+      "name": "an unknown key is ignored",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"later\": {\"a\": [1, 2.5, true]}}",
+      "accepted": true
+    },
+    {
+      "name": "format written 1.0",
+      "text": "{\"format\": 1.0, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    },
+    {
+      "name": "format written 1e0",
+      "text": "{\"format\": 1e0, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    },
+    {
+      "name": "format written -0",
+      "text": "{\"format\": -0, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    },
+    {
+      "name": "format 2",
+      "text": "{\"format\": 2, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    },
+    {
+      "name": "a key given twice",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"python\": \"/opt/other/bin/python3\"}",
+      "accepted": false
+    },
+    {
+      "name": "a key given twice, once escaped",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"pyth\\u006fn\": \"/opt/other/bin/python3\"}",
+      "accepted": false
+    },
+    {
+      "name": "a key given twice in a nested object",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"later\": {\"a\": 1, \"a\": 2}}",
+      "accepted": false
+    },
+    {
+      "name": "a key given twice in an object in an array",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"later\": [{\"a\": 1, \"a\": 2}]}",
+      "accepted": false
+    },
+    {
+      "name": "a NUL in the interpreter's path",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\\u0000.sh\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    },
+    {
+      "name": "a NUL in an optional path",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\\u0000x\"}",
+      "accepted": false
+    },
+    {
+      "name": "a NUL in the requirement",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"requirement\": \"identifier \\\"x\\\"\\u0000\"}",
+      "accepted": false
+    },
+    {
+      "name": "an empty requirement",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"requirement\": \"\"}",
+      "accepted": false
+    },
+    {
+      "name": "a requirement that is not text",
+      "text": "{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\", \"requirement\": 3}",
+      "accepted": false
+    },
+    {
+      "name": "a byte order mark before the object",
+      "text": "\ufeff{\"format\": 1, \"python\": \"/opt/sample/bin/python3\", \"crashkeep\": \"/opt/sample/crashkeep.py\", \"crashsieve\": \"/opt/sample/crashsieve.py\", \"devicepull\": \"/opt/sample/devicepull.py\", \"waiting_file\": \"/opt/sample/state/waiting.json\", \"page_file\": \"/opt/sample/state/sweep.html\", \"menubar\": \"/opt/sample/menubar.py\"}",
+      "accepted": false
+    }
+  ]
+}

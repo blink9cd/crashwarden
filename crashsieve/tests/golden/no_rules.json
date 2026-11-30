@@ -1,0 +1,251 @@
+{
+  "rows": [
+    {
+      "file": "<root>/2021-03/a.ips",
+      "time": "2021-03-04 05:06:07.0000 +0000",
+      "process": "samplecrash",
+      "path": "/opt/sample/bin/samplecrash",
+      "parent": "sampleshell",
+      "responsible": "sampleterm",
+      "exception": "EXC_BAD_ACCESS",
+      "signal": "SIGSEGV",
+      "subtype": "KERN_INVALID_ADDRESS",
+      "termination": "Segmentation fault: 11",
+      "abort": [],
+      "thread": "worker",
+      "frames": [
+        "libsample.dylib:sample_free",
+        "libsample.dylib:sample_unref",
+        "samplecrash:main"
+      ],
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "os_version": "",
+      "symbols": [
+        "sample_free",
+        "sample_unref",
+        "main"
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": "101"
+    },
+    {
+      "file": "<root>/2021-03/b.ips",
+      "time": "2021-03-04 05:07:00.0000 +0000",
+      "process": "samplecrash",
+      "path": "/opt/sample/bin/samplecrash",
+      "parent": "sampleshell",
+      "responsible": "sampleterm",
+      "exception": "EXC_BAD_ACCESS",
+      "signal": "SIGSEGV",
+      "subtype": "KERN_INVALID_ADDRESS",
+      "termination": "Segmentation fault: 11",
+      "abort": [],
+      "thread": "worker",
+      "frames": [
+        "libsample.dylib:sample_free",
+        "libsample.dylib:sample_unref",
+        "samplecrash:main"
+      ],
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "os_version": "",
+      "symbols": [
+        "sample_free",
+        "sample_unref",
+        "main"
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": "102"
+    },
+    {
+      "file": "<root>/2021-03/c.ips",
+      "time": "2021-03-04 06:00:00.0000 +0000",
+      "process": "lab_reader",
+      "path": "/opt/sample/bin/lab_reader",
+      "parent": "sampleshell",
+      "responsible": "sampleterm",
+      "exception": "EXC_BAD_ACCESS",
+      "signal": "SIGSEGV",
+      "subtype": "KERN_INVALID_ADDRESS",
+      "termination": "Segmentation fault: 11",
+      "abort": [],
+      "thread": "worker",
+      "frames": [
+        "libsample.dylib:sample_alloc"
+      ],
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "os_version": "",
+      "symbols": [
+        "sample_alloc"
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": "202"
+    },
+    {
+      "file": "<root>/2021-03/d.ips",
+      "time": "2021-03-04 07:00:00.0000 +0000",
+      "process": "claimedproc",
+      "path": "/opt/sample/bin/claimedproc",
+      "parent": "sampleshell",
+      "responsible": "sampleterm",
+      "exception": "EXC_BAD_ACCESS",
+      "signal": "SIGSEGV",
+      "subtype": "KERN_INVALID_ADDRESS",
+      "termination": "Segmentation fault: 11",
+      "abort": [],
+      "thread": "worker",
+      "frames": [
+        "libsample.dylib:sample_copy"
+      ],
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "os_version": "",
+      "symbols": [
+        "sample_copy"
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": "303"
+    },
+    {
+      "file": "<root>/2021-03/e.ips",
+      "time": "2021-03-04 07:00:00.0000 +0000",
+      "process": "probe_one",
+      "path": "/opt/sample/bin/probe_one",
+      "parent": "sampleshell",
+      "responsible": "sampleterm",
+      "exception": "EXC_BAD_ACCESS",
+      "signal": "SIGSEGV",
+      "subtype": "KERN_INVALID_ADDRESS",
+      "termination": "Segmentation fault: 11",
+      "abort": [],
+      "thread": "worker",
+      "frames": [
+        "libsample.dylib:sample_probe"
+      ],
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "os_version": "",
+      "symbols": [
+        "sample_probe"
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": "404"
+    }
+  ],
+  "signatures": [
+    {
+      "id": "6af7910a9b63",
+      "count": 2,
+      "process": "samplecrash",
+      "known": {
+        "slug": "sample-overflow",
+        "verdict": "fixed-upstream"
+      },
+      "files": [
+        "<root>/2021-03/a.ips",
+        "<root>/2021-03/b.ips"
+      ]
+    },
+    {
+      "id": "983000c53bad",
+      "count": 1,
+      "process": "lab_reader",
+      "known": null,
+      "files": [
+        "<root>/2021-03/c.ips"
+      ]
+    },
+    {
+      "id": "c2e568739697",
+      "count": 1,
+      "process": "claimedproc",
+      "known": null,
+      "files": [
+        "<root>/2021-03/d.ips"
+      ]
+    },
+    {
+      "id": "3d548985bc3d",
+      "count": 1,
+      "process": "probe_one",
+      "known": null,
+      "files": [
+        "<root>/2021-03/e.ips"
+      ]
+    }
+  ],
+  "bursts": [
+    {
+      "id": "3ce0a0ce8732",
+      "process": "samplecrash",
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "start": "2021-03-04 05:06:07.0000 +0000",
+      "end": "2021-03-04 05:07:00.0000 +0000",
+      "files": [
+        "<root>/2021-03/a.ips",
+        "<root>/2021-03/b.ips"
+      ],
+      "signatures": [
+        "6af7910a9b63"
+      ],
+      "suspect": false
+    },
+    {
+      "id": "4ec92cb595ea",
+      "process": "claimedproc",
+      "build": "00000000-0000-0000-0000-00000000000a",
+      "start": "2021-03-04 07:00:00.0000 +0000",
+      "end": "2021-03-04 07:00:00.0000 +0000",
+      "files": [
+        "<root>/2021-03/d.ips",
+        "<root>/2021-03/e.ips"
+      ],
+      "signatures": [
+        "c2e568739697",
+        "3d548985bc3d"
+      ],
+      "suspect": true
+    }
+  ],
+  "unreadable": [
+    {
+      "file": "<root>/2021-03/broken.ips",
+      "reason": "not a crash report: a header line and no body"
+    }
+  ],
+  "simulated": [
+    {
+      "file": "<root>/2021-03/sim.dmp",
+      "time": "2025-11-23 12:13:20.000000 +0000",
+      "process": "Sample",
+      "path": "/Applications/Sample.app/Contents/MacOS/Sample",
+      "parent": "",
+      "responsible": "",
+      "exception": "simulated",
+      "signal": "",
+      "subtype": "code 0x1",
+      "termination": "",
+      "abort": [],
+      "thread": "",
+      "frames": [
+        "Sample:+0x4010"
+      ],
+      "build": "",
+      "os_version": "",
+      "symbols": [
+        ""
+      ],
+      "producer": "",
+      "target": "",
+      "link": "",
+      "pid": ""
+    }
+  ]
+}

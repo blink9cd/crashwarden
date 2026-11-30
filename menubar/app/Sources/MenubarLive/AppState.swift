@@ -1,0 +1,184 @@
+// The SwiftUI side's handle on the tested controller.
+//
+// Excluded from coverage as a real-host seam: it wires the live seams together, logs, and
+// holds the system's activity. What the menu and the bar show is MenubarCore's, tested there.
+import Foundation
+import MenubarCore
+import os
+
+/// The controller, observed: each change bumps `revision`, which redraws every view.
+@MainActor
+public final class AppState: ObservableObject {
+  /// Bumped on every change the controller reports, and as each check starts and ends.
+  @Published public private(set) var revision = 0
+  /// The tested controller everything is drawn from.
+  public let controller: MenubarController
+  /// The runner the check's launchctl calls go through.
+  let runner: any CommandRunner
+  /// The runner the switches' commands go through: `runner`, inside an activity of their
+  /// own.
+  private let switchRunner: any CommandRunner
+  /// The Check action: the device pull, then the alert agent, one chain at a time.
+  let check: CheckNow
+  /// The line a failed check leaves, until the menu has shown it.
+  private(set) var checkNotice = ShownUntilSeen()
+  /// The watch on the waiting file's folder, when configured.
+  private var watch: FileWatch?
+  /// The settings the switches' commands are built from; nil when unusable.
+  private let settings: MenubarSettings?
+  /// Quit the app, once its own switch has turned it off.
+  private let quit: @MainActor () -> Void
+  /// The Settings section's switches: their commands run through `switchRunner`, and each
+  /// ends by asking its tool afresh, since the switches are read from those answers.
+  private(set) lazy var switches = SettingsSwitches(
+    state: SettingsSwitchState(
+      settings: settings, runner: switchRunner,
+      refresh: { [weak self] tool, answered in
+        guard let self else { return }
+        controller.refresh(tool, then: answered)
+      },
+      quit: { [weak self] in self?.quit() }))
+
+  /// The log each light and bar-state change is written to, read back with
+  /// `/usr/bin/log show --predicate 'subsystem == "local.crashwarden.menubar"'`.
+  private static let healthLog = Logger(subsystem: Layout.bundleID, category: "health")
+
+  /// State over `controller`, running the check and the switches through `runner` with
+  /// `settings`, each inside an activity of its own, the check's waits on `clock`, quitting
+  /// through `quit`, redrawing on each change and logging each light and bar-state change.
+  public init(
+    controller: MenubarController, runner: any CommandRunner, clock: any MenubarClock,
+    settings: MenubarSettings?, quit: @escaping @MainActor () -> Void
+  ) {
+    self.controller = controller
+    self.runner = runner
+    // Its own activity, not the probes': each releases only what it holds, so a probe
+    // round ending mid-check cannot drop the check's.
+    let activity = ProbeActivity(reason: ProbeActivity.checkReason)
+    check = CheckNow(
+      uid: getuid(), runner: runner, clock: clock, begin: { activity.begin() },
+      end: { activity.end() })
+    // A switch command can run for minutes, often finishing after the menu closed, when
+    // App Nap would let it run late; its activity is its own for the same reason.
+    let switching = ProbeActivity(reason: ProbeActivity.switchReason)
+    switchRunner = ActivityRunner(
+      wrapping: runner, begin: { switching.begin() }, end: { switching.end() })
+    self.settings = settings
+    self.quit = quit
+    controller.onChange = { [weak self] in self?.revision += 1 }
+    controller.onLightChange = { row in
+      let light = String(describing: row.light)
+      // The tool and its light are the app's own words. The detail is another process's,
+      // and can hold a device identifier, a home path, or a crash report's name, so it is
+      // private: redacted in the log unless private data logging is turned on.
+      Self.healthLog.notice(
+        "\(row.tool.rawValue, privacy: .public): \(light, privacy: .public), \(row.detail, privacy: .private)"
+      )
+    }
+    controller.onBarChange = { bar in
+      let count = bar.count ?? "-"
+      let dot = bar.dot.map { String(describing: $0) } ?? "-"
+      Self.healthLog.notice(
+        "bar: count \(count, privacy: .public), dot \(dot, privacy: .public)")
+    }
+  }
+
+  /// The live state: the settings under the user's home, real files and processes, the
+  /// waiting file's folder watched, and the run loop, already started.
+  public static func live() -> AppState {
+    let paths = MenubarPaths(home: FileManager.default.homeDirectoryForCurrentUser)
+    let files = LocalFileReader()
+    // The settings name the interpreter and scripts the app runs, so only the user's own
+    // file, never a link, is trusted.
+    let settings = SettingsLoad.read(
+      path: paths.settingsFile.path, files: LocalFileReader(ownedOnly: true))
+    let processes = ProcessCommandRunner()
+    let activity = ProbeActivity(reason: ProbeActivity.probeReason)
+    let probes = ActivityRunner(
+      wrapping: processes, begin: { activity.begin() }, end: { activity.end() })
+    let clock = RunLoopClock()
+    // The user's own calendar, following a change of time zone while the app runs.
+    let controller = MenubarController(
+      settings: settings, runner: probes, clock: clock, files: files,
+      wallClock: { Date() }, calendar: .autoupdatingCurrent)
+    var loadedSettings: MenubarSettings?
+    if case .loaded(let loaded) = settings { loadedSettings = loaded }
+    let state = AppState(
+      controller: controller, runner: processes, clock: clock, settings: loadedSettings,
+      quit: { MenuActions.quit() })
+    if let loaded = loadedSettings {
+      let watch = FileWatch(file: loaded.waitingFile) { [weak controller] in
+        controller?.waitingFileChanged()
+      }
+      watch.start()
+      state.watch = watch
+    }
+    controller.start()
+    return state
+  }
+
+  /// The menu opened: read the file, ask every agent, and redraw.
+  func menuOpened() {
+    checkNotice.menuOpened()
+    switches.state.menuOpened()
+    controller.menuOpened()
+    revision += 1
+  }
+
+  /// The menu closed: a failure line it drew has been seen.
+  func menuClosed() {
+    // The Check row, and the line under it, are drawn whenever the menu is.
+    checkNotice.menuClosed(drawn: true)
+    switches.state.menuClosed()
+  }
+
+  /// Start a check, pulling the devices first while devicepull answers switched on, and
+  /// redraw so its row shows disabled; a click while one runs does nothing.
+  func checkNow() {
+    let started = check.start(pullDevices: controller.pullsDevices) { [weak self] line in
+      self?.recordCheck(line)
+    }
+    if started { revision += 1 }
+  }
+
+  /// A check ended with `failure`, its line or nil: keep it, and redraw.
+  private func recordCheck(_ failure: String?) {
+    checkNotice.record(failure)
+    revision += 1
+  }
+}
+
+/// The system activity held while a probe round, a check, or a switch command runs: with no window on
+/// screen, macOS naps a menu-bar app and lets its work run late. Idle sleep stays allowed.
+@MainActor
+private final class ProbeActivity {
+  /// Why the probes' activity is held, as the system's activity list shows it.
+  static let probeReason = "Asking the crash agents for their status"
+  /// Why the check's is held.
+  static let checkReason = "Checking for new crashes"
+  /// Why the switches' is held.
+  static let switchReason = "Switching a crash agent off or on"
+  /// Why this activity is held.
+  private let reason: String
+  /// The held activity, while a round runs.
+  private var token: NSObjectProtocol?
+
+  /// An activity held for `reason`.
+  init(reason: String) {
+    self.reason = reason
+  }
+
+  /// A round started: hold the activity.
+  func begin() {
+    guard token == nil else { return }
+    token = ProcessInfo.processInfo.beginActivity(
+      options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: reason)
+  }
+
+  /// The round ended: release it.
+  func end() {
+    guard let held = token else { return }
+    ProcessInfo.processInfo.endActivity(held)
+    token = nil
+  }
+}

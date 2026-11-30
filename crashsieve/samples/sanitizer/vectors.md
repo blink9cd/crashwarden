@@ -1,4 +1,4 @@
-# Sanitizer report test vectors, rule version 1
+# Sanitizer report test vectors, rule version 2
 
 The test vectors for [`../../sanitizer-reports.md`](../../sanitizer-reports.md). Every
 implementation of that rule must give each case below the result its row states. Every
@@ -53,6 +53,7 @@ ASCII. Decode it as JSON to get the strings.
 | `unicode-space` | no | `"unicode-space"` | `"global-buffer-overflow"` | `["scan_nbsp\u00a0", "next\u0085line", "sep\u2028para"]` | `672b1d4aa583` | U+00A0, U+0085 and U+2028 in frame lines: none is whitespace, none ends a line, and none is trimmed |
 | `empty-module` | no | `"empty-module"` | `"heap-buffer-overflow"` | `["poke_byte", "(+0x3e20)", "main"]` | `0776fb177271` | An empty module `(+0x3e20)` is not a module, so it stays as the frame |
 | `line-at-cap` | no | `"line-at-cap"` | `"heap-buffer-overflow"` | `["read_chunk_length", "parse_chunks"]` | `a220bf7e9fcb` | A line of 4,096 bytes (2,048 two-byte characters) before the start: accepted |
+| `line-count-at-cap` | no | `"line-count-at-cap"` | `"heap-buffer-overflow"` | `["read_chunk_length", "parse_chunks", "decode_image"]` | `341149dc9b93` | A report of 65,536 lines, empty program-output lines before the start: accepted |
 | `frames-at-cap` | no | `"frames-at-cap"` | `"stack-overflow"` | `["walk_leaf", "walk_node", "walk_node"]` | `0d8b900c8333` | A stack of 256 frame lines: accepted |
 | `sidecar-at-cap` | yes | `"tiffread"` | `"heap-buffer-overflow"` | `["read_strip", "read_directory", "LLVMFuzzerTestOneInput"]` | `a27fdd1f5f79` | A sidecar `producer` of 1,024 U+1D538 characters (2,048 UTF-16 code units, 4,096 bytes) and a leap-day `time` with a fraction and a `+05:30` zone: accepted, signed as `sidecar-program` |
 | `sidecar-depth-64` | yes | `"tiffread"` | `"heap-buffer-overflow"` | `["read_strip", "read_directory", "LLVMFuzzerTestOneInput"]` | `a27fdd1f5f79` | A sidecar nested 64 levels deep (the top object and 63 arrays under an unknown key): accepted, signed as `sidecar-program` |
@@ -60,6 +61,7 @@ ASCII. Decode it as JSON to get the strings.
 | `no-summary` | no | - | - | - | refused: `no SUMMARY line` | A `SUMMARY:` line with no kind, and no other |
 | `not-utf8` | no | - | - | - | refused: `not UTF-8` | One byte `0xFF` in a frame line |
 | `line-over-cap` | no | - | - | - | refused: `a line over 4096 bytes` | A line of 4,097 bytes but only 2,049 characters |
+| `line-count-over-cap` | no | - | - | - | refused: `more than 65536 lines` | A report of 65,537 lines |
 | `frames-over-cap` | no | - | - | - | refused: `more than 256 frame lines` | A stack of 257 frame lines |
 | `sidecar-wrong-type` | yes | - | - | - | refused: `sidecar: program is not a string` | A sidecar whose `program` is a number |
 | `sidecar-schema-2` | yes | - | - | - | refused: `sidecar: unsupported schema` | A sidecar with `schema` 2 |
@@ -107,6 +109,7 @@ trailing-space ["trailing-space", "heap-buffer-overflow", "", "read_cell", "libt
 unicode-space ["unicode-space", "global-buffer-overflow", "", "scan_nbsp\u00a0", "next\u0085line", "sep\u2028para"]
 empty-module ["empty-module", "heap-buffer-overflow", "", "poke_byte", "(+0x3e20)", "main"]
 line-at-cap ["line-at-cap", "heap-buffer-overflow", "", "read_chunk_length", "parse_chunks"]
+line-count-at-cap ["line-count-at-cap", "heap-buffer-overflow", "", "read_chunk_length", "parse_chunks", "decode_image"]
 frames-at-cap ["frames-at-cap", "stack-overflow", "", "walk_leaf", "walk_node", "walk_node"]
 sidecar-at-cap ["tiffread", "heap-buffer-overflow", "", "read_strip", "read_directory", "LLVMFuzzerTestOneInput"]
 sidecar-depth-64 ["tiffread", "heap-buffer-overflow", "", "read_strip", "read_directory", "LLVMFuzzerTestOneInput"]
@@ -121,6 +124,8 @@ who wants to rebuild them:
 | --- | --- |
 | `line-at-cap` | One line of 2,048 copies of U+00E9 (`é`, two bytes each in UTF-8, so 4,096 bytes), then a short AddressSanitizer report with two frames |
 | `line-over-cap` | The same, with one `x` added to the long line: 4,097 bytes |
+| `line-count-at-cap` | 65,516 empty lines, then `heap-overflow.sanitizer` (19 lines, each ending `\n`): 65,535 `\n` bytes, so 65,536 lines, the last one empty |
+| `line-count-over-cap` | The same with one more empty line: 65,537 lines |
 | `frames-at-cap` | A stack-overflow report: frame `#0` is `walk_leaf`, frames `#1` to `#255` are `walk_node`, then its `SUMMARY:` line |
 | `frames-over-cap` | The same with frames `#1` to `#256`: 257 frame lines |
 | `sidecar-at-cap` | A sidecar whose `producer` is 1,024 copies of U+1D538, written as raw UTF-8 |

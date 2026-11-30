@@ -446,7 +446,7 @@ _MIN_GROUPED_TESTS_BY_FILE = {
     "test_stream_kill_error.py": 3,
     "test_stream_reap_order.py": 3,
     "test_stream_tree.py": 5,
-    "test_tree_observer.py": 9,
+    "test_tree_observer.py": 13,
     "test_tree_walk_bound.py": 6,
 }
 

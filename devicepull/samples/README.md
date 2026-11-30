@@ -21,7 +21,8 @@ python -c 'import sys; from pathlib import Path; sys.path.insert(0, "src"); impo
 ```
 
 Compare what it prints and writes with [expected.md](expected.md), run the same command again
-to see that a second flatten adds nothing, then delete the `out` folder; git ignores it.
+to see that a second flatten adds nothing, then delete the `out` folder; a git clone also
+ignores it.
 
 ## Switching a device in place: `set-device/`
 
@@ -41,5 +42,6 @@ diff samples/set-device/after.toml samples/out/devicepull.toml
 
 The two switches print `sample-tv: off` and `sample-phone: off`, `diff` prints nothing, and
 the copy is mode `0600`. An id the config does not hold, `--id sample-watch`, prints
-`set-device: no device has id sample-watch`, exits `2`, and leaves the file as it was.
-Delete the `out` folder after; git ignores it.
+`set-device: no device has id sample-watch` on standard output and
+`devicepull: no device has id sample-watch` on standard error, exits `2`, and leaves the
+file as it was. Delete the `out` folder afterward; a git clone also ignores it.

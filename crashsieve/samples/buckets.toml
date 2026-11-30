@@ -1,0 +1,30 @@
+# A sample bucket-rules file for crashsieve's `buckets` config key ("Buckets" in
+# crashsieve.md). Every tool, process, and app name here is an example: replace them with
+# the ones on your machine. Rules are tried top down and the first whose every key matches
+# names the report's bucket; a report no rule matches is `wild`, on the headline.
+
+# Sanitizer reports a fuzzer wrote, by its sidecar's `producer`. A list keeps one rule
+# matching across a rename: reports archived before it keep the old name.
+[[rule]]
+bucket = "fuzz"
+display = "headline"
+producer = ["samplefuzzer", "oldfuzzer"]
+
+# Reproducers and harnesses named with the lab prefix.
+[[rule]]
+bucket = "lab"
+display = "quiet"
+process = "lab_*"
+
+# Throwaway programs a build system compiles to probe the compiler.
+[[rule]]
+bucket = "build"
+display = "silent"
+process = "probe_*"
+parent = "samplebuild"
+
+# Anything an assistant app launched, by the report's responsible process.
+[[rule]]
+bucket = "agent"
+display = "quiet"
+responsible = ["SampleAgent", "sampleagent-cli"]

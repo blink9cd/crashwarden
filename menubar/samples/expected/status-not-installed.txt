@@ -1,0 +1,6 @@
+crashwarden menubar: cannot judge (exit 2)
+- cannot judge: not installed; run --mode install
+
+| Item | State |
+| --- | --- |
+| agent | not installed |

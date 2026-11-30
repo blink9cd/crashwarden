@@ -1,4 +1,4 @@
-"""crashsieve's `page` and `icon` modes: write the sweep page, or the mark's teal tile.
+"""crashsieve's `page` and `icon` modes: write the sweep page, or crashsieve's icon.
 
 It sweeps `--path`, else crashkeep's archive, triages the reports by the store (none named
 means an empty one) and the alert record, and writes one static page, then the waiting list
@@ -14,12 +14,18 @@ the page beside it. When an alert run holds it, `page` waits up to `LOCK_WAIT_S`
 then refuses, writing nothing. A `--to` page is one the alert never writes, so it takes no
 lock.
 
+`refresh_after_record` is `page` on the default target, run by `record` once it has written
+the store the alert agent reads, so a verdict recorded by hand clears the waiting list at
+once; it sweeps crashkeep's archive only, and its failures are one line, never the
+record's exit code.
+
 crashsieve's own folder, which locates the sibling agents whose health the page shows, is
 the folder of the Host's script: `crashsieve.py` resolves that from its own `__file__`, so
 it never depends on the working directory.
 
-`icon` writes `cs_page_mark.tile_svg()` to `--out`, through a staging file beside it and
-one rename, readable by everyone since the result is committed (`icon/tile.svg`).
+`icon` writes `cs_page_mark.tile_svg()`, the mark on a rounded teal square, to `--out`,
+through a staging file beside it and one rename, readable by everyone since the result is
+committed (`icon/tile.svg`).
 
 ``cs_libs.install`` must run before this module is imported.
 """
@@ -34,10 +40,13 @@ from pathlib import Path
 from typing import Final
 
 import atomic_write
+import cs_bucketing
+import cs_buckets
 import cs_config
 import cs_store
 import cs_sweep
 import run_lock
+from launchd_agent import LaunchdError
 from cs_alert_modes import (
     Handler,
     archive_paths,
@@ -46,9 +55,15 @@ from cs_alert_modes import (
     state_dir,
     window,
 )
-from cs_alert_record import LOCK_NAME, STATE_DIR_MODE, read_alert_record
+from cs_alert_record import (
+    LOCK_NAME,
+    READ_MALFORMED,
+    STATE_DIR_MODE,
+    RecordRead,
+    read_alert_record,
+)
 from cs_host import Host, UsageError
-from cs_page_build import build_page
+from cs_page_build import build_page, page_problem
 from cs_page_mark import tile_svg
 from cs_page_write import check_default, check_target, default_page, write_page
 from cs_waiting import check_waiting_target, waiting_path, write_waiting
@@ -64,6 +79,15 @@ ICON_FILE_MODE: Final = 0o644
 LOCK_WAIT_S: Final = 60.0
 #: How often a waiting `page` tries the lock again.
 _LOCK_POLL_S: Final = 0.25
+#: `page`'s ordinary refusals: `record`'s rebuild reports these by their message alone.
+_RECORD_REFUSALS: Final = (
+    UsageError,
+    cs_store.StoreError,
+    cs_config.ConfigError,
+    cs_buckets.BucketsError,
+    OSError,
+    LaunchdError,
+)
 
 
 def _target(args: argparse.Namespace, state: Path) -> Path:
@@ -153,7 +177,12 @@ def _build_and_write(
 ) -> None:
     """Sweep, build the page and its waiting list, and write both, the page first."""
     state = state_dir(args, host)
-    result = cs_sweep.sweep(list(archive), since=None, window=window(args))
+    result = cs_sweep.sweep(
+        list(archive),
+        since=None,
+        window=window(args),
+        rules=cs_bucketing.rules_for(config),
+    )
     built = build_page(
         result,
         store,
@@ -172,10 +201,89 @@ def _build_and_write(
     say(f"waiting list written: {waiting}", host.out)
 
 
+def refresh_after_record(
+    args: argparse.Namespace,
+    config: cs_config.SieveConfig,
+    host: Host,
+    store_path: Path,
+) -> None:
+    """Rebuild the default page and its waiting list after `record` wrote `store_path`.
+
+    Only when `store_path` is the store the alert agent reads: the one its last run
+    recorded, else (with no record at all) the one the config names; a refused record
+    leaves the page alone, since it may hide an agent installed with another store. A page
+    built from any other store (a copy of the store in another checkout, say) would show
+    its verdicts in the live state folder as if they were the agent's, so it prints one
+    line and leaves the page alone. With neither naming a store, that line says how to name one. The live page
+    sweeps crashkeep's archive, so `--path` (a subset, or other reports) also leaves it
+    alone, as does a config naming no archive. The rebuild is `page` on the default
+    target, `--to` ignored, so it waits for and holds the alert lock exactly as `page`
+    does. The store is already written, so a failure here is one `crashsieve:` line on
+    stderr, never the record's exit code; `page`'s own refusals keep only their message.
+    """
+    try:
+        skip = _skip_reason(args, config, host, store_path)
+        if skip is not None:
+            say(f"page left as it was: {skip}", host.out)
+            return
+        _do_page(argparse.Namespace(**{**vars(args), "to": None}), config, host)
+    # Every error stops here, not only the expected ones: the verdict is recorded, so
+    # exit 2 or a traceback would report a failed record. Unexpected ones keep their type.
+    except Exception as exc:
+        problem = page_problem(exc, expected=_RECORD_REFUSALS)
+        say(f"recorded, but {problem}; run --mode page", host.err)
+
+
+def _skip_reason(
+    args: argparse.Namespace,
+    config: cs_config.SieveConfig,
+    host: Host,
+    store_path: Path,
+) -> str | None:
+    """Why `record` leaves the live page alone, or None to rebuild it.
+
+    :raises OSError: the alert record exists but cannot be read.
+    :raises RuntimeError: a store path is a symlink loop (Python 3.12's `resolve`).
+    """
+    if args.path:
+        return "the live page is built from crashkeep's archive, not --path"
+    read = read_alert_record(state_dir(args, host))
+    if read.state == READ_MALFORMED:
+        return (
+            "the alert record is refused, so the store the alert agent reads is "
+            "unknown; the next alert run rebuilds it"
+        )
+    agents = _agent_store(read, config)
+    if agents is None:
+        return (
+            f"the config names no store; set its store to {store_path} so record "
+            "refreshes the page, or run --mode page"
+        )
+    if store_path.resolve() != agents.resolve():
+        return f"{store_path} is not the store the alert agent reads"
+    if archive_paths(args, host) is None:
+        return "crashkeep's config names no archive to build it from"
+    return None
+
+
+def _agent_store(read: RecordRead, config: cs_config.SieveConfig) -> Path | None:
+    """The store the alert agent's last run read, else the config's, else None.
+
+    The agent's store is fixed at install (`--store`, else the config's then), so the
+    record of its last run is the authority; the config stands in before its first run,
+    when there is no record at all. A refused record never reaches here: it may hide an
+    agent installed with another `--store` (`_skip_reason` leaves the page alone).
+    """
+    recorded = read.record.store
+    if recorded:
+        return Path(recorded)
+    return config.store
+
+
 def _do_icon(
     args: argparse.Namespace, config: cs_config.SieveConfig, host: Host
 ) -> int:
-    """Write the teal tile to `--out` in one step, then name where it went.
+    """Write crashsieve's icon to `--out` in one step, then name where it went.
 
     :raises UsageError: no `--out`, or its folder does not exist.
     :raises OSError: the file cannot be written.
@@ -185,7 +293,7 @@ def _do_icon(
         raise UsageError("icon needs --out")
     out: Path = args.out
     if not out.parent.is_dir():
-        raise UsageError("--out's folder does not exist")
+        raise UsageError(f"--out's folder {out.parent} does not exist; create it first")
     atomic_write.replace_bytes(out, tile_svg().encode("utf-8"), mode=ICON_FILE_MODE)
     say(f"icon written: {out}", host.out)
     return EXIT_OK

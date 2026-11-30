@@ -1,15 +1,16 @@
 """crashsieve's `alert` and `session-check` modes: thin handlers over cs_alert_run and cs_alert.
 
 `alert` runs one alert run against the store and crashkeep's archive (or `--path`), and
-rewrites the sweep page in the state folder after any notification; it exits 0 when it
-announced or had nothing new, 1 when alerting is not working or the page was not written. `session-check`
-prints one line naming every unrecorded signature and every open lead grown past its mark
-in the alert record, or nothing, and always exits 0. It reads the alert
-record every time, for the lead marks; a missing or refused record has no marks, so no lead
-is named until an alert run sets them. It is silent where crashkeep is not configured and
-no `--path` is given, and where no store is known (no `--store`, no config `store`, and no
-alert run has recorded the one it read). It runs before crashsieve's config is loaded, so a
-refused config is its one `could not run` line rather than crashsieve's exit 2.
+rewrites the sweep page in the state folder after its notification step, whether or not
+it notified; it exits 0 when it announced or had nothing new, 1 when alerting is not
+working or the page was not written. `session-check` prints one line naming every
+unrecorded signature and every open lead grown past its mark in the alert record, or
+nothing, and always exits 0. It reads the alert record every time, for the lead marks; a
+missing or refused record has no marks, so no lead is named until an alert run sets them.
+It is silent where crashkeep is not configured and no `--path` is given, and where no
+store is known (no `--store`, no config `store`, and no alert run has recorded the one it
+read). It runs before crashsieve's config is loaded, so a refused config is its one
+`could not run` line rather than crashsieve's exit 2.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from typing import TextIO
 import cs_alert
 import cs_alert_record
 import cs_alert_run
+import cs_bucketing
+import cs_buckets
 import cs_config
 import cs_store
 import cs_sweep
@@ -36,7 +39,13 @@ SESSION_CHECK = "session-check"
 MODES = (ALERT, SESSION_CHECK)
 EXIT_OK = 0
 EXIT_ATTENTION = 1
-_SESSION_ERRORS = (UsageError, cs_config.ConfigError, cs_store.StoreError, OSError)
+_SESSION_ERRORS = (
+    UsageError,
+    cs_config.ConfigError,
+    cs_store.StoreError,
+    cs_buckets.BucketsError,
+    OSError,
+)
 
 Handler = Callable[[argparse.Namespace, cs_config.SieveConfig, Host], int]
 
@@ -51,8 +60,9 @@ def add_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--state",
         type=Path,
-        help="alert, session-check, page, install, status: crashsieve's state folder (the "
-        "alert record, its lock, and the default page with its waiting.json); unset means $XDG_STATE_HOME/crashwarden, else ~/.local/state/crashwarden",
+        help="alert, session-check, page, record, install, status: crashsieve's state "
+        "folder (the alert record, its lock, and the default page with its waiting.json); "
+        "unset means $XDG_STATE_HOME/crashwarden, else ~/.local/state/crashwarden",
     )
 
 
@@ -81,7 +91,8 @@ def require_inputs(archive: Sequence[Path], store: Path | None) -> None:
     """
     missing = [path for path in archive if not path.exists()]
     if missing:
-        raise UsageError(f"the archive {missing[0]} is missing")
+        # The path may be one the person named with --path, not an archive.
+        raise UsageError(f"{missing[0]} does not exist")
     if store is not None and not store.is_file():
         raise UsageError(f"the store {store} is missing")
 
@@ -101,6 +112,9 @@ def _do_alert(
         store=store,
         state=state,
         window=window(args),
+        # Read inside the run, so a refused rules file is recorded and notified as a
+        # refused store is, never an exit 2 that leaves status nothing to read.
+        buckets=config.buckets,
     )
     # crashsieve's folder is the Host script's, as `--mode page` finds it.
     page = alert_page_writer(
@@ -115,7 +129,11 @@ def _do_alert(
         request, now=host.now, notify=host.notify, page=page
     )
     if outcome.busy:
-        say("another alert run is in progress; the next trigger runs again", host.out)
+        say(
+            "another alert run is in progress, so this one did nothing; the agent's "
+            "next trigger runs again",
+            host.out,
+        )
         return EXIT_OK
     # A run whose page failed after the notification still announced; one whose
     # notification was not shown announced nothing.
@@ -132,15 +150,19 @@ def _do_alert(
     return EXIT_OK
 
 
-def _session_store(
-    args: argparse.Namespace, host: Host, record: AlertRecord
-) -> Path | None:
-    """`--store`, else the config's store, else the store the last alert run read."""
-    config = cs_config.load_sieve_config(
+def _session_config(args: argparse.Namespace, host: Host) -> cs_config.SieveConfig:
+    """The config `--config` names, else the default one, read only if it exists."""
+    return cs_config.load_sieve_config(
         args.config or cs_config.default_config_path(host.env, host.home),
         home=host.home,
         required=args.config is not None,
     )
+
+
+def _session_store(
+    args: argparse.Namespace, config: cs_config.SieveConfig, record: AlertRecord
+) -> Path | None:
+    """`--store`, else the config's store, else the store the last alert run read."""
     chosen = args.store or config.store
     if chosen is not None:
         return Path(chosen)
@@ -160,11 +182,17 @@ def _session_line(args: argparse.Namespace, host: Host) -> str | None:
         return None
     # Read every time: its lead marks decide which open leads have grown.
     record = cs_alert_record.read_alert_record(state_dir(args, host)).record
-    store_path = _session_store(args, host, record)
+    config = _session_config(args, host)
+    store_path = _session_store(args, config, record)
     if store_path is None:
         return None
     require_inputs(archive, store_path)
-    result = cs_sweep.sweep(list(archive), since=None, window=window(args))
+    result = cs_sweep.sweep(
+        list(archive),
+        since=None,
+        window=window(args),
+        rules=cs_bucketing.rules_for(config),
+    )
     return cs_alert.session_line(result, cs_store.load_store(store_path), record)
 
 

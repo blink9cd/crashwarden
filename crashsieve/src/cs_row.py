@@ -72,6 +72,9 @@ class Row:
     producer: str = ""
     target: str = ""
     link: str = ""
+    #: The process ID the report states, as text; empty when it states none. A claim
+    #: matches a report on it, with the process and the time (`cs_claims`).
+    pid: str = ""
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,7 @@ def row_from_body(file: str, body: dict[str, object], header: object = None) -> 
         build=_build(body, process),
         os_version=_text(header, "os_version"),
         symbols=tuple(_text(f, "symbol") for f in kept),
+        pid=_text(body, "pid"),
     )
 
 

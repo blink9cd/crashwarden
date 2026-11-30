@@ -3,8 +3,9 @@
 Crashpad, the reporter in Chromium and Electron apps, keeps its own minidumps in a folder
 named Crashpad, in `completed` once written and in `pending` while waiting to upload; `new`
 holds dumps still being written and is never a source. Each app picks where its Crashpad
-folder lives, so crashkeep looks for them on every run rather than listing them. No link is followed anywhere on the way: not `Library`, not Application
-Support, not a folder below it, and not a report folder.
+folder lives, so crashkeep looks for them on every run rather than listing them. No link
+is followed anywhere on the way: not `Library`, not Application Support, not a folder below
+it, and not a report folder.
 
 A browser's folder is never searched like an app's: its profiles hold browsing data, which
 the suite never reads. A folder is a browser's by a known path, a word in its name, or its
@@ -22,9 +23,12 @@ of its immediate subfolders, and lists nothing deeper. Every discovered folder k
 `.dmp` files (`ck_run`), so a sidecar such as Firefox's `.extra`, which can hold URLs, is
 never copied.
 
+Apple's own data stores (`APPLE_DATA_STORES`, and any data vault) are passed over before
+anything else is checked: neither listed, looked into, nor recorded.
+
 A folder discovery cannot list is recorded by its path alone (`Discovery.unlisted`), so
 status can name it; nothing inside it is read, and its contents are never recorded. A
-folder gone between being found and being listed is not one it could not list.
+folder gone between being found and being listed is not recorded as unlisted.
 
 A found folder whose name relative to Application Support holds a control character or DEL
 is dropped, not kept: the run record and the agent's plist both refuse such a name, so one
@@ -46,7 +50,7 @@ CRASHPAD = "crashpad"
 #: Crashpad's folders of finished dumps; `new` is left out on purpose (see above).
 REPORT_FOLDERS = ("completed", "pending")
 #: How deep under Application Support a Crashpad folder may sit: three levels covers
-#: `<vendor>/<app>/<version>/Crashpad`, the deepest seen on this kind of Mac.
+#: `<vendor>/<app>/<version>/Crashpad`, the deepest layout seen in practice.
 MAX_DEPTH = 3
 #: Browser folders, relative to Application Support and case-folded: discovery checks only
 #: their crash folders (`BROWSER_CRASH_FOLDERS`) and never searches them.
@@ -112,6 +116,33 @@ BROWSER_CRASH_FOLDERS = (
 )
 
 
+#: Apple's own data stores under Application Support, relative to it and case-folded:
+#: Contacts, call history, FaceTime, usage history, device backups and the like. macOS
+#: closes each to an app without Contacts or Full Disk Access, and none is a crash folder
+#: (Apple's processes report through DiagnosticReports, a configured source), so discovery
+#: passes over them without listing or looking into them. That keeps status naming only
+#: folders nobody expected, and keeps these personal stores unsearched whatever grants the
+#: agent is later given. Matched by path, so an app's own same-named folder is searched.
+APPLE_DATA_STORES = frozenset(
+    {
+        "addressbook",
+        "callhistorydb",
+        "callhistorytransactions",
+        "clouddocs",
+        "differentialprivacy",
+        "facetime",
+        "fileprovider",
+        "knowledge",
+        "mobilesync",
+        "com.apple.avfoundation/frecents",
+        "com.apple.sharedfilelist",
+    }
+)
+#: The name ending of a macOS data vault, a folder the system closes to every app without
+#: a private Apple entitlement, Full Disk Access included; passed over at any level.
+DATA_VAULT_SUFFIX = ".dv"
+
+
 @dataclass(frozen=True)
 class Discovery:
     """What one discovery saw: the crash folders it found, and the folders it could not list.
@@ -129,6 +160,17 @@ def _is_real_folder(path: Path) -> bool:
         return stat.S_ISDIR(path.lstat().st_mode)
     except OSError:
         return False
+
+
+def _is_apple_store(child: Path, root: Path) -> bool:
+    """Whether `child`, a folder under `root`, is an Apple data store to pass over unlisted.
+
+    By its path (`APPLE_DATA_STORES`) or a data vault's name ending (`DATA_VAULT_SUFFIX`),
+    decided from names alone, so nothing inside `child` is listed or looked up.
+    """
+    if child.relative_to(root).as_posix().casefold() in APPLE_DATA_STORES:
+        return True
+    return child.name.casefold().endswith(DATA_VAULT_SUFFIX)
 
 
 def _is_browser(child: Path, root: Path) -> bool:
@@ -152,7 +194,7 @@ def _subfolders(folder: Path, unlisted: list[Path]) -> list[Path]:
     An app folder this user cannot list is another program's business, not a failure of
     crashkeep's: passing over it keeps one locked folder from stopping every run. Such a
     folder is recorded in `unlisted`, by its path, so status can name it; nothing in it is
-    read. A folder gone since it was found was not refused, so it is not recorded.
+    read. A folder gone since it was found is not recorded as unlisted: nothing refused it.
     """
     try:
         with os.scandir(folder) as entries:
@@ -219,6 +261,9 @@ def discover(home: Path) -> Discovery:
     while frontier:
         folder, depth = frontier.pop()
         for child in _subfolders(folder, unlisted):
+            # Before the browser check, whose layout lookups would look inside the store.
+            if _is_apple_store(child, root):
+                continue
             if _is_browser(child, root):
                 found.extend(_browser_crash_folders(child, unlisted))
                 continue

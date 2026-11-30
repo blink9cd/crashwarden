@@ -5,6 +5,8 @@ markdown ledger) and `evidence_root`. `~/` is under the home folder; any other r
 is relative to the config file's own folder. Command-line options override every key. It
 may also hold `daily_at`, the alert agent's daily time as `"HH:MM"`, which install bakes
 into the agent; a changed value takes effect only once the agent is reinstalled.
+`buckets` names the bucket-rules file (`cs_buckets`), resolved as the paths are; with no
+`buckets` key, every report is wild and the output is as it was before buckets existed.
 It also names crashsieve's state folder and crashkeep's run record, the file the alert agent
 watches.
 """
@@ -25,7 +27,10 @@ CONFIG_NAME = "crashsieve.toml"
 _KEYS = ("store", "ledger", "evidence_root")
 #: The alert agent's daily time, the one key that is not a path.
 _DAILY_AT = "daily_at"
-_ALL_KEYS = (*_KEYS, _DAILY_AT)
+#: The bucket-rules file's key: a path, kept out of `_KEYS` because it follows `daily_at`
+#: in SieveConfig's field order.
+_BUCKETS = "buckets"
+_ALL_KEYS = (*_KEYS, _DAILY_AT, _BUCKETS)
 #: The alert agent's daily backstop when the config names none, a little after crashkeep's
 #: own daily run so it sweeps that run's copies.
 DEFAULT_DAILY_AT = {"Hour": 12, "Minute": 15}
@@ -46,6 +51,8 @@ class SieveConfig:
     evidence_root: Path | None
     #: The alert agent's daily time, as launchd's `StartCalendarInterval` takes it.
     daily_at: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DAILY_AT))
+    #: The bucket-rules file, None when the config names none (every report wild).
+    buckets: Path | None = None
 
 
 def default_config_path(env: Mapping[str, str], home: Path) -> Path:
@@ -122,7 +129,8 @@ def parse_sieve_config(text: str, *, home: Path, base: Path) -> SieveConfig:
     store, ledger, evidence = (
         _optional_path(data, key, home=home, base=base) for key in _KEYS
     )
-    return SieveConfig(store, ledger, evidence, _daily_at(data))
+    buckets = _optional_path(data, _BUCKETS, home=home, base=base)
+    return SieveConfig(store, ledger, evidence, _daily_at(data), buckets)
 
 
 def load_sieve_config(path: Path, *, home: Path, required: bool) -> SieveConfig:

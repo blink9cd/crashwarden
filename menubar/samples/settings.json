@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "python": "/opt/sample/venv/bin/python",
+  "crashkeep": "/opt/sample/crashwarden/crashkeep/crashkeep.py",
+  "crashsieve": "/opt/sample/crashwarden/crashsieve/crashsieve.py",
+  "devicepull": "/opt/sample/crashwarden/devicepull/devicepull.py",
+  "waiting_file": "/opt/sample/state/crashwarden/waiting.json",
+  "page_file": "/opt/sample/state/crashwarden/sweep.html",
+  "menubar": "/opt/sample/crashwarden/menubar/menubar.py",
+  "requirement": "identifier \"local.crashwarden.menubar\" and cdhash H\"0000000000000000000000000000000000000000\""
+}

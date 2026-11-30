@@ -40,7 +40,7 @@ from _cs_sanitizer_fixtures import (  # noqa: E402 - as above
     write_pair,
 )
 from cs_row import Row, SanitizerRow, Unreadable  # noqa: E402 - as above
-from cs_sanitizer_text import holds_start_line  # noqa: E402 - as above
+from cs_sanitizer_text import MAX_LINES, holds_start_line  # noqa: E402 - as above
 
 #: The accepted vectors, read once for the property test's examples.
 _ACCEPTED = [v for v in load_vectors() if v.refused is None]
@@ -300,7 +300,8 @@ class FuzzTest(unittest.TestCase):
             self.assertLessEqual(len(result.frames), 3)
 
     # Property: text before the start line is ignored, so a line of anything that holds
-    # no start pattern, put before an accepted vector's report, leaves its signature.
+    # no start pattern, put before an accepted vector's report, leaves its signature. The
+    # vector already at the line-count cap is left out: one more line refuses it.
     @given(
         st.sampled_from(_ACCEPTED),
         st.text(
@@ -318,6 +319,7 @@ class FuzzTest(unittest.TestCase):
         folder.mkdir()
         name = f"{case}.sanitizer"
         data = prefix.encode("utf-8") + b"\n" + (SAMPLES / name).read_bytes()
+        assume(data.count(b"\n") < MAX_LINES)
         path = write_pair(folder, name, data)
         if (SAMPLES / f"{name}.json").exists():
             shutil.copyfile(SAMPLES / f"{name}.json", folder / f"{name}.json")

@@ -10,6 +10,7 @@ import argparse
 import dataclasses
 import io
 import json
+import os
 import plistlib
 import sys
 import unittest
@@ -30,6 +31,9 @@ from _cs_alert_fixtures import write_store  # noqa: E402 - as above
 from _cs_cli_harness import NOW, PYTHON, SCRIPT, CliCase, crashsieve  # noqa: E402 - as above
 from cs_alert_record import AlertRecord  # noqa: E402 - as above
 from cs_host import UsageError  # noqa: E402 - as above
+
+#: A terminal width past the epilog's length, so argparse never wraps it.
+_WIDE_COLUMNS = 10_000
 
 LOADED = launchd_agent.AgentState.LOADED
 
@@ -350,10 +354,13 @@ class FormatCheckTest(CliCase):
 
     def test_help_names_the_status_format(self) -> None:
         stdout = io.StringIO()
-        with redirect_stdout(stdout), self.assertRaises(SystemExit):
+        # argparse wraps at the terminal's width and breaks after a hyphen, so a narrow
+        # one could split "session-check"; a wide one keeps the test off the wrap points.
+        wide = mock.patch.dict(os.environ, {"COLUMNS": str(_WIDE_COLUMNS)})
+        with wide, redirect_stdout(stdout), self.assertRaises(SystemExit):
             crashsieve.main(["--help"], self.host)
         self.assertIn("sweep and status: the output's form", stdout.getvalue())
-        # The epilog wraps, so its words are compared with the line breaks taken out.
+        # Whitespace runs are folded, so the check reads the words, not the layout.
         flat = " ".join(stdout.getvalue().split())
         self.assertIn("session-check exits 0 once its options parse", flat)
         self.assertNotIn("session-check always exits 0", flat)

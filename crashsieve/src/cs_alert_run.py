@@ -3,18 +3,18 @@
 The run holds `run_lock` on the state folder's `alert.lock` for its whole length; a run
 that finds it held returns at once without touching the record, and the next trigger runs
 again. The store must exist as a file, because `load_store` reads
-a missing file as an empty store, which would make every signature new. A store or archive
-that cannot be used announces nothing: the record keeps why, for `--mode status`, and one
-notification says alerting is not working, at most once a day. A notification that is not
-shown leaves the record's announced sets as they were, so the next run tries again. A
-failed run on a missing or refused record sets the record's `reset_pending`, so the run
-that finally notifies still says the record was reset. A run whose record would grow past
+a missing file as an empty store, which would make every signature new. A store, archive
+or bucket rules file that cannot be used announces nothing: the record keeps why, for
+`--mode status`, and one notification says alerting is not working, at most once a day. A
+notification that is not shown leaves the record's announced sets as they were, so the
+next run tries again. A failed run on a missing or refused record sets the record's
+`reset_pending`, so the run that finally notifies still says the record was reset. A run whose record would grow past
 the size its reader accepts announces nothing and records that as its problem. A run that
 sweeps and can record writes the sweep page through its page writer, if it has one, after
 any notification and before the record; a page that cannot be written becomes the record's
 problem when the run has none of its own and the record still fits with it, and sends no
 failure notification. A run that cannot record (a held lock, a store or archive problem, a
-full record) leaves the page as it was.
+full record, refused rules) leaves the page as it was.
 
 Two texts per problem: `detail`, which may name a path and goes only to the record, stderr
 and status; and `reason`, a fixed phrase that is all the notification carries.
@@ -32,17 +32,20 @@ from pathlib import Path
 
 import cs_alert
 import cs_alert_record
+import cs_buckets
 import cs_notify
 import cs_store
 import cs_sweep
 import run_lock
 from cs_alert_record import RecordRead
+from cs_buckets import Rules
 from cs_page_build import PageWriter
 
 Notify = Callable[[str, str], bool]
 REASON_STORE_MISSING = "the store is missing"
 REASON_STORE_INVALID = "the store cannot be read"
 REASON_ARCHIVE_MISSING = "the archive is missing"
+REASON_RULES_INVALID = "the bucket rules cannot be read"
 REASON_RECORD_FULL = "the alert record is full"
 NOTIFY_FAILED = "the last notification could not be shown; the next run tries again"
 
@@ -57,12 +60,17 @@ class Problem:
 
 @dataclass(frozen=True)
 class AlertRequest:
-    """What one run reads: the archive (None when crashkeep names none), store and state."""
+    """What one run reads: the archive (None when crashkeep names none), store and state.
+
+    `buckets` names the bucket rules file the sweep tags signatures with; None means no
+    rules. It is read inside the run, so a refused file is the run's recorded problem.
+    """
 
     archive: tuple[Path, ...] | None
     store: Path
     state: Path
     window: timedelta
+    buckets: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,16 @@ def _archive(archive: tuple[Path, ...] | None) -> tuple[Path, ...] | Problem:
     if missing:
         return Problem(f"the archive {missing[0]} is missing", REASON_ARCHIVE_MISSING)
     return archive
+
+
+def _rules(path: Path | None) -> Rules | Problem:
+    """The bucket rules at `path` (none for None, or for no file there), or why not."""
+    try:
+        return cs_buckets.load_buckets(path)
+    except cs_buckets.BucketsError as exc:
+        return Problem(
+            f"the bucket rules {path} cannot be used: {exc}", REASON_RULES_INVALID
+        )
 
 
 def _pending(read: RecordRead) -> bool:
@@ -160,13 +178,14 @@ def _announce(
     paths: Sequence[Path],
     store: cs_store.Store,
     read: RecordRead,
+    rules: Rules,
     *,
     now: Callable[[], datetime],
     notify: Notify,
     page: PageWriter | None,
 ) -> AlertOutcome:
     """Sweep, decide, notify once for every finding, write the page, record what was shown."""
-    result = cs_sweep.sweep(paths, since=None, window=request.window)
+    result = cs_sweep.sweep(paths, since=None, window=request.window, rules=rules)
     decision = cs_alert.decide(result, store, read.record)
     finished = now().isoformat(timespec="seconds")
     # Whatever was pending is now either announced or, with no findings, nothing to say.
@@ -225,4 +244,9 @@ def run_alert(
         paths = _archive(request.archive)
         if isinstance(paths, Problem):
             return _fail(request.state, read, paths, now=now, notify=notify)
-        return _announce(request, paths, store, read, now=now, notify=notify, page=page)
+        rules = _rules(request.buckets)
+        if isinstance(rules, Problem):
+            return _fail(request.state, read, rules, now=now, notify=notify)
+        return _announce(
+            request, paths, store, read, rules, now=now, notify=notify, page=page
+        )

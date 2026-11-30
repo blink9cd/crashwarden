@@ -5,32 +5,39 @@ The modes, options, exit codes, and privacy notes are in [crashsieve.md](crashsi
 
 ## Sweep page
 
-`page` writes one static HTML page for reading the archive in a browser, and every alert run
-that sweeps and records rebuilds the same page after it notifies. Beside the page goes a
-second file, `waiting.json`, the waiting list for a client such as a menu-bar app to read
-([The waiting list](#the-waiting-list)). A run that cannot record
-leaves the page as it was: one that stops before its sweep (a held lock, a store or archive
-problem), and one whose record would be full, which sweeps but records only that problem.
-The alert run writes the default page and its waiting list while it holds the state folder's
-`alert.lock`, and `page` on the default target holds the same lock from its sweep through
-both writes, so the two never interleave and the waiting list is never newer than the page
-beside it. When an alert run holds the lock, `page` waits up to a minute for it, then exits
-2 writing nothing. A `--to` page is one the alert never writes, so it takes no lock. It is a
-local file: nothing serves it, it runs no
-script, and its content security policy lets it load nothing but its own style block and
-its favicon, an inline `data:` image.
+`page` writes one static HTML page for reading the archive in a browser, and every alert
+run that sweeps and records rebuilds the same page after its notification step, whether or
+not it notified. Beside the page goes a second file, `waiting.json`, the waiting list for a
+client such as a menu-bar app to read ([The waiting list](#the-waiting-list)). A run that
+cannot record leaves the page as it was: one that stops before its sweep (a held lock, a
+store or archive problem), and one whose record would be full, which sweeps but records
+only that problem. The alert run writes the default page and its waiting list while it
+holds the state folder's `alert.lock`, and `page` on the default target holds the same lock
+from its sweep through both writes, so the two never interleave and the waiting list is
+never newer than the page beside it. When an alert run holds the lock, `page` waits up to a
+minute for it, then exits 2 writing nothing. A `--to` page is one the alert never writes,
+so it takes no lock. The page is a local file: nothing serves it, it runs no script, and
+its content security policy lets it load nothing but its own style block and its favicon,
+an inline `data:` image.
+
+The policy pins the style block by its SHA-256 hash, and there are two style blocks, so
+two hashes. A page with no bucket rules ships the first, so its bytes, and its policy's
+hash, are exactly what they were before buckets existed. A page holding the two bucket
+groups (below) ships the second: the first block followed by those groups' rules, under a
+hash of its own. Both are fixed for a release, and the page's opening up to the hash is the
+same for both, which is what lets `--to` replace a page written either way.
 
 ### What it shows
 
 - **A header** under crashwarden's mark, with the time it was built, prominent, and the
   archive folders it swept. The mark is inline SVG in the text color, hidden from screen
-  readers; its geometry is `mark.json` in crashsieve's folder, the one source any other drawing
-  of the mark (a menu-bar app's, say) reads too, and `cs_page_mark`'s test fails when the
-  page and that file disagree. The tab's icon is the
-  same mark in its tile form, white on a rounded teal square, inline as a `data:` URI; that
-  teal is also the page's accent color, and a test holds the two to one value.
-  The header's band spans the window, but its contents sit in the same centered column
-  as the sidebar and list below, so the title lines up with them at any width.
+  readers; its geometry is `mark.json` in crashsieve's folder, the one source any other
+  drawing of the mark (a menu-bar app's, say) reads too, and `cs_page_mark`'s test fails
+  when the page and that file disagree. The tab's icon is the same mark in its tile form,
+  white on a rounded teal square, inline as a `data:` URI; that teal is also the page's
+  accent color, and a test holds the two to one value. The header's band spans the window,
+  but its contents sit in the same centered column as the sidebar and list below, so the
+  title lines up with them at any width.
 - **Health**: one row each for crashkeep, the alert agent, and devicepull, with a verdict
   word (Healthy, Off, Needs a look, or Cannot judge) and the first line of that agent's
   status. Off is an agent switched off on purpose, whose status exits 0: its row is a
@@ -50,21 +57,35 @@ its favicon, an inline `data:` image.
   `--mode status` gathers it: launchd's off switch while the plist is installed, the alert
   record, launchd's loaded answer, and the installed daily time against the config's, so
   the row and `--mode status` always give the same verdict and first line.
-- **Nine triage groups**, switched without script: *Needs triage* (signatures the
-  store does not know, open leads grown past their mark, and suspect bursts with any
-  unrecorded signature), then one group per verdict (*Investigating*, *Worth reporting*,
-  *Reported*, *Fixed upstream*, *Ours*, *Ignored*), then *Unreadable*, then *Simulated*:
-  the dumps an app wrote on purpose without crashing (Crashpad's `SimulateCrash`), newest
-  first, each as its process, time, and file with `written on purpose, not a crash`. A
-  simulated dump is in no signature and no burst, is never waiting, and never alerts.
-  Waiting's count is its signatures and bursts; a verdict group's is its entry rows;
-  Simulated's is its dumps, listed or not.
-- **OS sections.** Every group but Unreadable and Simulated lists its rows under one heading per OS
-  family, with how many rows it lists: macOS, iOS (an `os_version` of `iPhone OS`,
-  `iPadOS` or `iOS`), tvOS (or `Apple TVOS`, as real Apple TV reports spell it), watchOS
-  (or `Watch OS`), visionOS (or `xrOS`), then Other for any other or none, in that order. A signature's OS is its newest report's. Waiting's suspect bursts
-  follow under their own heading.
-- **A signature row** (Waiting) shows its size, a quiet source pill, the process, its
+- **Nine triage groups**, switched without script, or eleven when bucket rules exist and the
+  sweep found any signature (below): *Needs triage* (signatures the store does not know,
+  open leads grown past their mark, and suspect bursts with any unrecorded signature), then
+  one group per verdict (*Investigating*, *Worth reporting*, *Reported*, *Fixed upstream*,
+  *Ours*, *Ignored*), then *Unreadable*, then *Simulated*: the dumps an app wrote on purpose
+  without crashing (Crashpad's `SimulateCrash`), newest first, each as its process, time,
+  and file with `written on purpose, not a crash`. A simulated dump is in no signature and
+  no burst, is never on the waiting list, and never alerts. Needs triage's count is its
+  signatures and bursts; a verdict group's is its entry rows; Simulated's is its dumps,
+  listed or not.
+- **With bucket rules** (crashsieve.md, *Buckets*), Needs triage keeps only the unrecorded
+  signatures in `headline` buckets, with the grown leads. When the sweep found any
+  signature, two groups follow it; a sweep that found none shows neither. *Lab and agent
+  runs* lists the unrecorded signatures in `quiet` buckets as Needs triage lists its own,
+  each with its bucket's name beside the process and the *Not recorded yet* box, worded for
+  this group, as its next step. *Silent buckets* lists nothing: it is one closed line
+  counting the unrecorded signatures in `silent` buckets, opening to one line per bucket
+  with its signature and report counts. A suspect burst goes to the group of its most
+  visible unrecorded signature. Known beats bucket: a recorded signature, a grown lead
+  included, stays where its verdict puts it. A signature row whose bucket a claim lent a
+  link opens to it as `claim <link>`, shown as text and never made a link, since the claim's
+  producer wrote it. A wild signature names no bucket.
+- **OS sections.** Every group but Unreadable, Simulated, and Silent buckets lists its rows
+  under one heading per OS family, with how many rows it lists: macOS, iOS (an `os_version`
+  of `iPhone OS`, `iPadOS` or `iOS`), tvOS (or `Apple TVOS`, as real Apple TV reports spell
+  it), watchOS (or `Watch OS`), visionOS (or `xrOS`), then Other for any other or none, in
+  that order. A signature's OS is its newest report's. Needs triage's suspect bursts follow
+  under their own heading.
+- **A signature row** (Needs triage) shows its size, a quiet source pill, the process, its
   report count, its entry's label when it has one, and `launched by <process>` when the
   newest report's responsible process is another one. Beneath that is the error line, then
   the executable path and first and last seen times. It opens to its store entry's summary
@@ -186,8 +207,10 @@ never newer than the page it summarizes:
 }
 ```
 
-- `groups` holds every group's count but Simulated's, the page's own count, in the page's
-  order; a burst is counted under `waiting` but never listed.
+- `groups` holds every group's count but Simulated's and the two bucket groups', the
+  page's own count, in the page's order; a burst is counted under `waiting` but never
+  listed. A quiet or silent bucket holds runs their owners started, so the list counts
+  only what needs a look.
 - `waiting` lists the newest 20 waiting signatures, newest first. `grew_from` is a grown
   lead's report count at its mark, else `null`; `last` is the newest report's capture time
   with its offset, or `null` when none parses.
@@ -195,18 +218,59 @@ never newer than the page it summarizes:
   spelled out), and the file is ASCII, so it holds nothing the page would have hidden.
 - The whole file is at most 64 KiB: past it, rows go from the end until it fits.
 - It is `0600` and replaced atomically, like the page. It is refused (in `page` before the
-  sweep, at exit 2; in `alert` before the page is built, as the `page not written`
-  problem) when it is a link or not a regular file, or a file that does not begin as an
-  earlier `waiting.json` or is over 64 KiB; it is read without blocking, so a pipe put in
-  its place is refused rather than waited on; with `--to` it is checked again just before its swap. A list
-  that cannot be written leaves the page already written, and is reported the same way.
-  `page` prints both paths.
+  sweep, at exit 2; in `alert` before the page is built, as the `page not written` problem)
+  when it is a link or not a regular file, or a file that does not begin as an earlier
+  `waiting.json` or is over 64 KiB; it is read without blocking, so a pipe put in its place
+  is refused rather than waited on; with `--to` it is checked again just before its swap. A
+  list that cannot be written leaves the page already written, and is reported the same
+  way. `page` prints both paths.
 
 `samples/page/expected/waiting.json` is the list for the sample reports.
 
+### After a verdict is recorded
+
+`record` rebuilds the default page and `waiting.json` once it has written the store, so a
+verdict recorded by hand leaves the waiting list (and the menu-bar count read from it) at
+once, not at the next alert trigger. The rebuild is `page` on the default target in the
+state folder (`--state`, else the default; `--to` is ignored), over crashkeep's archive,
+so it waits for and holds `alert.lock` as `page` does. An alert run in progress read the
+store before the record wrote it, so waiting for it and then rebuilding is what leaves
+the newer page last.
+
+It rebuilds only when the store it wrote is the store the alert agent reads, compared
+after resolving links. That is the store the agent's last run recorded in the state
+folder (the one it was installed with), or, before its first run, the one the config
+names. Recording into any other store (a copy of the store in another checkout, say)
+prints `page left as it was: <store> is not the store the alert agent reads` and touches
+nothing in the state folder: a page built from that copy would show its verdicts in the
+live state folder as if they were the agent's, and the next alert run would quietly put
+them back.
+
+The config stands in only when there is no alert record at all. A record that is there
+but refused (malformed, too large, or another version) may hide an agent installed with
+another store, so `record` touches nothing in the state folder and prints `page left as it
+was: the alert record is refused, so the store the alert agent reads is unknown; the next
+alert run rebuilds it`.
+
+When neither names a store, `record` likewise touches nothing in the state folder, and
+prints `page left as it was: the config names no store; set its store to <store> so record
+refreshes the page, or run --mode page`.
+
+The live page sweeps crashkeep's archive, so `record` with `--path` leaves it alone too,
+printing `page left as it was: the live page is built from crashkeep's archive, not
+--path`: a page built from those reports alone would drop every other report's row and
+miscount the waiting list until the next alert run. When crashkeep's config names no
+archive, it prints `page left as it was: crashkeep's config names no archive to build it
+from`.
+
+The store is written first, so a rebuild that fails (a held lock past the minute's wait, a
+missing archive, a refused waiting list, anything else) never fails the record: it prints
+one `crashsieve: recorded, but page not written: <reason>; run --mode page` line on stderr
+and `record` still exits 0. An error no one expected is named by its type in that line.
+
 ### When the alert run cannot write it
 
-The alert run writes the page after notifying, so a page that cannot be written never stops
+The alert run writes the page after its notification step, so a page that cannot be written never stops
 an alert. When the run has no other problem, the failure becomes its problem, and `status`
 reports it as `page not written: <reason>`, one line of at most 255 characters; a run that
 also failed to notify keeps that problem instead. A record that would pass its size bound
@@ -218,16 +282,17 @@ still reports it and exits 1.
 Every shown value is capped, with a visible truncation mark: 256 characters for a field,
 512 for a frame, 255 for a status line, and 2,048 for an opened health row's line. Each
 signature lists its newest 20 reports and then `and N earlier`; Unreadable lists at most
-200 files, Simulated its newest 200 dumps, Waiting its newest 200 signatures and bursts, and every other group its newest
-200 entry rows, then `and N more`; an entry row lists at most 20 of its signatures, and a
-burst row 20 of its signatures, then `and N more`. The whole page is capped at 4 MiB, a
-hard bound: past it, report details (each signature's reports and sample stack, each entry
-row's stack and signature list, Unreadable's files, Simulated's dumps) are dropped group by
-group, Simulated first and Ignored next, and each group that lost some says so; a group
-whose files or dumps went says `N files not shown`. If that is not enough, rows go too, oldest first in the same order,
+200 files, Simulated its newest 200 dumps, Needs triage its newest 200 signatures and
+bursts, and every other group its newest 200 entry rows, then `and N more`; an entry row
+lists at most 20 of its signatures, and a burst row 20 of its signatures, then `and N
+more`. The whole page is capped at 4 MiB, a hard bound: past it, report details (each
+signature's reports and sample stack, each entry row's stack and signature list,
+Unreadable's files, Simulated's dumps) are dropped group by group, Simulated first and
+Ignored next, and each group that lost some says so; a group whose files or dumps went says
+`N files not shown`. If that is not enough, rows go too, oldest first in the same order,
 each group counting the rows it does not show and the page saying rows were left out; the
-rows of Needs triage go only when no other group has one left. The session line and
-`--mode sweep` still list every finding.
+rows of Needs triage go only when no other group has one left. The session line and `--mode
+sweep` still list every finding.
 
 ### It holds unscrubbed report data
 
