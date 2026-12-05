@@ -38,6 +38,17 @@ class NamedFilesTest(unittest.TestCase):
         report = mb_status.gather_status(self.kit.host, self.kit.layout)
         return [f"{r.kind}: {r.text}" for r in report.reasons]
 
+    def test_unsafe_files_report_needs_attention_cross_platform(self) -> None:
+        self.kit.install_app()
+        finding = f"python ({self.kit.python}: its file is writable by group or others)"
+        with mock.patch.object(mb_status, "_unsafe_files", return_value=[finding]):
+            self.assertEqual(self.rows()["settings"], "names a file others can change")
+            self.assertIn(
+                f"needs attention: the settings name a file others can change: {finding}",
+                self.reasons(),
+            )
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership and modes")
     def test_a_named_file_others_can_change_needs_attention(self) -> None:
         # The app runs each of them every minute, as the user.
         self.kit.install_app()
@@ -62,6 +73,7 @@ class NamedFilesTest(unittest.TestCase):
                     )
                     target.chmod(mode)
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership and modes")
     def test_a_named_file_another_user_owns_needs_attention(self) -> None:
         self.kit.install_app()
         owner = self.kit.python.stat().st_uid
@@ -83,6 +95,7 @@ class NamedFilesTest(unittest.TestCase):
             reasons,
         )
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership and modes")
     def test_a_sticky_folder_others_can_write_is_safe(self) -> None:
         # A sticky folder lets no one but a file's owner rename or replace it.
         self.kit.install_app()
@@ -92,6 +105,7 @@ class NamedFilesTest(unittest.TestCase):
         self.addCleanup(folder.chmod, mode)
         self.assertEqual(self.rows()["settings"], "ok")
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership and modes")
     def test_a_named_file_root_owns_is_safe(self) -> None:
         # root could change any file anyway: a system interpreter is root's.
         self.kit.install_app()
@@ -108,6 +122,7 @@ class NamedFilesTest(unittest.TestCase):
         with mock.patch.object(Path, "stat", stat_as_root):
             self.assertEqual(self.rows()["settings"], "ok")
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership and modes")
     def test_a_named_file_that_cannot_be_checked_needs_attention(self) -> None:
         self.kit.install_app()
         real_stat = Path.stat

@@ -16,6 +16,8 @@ were written by hand (below); none is a real crash report.
 | `ledger.md` | A ledger whose generated block has not been written yet |
 | `expected.md` | What the commands below print and write |
 | `buckets.toml` | An example bucket-rules file ("Buckets" in `../crashsieve.md`); every name in it is made up |
+| `sourcewarden-leads.json` | An invented sourcewarden leads file: one believed lead in `sample_unref`, which the `othertool` report's frames hold, and one waiting lead no report matches ("Sourcewarden leads" in `../crashsieve.md`) |
+| `leads-config.toml` | A config naming only `sourcewarden-leads.json` |
 | `claims/` | The claim contract's vectors: claim files, and `vectors.md` stating what each must give ("Claims" in `../crashsieve.md`) |
 
 Run every command from the `crashsieve` folder, the one holding `crashsieve.py`, with Python
@@ -30,6 +32,13 @@ hang report's:
 
 ```bash
 python crashsieve.py --mode sweep --path samples/reports --store samples/signatures.toml --signature 95ccb7f782d4
+```
+
+With a config naming a sourcewarden leads file, the same view of the `othertool` signature
+names the lead it may match and the command that would confirm it, which crashsieve never runs:
+
+```bash
+python crashsieve.py --mode sweep --path samples/reports --store samples/signatures.toml --config samples/leads-config.toml --signature 7dbef4a5a244
 ```
 
 The ledger command rewrites a copy of the sample ledger, so the shipped one stays as it is

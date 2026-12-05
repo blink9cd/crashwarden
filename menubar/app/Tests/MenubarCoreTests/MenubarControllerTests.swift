@@ -1,6 +1,11 @@
 import Foundation
 import Testing
 
+import struct MenubarKitCore.BarState
+import struct MenubarKitCore.Command
+import enum MenubarKitCore.CommandOutcome
+import enum MenubarKitCore.LaunchdOverrides
+
 @testable import MenubarCore
 
 /// The controller's fakes, kept together so one test can drive them all.
@@ -17,15 +22,21 @@ private final class Rig {
   }
 
   /// A controller over these fakes, loaded with `settings`.
-  func controller(_ settings: SettingsLoad = .loaded(Sample.settings())) -> MenubarController {
+  func controller(
+    _ settings: SettingsLoad = .loaded(Sample.settings()), uid: UInt32 = 501
+  ) -> MenubarController {
     MenubarController(
-      settings: settings, runner: runner, clock: clock, files: files,
+      settings: settings, runner: runner, clock: clock, files: files, uid: uid,
       wallClock: { [unowned self] in self.date }, calendar: Sample.calendar)
   }
 }
 
-/// A healthy answer to whichever tool `command` asks about.
+/// A healthy answer to whichever tool `command` asks about, or an empty override table for
+/// `launchctl print-disabled`.
 private func healthyAnswer(_ command: Command) -> CommandOutcome {
+  if command.executable == "/bin/launchctl" {
+    return .exited(code: 0, output: Data())
+  }
   let line = command.arguments.joined(separator: " ")
   let tool = Tool.allCases.first { line.contains($0.rawValue) } ?? .crashkeep
   return .exited(code: 0, output: Sample.status(tool.rawValue, exit: 0))
@@ -42,20 +53,32 @@ private func healthyAnswer(_ command: Command) -> CommandOutcome {
     return
   }
   #expect(snapshot.waitingTotal == 18)
-  #expect(controller.barState == BarState(count: "18", dot: nil))
-  #expect(controller.pageFile == Sample.settings().pageFile)
+  // No agent has answered, so nothing outranks the findings' blue dot.
+  #expect(controller.barState == BarState(count: "18", dot: .finding))
 }
 
 @MainActor
-@Test func startingRunsEveryStatusCommand() {
+@Test func aConfiguredPageOpensOnlyOnceItsFileExists() {
+  // A page not yet written is "no page yet", so the action is disabled until it is.
+  let rig = Rig()
+  let controller = rig.controller()
+  #expect(controller.menu(version: "0.1.0").page == nil)
+  rig.files.present.insert(Sample.settings().pageFile)
+  #expect(controller.menu(version: "0.1.0").page == Sample.settings().pageFile)
+  #expect(rig.files.reads.count == 1)
+}
+
+@MainActor
+@Test func startingRunsEveryStatusCommandAndReadsLaunchdOverrides() {
   let rig = Rig()
   let controller = rig.controller()
   controller.start()
-  #expect(rig.runner.commands.count == 3)
+  #expect(rig.runner.commands.count == 4)
+  #expect(rig.runner.commands.last == LaunchdOverrides.command(uid: 501))
   controller.stop()
   rig.runner.answerAll(with: healthyAnswer)
   rig.clock.advance(by: HealthMonitor.intervalSeconds)
-  #expect(rig.runner.commands.count == 3)
+  #expect(rig.runner.commands.count == 4)
 }
 
 @MainActor
@@ -86,7 +109,8 @@ private func healthyAnswer(_ command: Command) -> CommandOutcome {
   rig.runner.answerAll(with: healthyAnswer)
   rig.files.files[Sample.settings().waitingFile] = .missing
   controller.menuOpened()
-  #expect(rig.runner.commands.count == 6)
+  #expect(rig.runner.commands.count == 8)
+  #expect(rig.runner.commands.last == LaunchdOverrides.command(uid: 501))
   #expect(controller.waiting == .missing)
   #expect(controller.barState == BarState(count: nil, dot: .unknown))
 }
@@ -103,6 +127,9 @@ private func healthyAnswer(_ command: Command) -> CommandOutcome {
 
 /// An answer like `healthyAnswer`'s, but crashsieve's is verdict "off".
 private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
+  if command.executable == "/bin/launchctl" {
+    return .exited(code: 0, output: Data())
+  }
   let line = command.arguments.joined(separator: " ")
   let tool = Tool.allCases.first { line.contains($0.rawValue) } ?? .crashkeep
   let verdict = tool == .crashsieve ? "off" : nil
@@ -125,6 +152,9 @@ private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
 @MainActor
 @Test func healthAnswersReachTheBarTheMenuAndTheLog() {
   let rig = Rig()
+  // Nothing waits: a count would bring the blue finding dot while every agent is healthy,
+  // so an empty list keeps the bar unchanged until an agent's answer moves it.
+  rig.files.files[Sample.settings().waitingFile] = .data(Sample.waiting(total: "0", rows: []))
   let controller = rig.controller()
   var changes = 0
   var lights: [Light] = []
@@ -134,32 +164,60 @@ private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
   controller.onBarChange = { bars.append($0) }
   controller.start()
   rig.runner.answerAll(with: healthyAnswer)
-  #expect(changes == 3)
+  #expect(changes == 4)
   #expect(lights == [.good, .good, .good])
   #expect(bars.isEmpty)
   rig.clock.advance(by: HealthMonitor.intervalSeconds)
   rig.runner.answer(containing: "devicepull", with: .timedOut)
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
   rig.runner.answer(containing: "devicepull", with: .timedOut)
-  #expect(bars == [BarState(count: "18", dot: .unknown)])
+  #expect(bars == [BarState(count: nil, dot: .unknown)])
   let menu = controller.menu(version: "0.1.0")
   #expect(menu.health.map(\.light) == [.good, .good, .unknown])
-  #expect(menu.waitingHeader == "NEEDS TRIAGE  (18)")
 }
 
 @MainActor
-@Test func withoutSettingsNothingRunsAndTheMenuExplains() {
+@Test func withoutSettingsOnlyLaunchdOverridesRunAndTheMenuExplains() {
   let rig = Rig()
   let controller = rig.controller(.failed(.missing))
   controller.start()
   controller.menuOpened()
   controller.waitingFileChanged()
   controller.stop()
-  #expect(rig.runner.commands.isEmpty)
+  #expect(
+    rig.runner.commands == [
+      LaunchdOverrides.command(uid: 501), LaunchdOverrides.command(uid: 501),
+    ])
   #expect(rig.files.reads.isEmpty)
-  #expect(controller.pageFile == nil)
+  #expect(controller.menu(version: "0.1.0").page == nil)
   #expect(controller.barState == BarState(count: nil, dot: .unknown))
   #expect(controller.menu(version: "0.1.0") == MenuModel.unconfigured(.missing, version: "0.1.0"))
+}
+
+@MainActor
+@Test func launchdOverridesDriveStartAtLoginAndSurviveAFailedRead() {
+  let rig = Rig()
+  let controller = rig.controller(.loaded(Sample.settings(menubar: true)))
+  controller.start()
+  let disabledText = "\"\(Layout.launchdLabel)\" => disabled\n"
+  rig.runner.answer(
+    containing: "print-disabled", with: .exited(code: 0, output: Data(disabledText.utf8)))
+  #expect(!controller.loginOn)
+  #expect(controller.menu(version: "0.1.0").settings.login?.isOn == false)
+  // A failed read keeps the last known position and still calls back.
+  var callbacks = 0
+  controller.refreshOverrides { callbacks += 1 }
+  rig.runner.answer(containing: "print-disabled", with: .timedOut)
+  #expect(callbacks == 1)
+  #expect(!controller.loginOn)
+  // An enabled override flips Start at login back on.
+  let enabledText = "\"\(Layout.launchdLabel)\" => enabled\n"
+  controller.refreshOverrides { callbacks += 1 }
+  rig.runner.answer(
+    containing: "print-disabled", with: .exited(code: 0, output: Data(enabledText.utf8)))
+  #expect(callbacks == 2)
+  #expect(controller.loginOn)
+  #expect(controller.menu(version: "0.1.0").settings.login?.isOn == true)
 }
 
 @MainActor

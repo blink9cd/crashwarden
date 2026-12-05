@@ -52,6 +52,7 @@ from swgate_model import (
 # reaches them through this one.
 from swgate_scratch import ScratchError as ScratchError
 from swgate_scratch import canonical_base as canonical_base
+from swgate_scratch import cleanup_unused_scratch as cleanup_unused_scratch
 from swgate_scratch import default_scratch_base as default_scratch_base
 from swgate_scratch import make_base_private as make_base_private
 from swgate_scratch import prepare_scratch as prepare_scratch
@@ -430,6 +431,8 @@ def run_stages(
     first, so a scratch failure raises :class:`ScratchError` before any stage runs.
     """
     scratch = scratch_for(subject.root, opts.scratch_base)
+    base_existed = opts.scratch_base.exists()
+    scratch_existed = scratch.exists()
     prepare_scratch(scratch, opts.scratch_base, given=opts.scratch_base_given)
     ctx = StageContext(
         subject,
@@ -439,11 +442,14 @@ def run_stages(
         codesign if codesign is not None else run,
     )
     progress = Progress()
+    manifest_ok = False
     try:
         for stage in STAGES:
             result = stage(ctx, progress)
             if result is not None:
                 return result
+            if stage is manifest_stage:
+                manifest_ok = True
         return FINISH(ctx, progress, VERDICT(ctx, progress))
     except StageTimeout as exc:
         return GateResult(
@@ -451,3 +457,8 @@ def run_stages(
             f"{exc.stage} stage timed out after {opts.timeout:g}s",
             tuple(progress.findings),
         )
+    finally:
+        if not manifest_ok and not scratch_existed:
+            cleanup_unused_scratch(
+                scratch, opts.scratch_base, remove_base=not base_existed
+            )

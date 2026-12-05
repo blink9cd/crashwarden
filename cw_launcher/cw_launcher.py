@@ -106,7 +106,7 @@ def _uid() -> int | None:
     """The current user's id, or None on Windows, which has no POSIX owners or modes."""
     if sys.platform == "win32":
         return None
-    return os.getuid()
+    return os.getuid()  # pragma: only-on posix
 
 
 def _is_yours(info: os.stat_result, uid: int, *, regular: bool = False) -> bool:

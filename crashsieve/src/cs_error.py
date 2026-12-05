@@ -6,8 +6,9 @@ missing field is empty, and no input raises.
 - **OS family**: the report's stated OS version, by its leading name (`os_family`).
 - **Error line**: `<exception> / <signal>` (`short_error`), then the most telling detail
   (`error_detail`): the exception subtype, which on macOS names the fault address; else the
-  first abort message; else "sent by itself" for a self-signal (`self_signaled`); else
-  "killed by the system" for a SIGKILL.
+  exception reason of an uncaught Objective-C or C++ exception; else the first abort
+  message; else "sent by itself" for a self-signal (`self_signaled`); else "killed by the
+  system" for a SIGKILL.
 - **Sample stack**: the crashing thread's first `STACK_FRAMES` frames with a known symbol.
 """
 
@@ -118,14 +119,17 @@ def error_detail(row: Row) -> str:
     """The most telling detail of *row*'s crash, or empty when there is none.
 
     The subtype first (it holds the fault address), then a sanitizer found only in the
-    stack (its abort message is libc's generic one), then the first abort message, then a
-    self-signal, then a SIGKILL from outside the process.
+    stack (its abort message is libc's generic one), then the exception reason (an
+    Objective-C or C++ abort's own words, which say more than libc's), then the first abort
+    message, then a self-signal, then a SIGKILL from outside the process.
     """
     if row.subtype:
         return row.subtype
     sanitizer = stack_sanitizer(row.frames)
     if sanitizer and not _names_a_sanitizer(row.abort):
         return f"{sanitizer} stopped the process"
+    if row.reason:
+        return row.reason
     if row.abort:
         return row.abort[0]
     if self_signaled(row.symbols):

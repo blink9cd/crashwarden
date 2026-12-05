@@ -173,5 +173,58 @@ class DiscoveryFieldsTest(unittest.TestCase):
         self.assertEqual(tuple(names), parsed.discovered)
 
 
+class ArchiveCountsTest(unittest.TestCase):
+    """Optional `archive_total`, `archive_retired`, and `archive_deleted` fields."""
+
+    def test_round_trips_complete_and_incomplete_counts(self) -> None:
+        complete = replace(
+            RECORD, archive_total=142, archive_retired=14, archive_deleted=89
+        )
+        incomplete = replace(
+            RECORD, archive_total=142, archive_retired=14, archive_deleted=None
+        )
+        exact = replace(RECORD, archive_total=5, archive_retired=2, archive_deleted=3)
+        zero = replace(RECORD, archive_total=0, archive_retired=0, archive_deleted=0)
+        for sample in (complete, incomplete, exact, zero):
+            with self.subTest(sample=sample):
+                raw = ck_state.record_bytes(sample)
+                self.assertEqual(ck_state.parse_run_record(raw), sample)
+
+    def test_omitted_when_none_and_backward_compatible_on_read(self) -> None:
+        raw = ck_state.record_bytes(RECORD)
+        obj = json.loads(raw)
+        for key in ("archive_total", "archive_retired", "archive_deleted"):
+            self.assertNotIn(key, obj)
+        parsed = ck_state.parse_run_record(raw)
+        self.assertEqual(parsed, RECORD)
+        assert parsed is not None
+        self.assertEqual(
+            (parsed.archive_total, parsed.archive_retired, parsed.archive_deleted),
+            (None, None, None),
+        )
+
+    def test_rejects_invalid_types_and_inconsistent_counts(self) -> None:
+        base = json.loads(ck_state.record_bytes(RECORD))
+        bad_cases: list[dict[str, object]] = [
+            {"archive_total": True},
+            {"archive_total": -1},
+            {"archive_total": "10"},
+            {"archive_total": None},
+            {"archive_total": 10, "archive_retired": False},
+            {"archive_total": 10, "archive_retired": -1},
+            {"archive_total": 10, "archive_deleted": True},
+            {"archive_total": 10, "archive_deleted": -2},
+            {"archive_retired": 1},
+            {"archive_deleted": 1},
+            {"archive_total": 5, "archive_retired": 3, "archive_deleted": 3},
+            {"archive_total": 5, "archive_retired": 6},
+            {"archive_total": 5, "archive_deleted": 6},
+        ]
+        for extra in bad_cases:
+            with self.subTest(extra=extra):
+                obj = {**base, **extra}
+                self.assertIsNone(ck_state.parse_run_record(json.dumps(obj).encode()))
+
+
 if __name__ == "__main__":
     unittest.main()

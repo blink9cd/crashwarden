@@ -165,6 +165,17 @@ def _tool_table(data: object, table: str) -> dict[str, object]:
     return found if isinstance(found, dict) else {}
 
 
+def _resolve_safe(path: Path) -> Path:
+    """Resolve *path*, rejecting embedded NUL bytes on every platform.
+
+    Windows ``Path.resolve`` does not always raise on an embedded NUL in a non-existent
+    path; checking explicitly keeps the refusal consistent with POSIX.
+    """
+    if "\x00" in str(path):
+        raise ValueError("embedded null byte")
+    return path.resolve()
+
+
 def _resolved_list(
     values: dict[str, object], key: str, *, base: Path, pyproject: Path, table: str
 ) -> list[Path]:
@@ -180,7 +191,7 @@ def _resolved_list(
     resolved: list[Path] = []
     try:
         for entry in entries:
-            resolved.append((base / entry).resolve())
+            resolved.append(_resolve_safe(base / entry))
     except _UNRESOLVABLE as exc:
         # The entry is named by its 1-based position and never quoted: what makes it
         # unusable is typically a control character, and consumers print this line on
@@ -213,7 +224,7 @@ def _resolved_target(path: Path) -> Path:
     have answered, so it stops the gate like any other config that cannot be trusted.
     """
     try:
-        return path.resolve()
+        return _resolve_safe(path)
     except _UNRESOLVABLE as exc:
         raise ConfigError(
             f"cannot resolve the path to search for a {_PYPROJECT_NAME}: "

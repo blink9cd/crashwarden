@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The Check action, in order: pull the devices through devicepull's agent and wait for
 /// the pull to end, then start crashsieve's alert agent, which sweeps what was pulled.

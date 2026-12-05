@@ -13,6 +13,7 @@ the shared libraries on `sys.path`, as the app's entry script arranges.
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -28,11 +29,9 @@ from bounded_run import run_bounded
 from swgate_model import RunFn
 from swgate_signing import git_environment
 
-#: The environment swift, codesign and git run in: untranslated, with no git location
+#: The environment swift, codesign, and git run in: untranslated, with no git location
 #: variable, so git answers about the folder named with ``-C`` in words matched as text.
 #: It is swift_gate's one `git_environment`, under the name this library's callers import.
-#: Bound above the platform check and typed in full, so a win32 type-check, which reads
-#: everything below that check as unreachable, still knows its type.
 tool_environment: Final[Callable[[Mapping[str, str]], dict[str, str]]] = git_environment
 
 #: The macOS tools a signed app runs, by absolute path: the system's own copies, never
@@ -54,12 +53,6 @@ def system_tool_argv(argv: Sequence[str]) -> list[str]:
     Any other first word (swift, git, or a path given in full) is left as given.
     """
     return [SYSTEM_TOOLS.get(argv[0], argv[0]), *argv[1:]]
-
-
-if sys.platform == "win32":
-    # A signed app runs under launchd only; this arm also lets a win32 type-check pass
-    # treat the POSIX names below as unreachable rather than missing.
-    raise ImportError("a signed app needs macOS")  # pragma: only-on win32
 
 
 @dataclass(frozen=True)
@@ -110,6 +103,8 @@ def real_host(
 
     `fstab` is the app's own choice, named by every caller: signed_app routes nothing.
     """
+    if sys.platform == "win32":
+        raise OSError(errno.ENOSYS, "a signed app needs macOS")
     return Host(
         home=Path.home(),
         uid=os.getuid(),

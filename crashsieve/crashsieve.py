@@ -7,9 +7,8 @@ ledger` regenerates the triage ledger's tables from the store; `--mode capture` 
 signature's or one burst's reports as evidence. `--mode alert` notifies about new
 signatures, suspect bursts and grown open leads; `--mode session-check` prints one line
 naming each unrecorded signature and each open lead grown since its store entry last
-changed. `--mode page` writes the sweep page; `--mode icon` writes crashsieve's icon (the
-mark on a rounded teal square), a standalone SVG, to `--out`. `--mode install`,
-`uninstall`, `status`, `enable` and `disable` manage, judge and switch the alert agent.
+changed. `--mode page` writes the sweep page. `--mode install`, `uninstall`, `status`,
+`enable` and `disable` manage, judge and switch the alert agent.
 Design: crashsieve.md.
 
 The script puts its own `src/` folder on `sys.path`, then the shared libraries
@@ -37,6 +36,7 @@ import cs_bucketing  # noqa: E402 - as above
 import cs_buckets  # noqa: E402 - as above
 import cs_capture  # noqa: E402 - as above
 import cs_config  # noqa: E402 - as above
+import cs_leads  # noqa: E402 - as above
 import cs_ledger  # noqa: E402 - as above
 import cs_notify  # noqa: E402 - as above
 import cs_page_modes  # noqa: E402 - as above
@@ -73,8 +73,7 @@ EPILOG = (
     "why), 2 on a usage or input error; session-check exits 0 once its options parse. "
     "--mode page writes the sweep page, one static HTML file, to --to or sweep.html in "
     "the state folder, mode 0600; either is refused inside a git work tree, and --to "
-    "also refuses a file that is not an earlier page. --mode icon writes crashsieve's icon (the mark on a rounded teal "
-    "square), one SVG file, to --out, whose folder must exist. " + cs_agent_modes.EPILOG
+    "also refuses a file that is not an earlier page. " + cs_agent_modes.EPILOG
 )
 
 
@@ -210,7 +209,6 @@ def build_parser() -> argparse.ArgumentParser:
         "page: the page file, with waiting.json written beside it; default sweep.html in "
         "the state folder",
     )
-    parser.add_argument("--out", type=Path, help="icon only: the SVG file to write")
     cs_alert_modes.add_options(parser)
     cs_record_modes.add_options(parser)
     return parser
@@ -261,14 +259,29 @@ def _selected_files(args: argparse.Namespace, result: cs_sweep.Sweep) -> list[st
 
 
 def _render_detail(
-    args: argparse.Namespace, result: cs_sweep.Sweep, store: cs_store.Store
+    args: argparse.Namespace,
+    result: cs_sweep.Sweep,
+    store: cs_store.Store,
+    config: cs_config.SieveConfig,
+    host: Host,
 ) -> str:
-    """One signature or one burst: its detail view, or the JSON restricted to its rows."""
+    """One signature or one burst: its detail view, or the JSON restricted to its rows.
+
+    A signature's view names each sourcewarden lead it may match, when the config names a
+    leads file; one that cannot be read is one stderr line, and the view is still shown.
+    """
     chosen = cs_sweep.restrict(result, set(_selected_files(args, result)))
     if args.format == "json":
         return cs_sweep.render_json(chosen, store)
     if args.signature is not None:
-        return cs_sweep.render_signature_detail(args.signature, chosen.rows, store)
+        notes, problem = cs_leads.detail_notes(
+            config.leads, args.signature, chosen.rows
+        )
+        if problem:
+            say(problem, host.err)
+        return cs_sweep.render_signature_detail(
+            args.signature, chosen.rows, store, notes
+        )
     # The chosen files are exactly one burst's, so it is the only burst kept.
     return cs_sweep.render_burst_detail(chosen.bursts[0], chosen.rows)
 
@@ -285,7 +298,7 @@ def _do_sweep(
         result = cs_sweep.only_bucket(result, args.bucket, rules)
     store = _store(args.store or config.store)
     if args.signature is not None or args.burst is not None:
-        host.out.write(_render_detail(args, result, store))
+        host.out.write(_render_detail(args, result, store, config, host))
         return EXIT_OK
     render = cs_sweep.render_json if args.format == "json" else cs_sweep.render_table
     host.out.write(render(result, store))

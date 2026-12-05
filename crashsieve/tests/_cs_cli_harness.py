@@ -44,7 +44,7 @@ SPEC.loader.exec_module(crashsieve)
 
 NOW = datetime(2021, 3, 6, 7, 8, 9, tzinfo=timezone.utc)
 #: An invented interpreter path for the Host; nothing runs it.
-PYTHON = "/opt/py/bin/python3"
+PYTHON = str(Path("/").resolve() / "opt" / "py" / "bin" / "python3")
 T0 = "2021-03-04 05:06:07.0000 +0000"
 T1 = "2021-03-04 05:07:00.0000 +0000"
 T2 = "2021-03-04 05:08:00.0000 +0000"

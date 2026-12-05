@@ -4,8 +4,9 @@ The generic steps behind a small signed macOS app built from a Swift package and
 under launchd: build it, assemble its `.app` bundle, sign and verify it, and put it in
 place. It is a shared library with no command line, like `launchd_agent`; an app's own
 CLI supplies its names, its package, its folders, and its messages, and calls these
-steps. The menubar command calls it ([`menubar.md`](../menubar/menubar.md)) to build,
-sign, and install Crashwarden.app, its Swift menu-bar app.
+steps. The menubar command calls it, through `menubar_kit`
+([`menubar_kit.md`](../menubar_kit/menubar_kit.md)), to build, sign, and install
+Crashwarden.app, its Swift menu-bar app.
 
 ## Why a library
 
@@ -94,7 +95,7 @@ Apple nor the app's own team signed.
   first on `PATH`: `app_icon` names `sips` and `iconutil` by that path in its argv, and
   `real_host`'s runner pins a bare `codesign` there, so a caller's argv and every fake
   still name it bare. `swift` and `git` stay `PATH` lookups. A caller with a runner of
-  its own (listensmith's relay) pins `codesign` itself or not at all.
+  its own pins `codesign` itself or not at all.
 
 ## Tests
 

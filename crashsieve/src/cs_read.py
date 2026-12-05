@@ -67,7 +67,13 @@ def read_head(path: Path, limit: int) -> bytes | None:
 
     :raises OSError: `path` is a link, is missing, or cannot be opened or read.
     """
-    fd = os.open(path, _HEAD_FLAGS)
+    try:
+        fd = os.open(path, _HEAD_FLAGS)
+    except PermissionError:
+        # Windows refuses os.open on a folder with EACCES rather than opening it.
+        if path.is_dir():
+            return None
+        raise
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None

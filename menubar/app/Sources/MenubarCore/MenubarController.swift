@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The app's one stateful piece: the health monitor and the last read of `waiting.json`
 /// over the settings, and the menu and bar worked out from them on request.
@@ -27,26 +28,33 @@ public final class MenubarController {
   public var onBarChange: (@MainActor (BarState) -> Void)?
 
   private let state: State
+  private let runner: any CommandRunner
   private let files: any FileReader
+  /// The user whose launchd domain Start at login reads.
+  private let uid: UInt32
   /// The wall-clock time, which a file's build time is judged against.
   private let wallClock: @MainActor () -> Date
   /// The calendar whose time zone the status times are read in, on Gregorian days.
   private let calendar: Calendar
   /// The last read of the waiting file.
   public private(set) var waiting: WaitingRead
+  /// launchd's per-user overrides, last read: label to disabled.
+  private var disabled: [String: Bool] = [:]
   /// The bar state as last reported, so only a change is.
   private var lastBar: BarState
 
-  /// A controller over `settings`, running status commands through `runner` on `clock`,
-  /// reading `waiting.json` through `files`, judging its age at `wallClock`'s time, and
-  /// wording the status times on `calendar`. A configured controller reads the file at
-  /// once, so the first bar state is a real one.
+  /// A controller over `settings`, running status commands and launchd override reads through
+  /// `runner` on `clock` for `uid`, reading `waiting.json` through `files`, judging its age
+  /// at `wallClock`'s time, and wording the status times on `calendar`. A configured
+  /// controller reads the file at once, so the first bar state is a real one.
   public init(
     settings: SettingsLoad, runner: any CommandRunner, clock: any MenubarClock,
-    files: any FileReader, wallClock: @escaping @MainActor () -> Date,
+    files: any FileReader, uid: UInt32, wallClock: @escaping @MainActor () -> Date,
     calendar: Calendar
   ) {
+    self.runner = runner
     self.files = files
+    self.uid = uid
     self.wallClock = wallClock
     self.calendar = calendar
     switch settings {
@@ -70,9 +78,6 @@ public final class MenubarController {
     return running
   }
 
-  /// The sweep page to open, when configured.
-  public var pageFile: String? { running?.settings.pageFile }
-
   /// Whether a check pulls the devices first: devicepull answered, switched on.
   public var pullsDevices: Bool { running?.health.board.pullsDevices == true }
 
@@ -83,9 +88,15 @@ public final class MenubarController {
       waiting: waiting, lights: board?.lights ?? [], alertsOff: board?.alertsOff ?? false)
   }
 
-  /// Start the health checks.
+  /// Whether Start at login shows on: the app's own agent's override in launchd.
+  public var loginOn: Bool {
+    LaunchdOverrides.isOn(Layout.launchdLabel, in: disabled)
+  }
+
+  /// Start the health checks and read launchd's overrides.
   public func start() {
     running?.health.start()
+    refreshOverrides()
   }
 
   /// Stop the health checks.
@@ -93,10 +104,23 @@ public final class MenubarController {
     running?.health.stop()
   }
 
-  /// The menu opened: read the file and ask every agent afresh.
+  /// The menu opened: read the file, ask every agent afresh, and read launchd's overrides.
   public func menuOpened() {
     reloadWaiting()
     running?.health.refresh()
+    refreshOverrides()
+  }
+
+  /// Read launchd's overrides afresh, then call `answered`. A failed read keeps the last
+  /// known positions.
+  public func refreshOverrides(then answered: @escaping @MainActor () -> Void = {}) {
+    runner.run(LaunchdOverrides.command(uid: uid)) { [weak self] outcome in
+      if case .exited(code: 0, output: let output, errorTail: _) = outcome {
+        self?.disabled = LaunchdOverrides.parse(output)
+        self?.changed()
+      }
+      answered()
+    }
   }
 
   /// Ask `tool` afresh, and call `answered` once the menu shows an answer begun after this
@@ -115,16 +139,17 @@ public final class MenubarController {
   }
 
   /// What the menu shows now, titled with `version`, with `checkRunning` while a check
-  /// is in flight.
+  /// is in flight. The page is looked for afresh each time, so it opens once written.
   public func menu(version: String, checkRunning: Bool = false) -> MenuModel {
     switch state {
     case .unconfigured(let problem):
-      return MenuModel.unconfigured(problem, version: version)
+      return MenuModel.unconfigured(problem, version: version, loginOn: loginOn)
     case .running(let running):
       return MenuModel.build(
         version: version, waiting: waiting, board: running.health.board,
-        settings: running.settings, at: WallTime(now: wallClock(), calendar: calendar)
-      ).checking(checkRunning)
+        settings: running.settings, loginOn: loginOn,
+        at: WallTime(now: wallClock(), calendar: calendar)
+      ).pageWritten(files.exists(running.settings.pageFile)).checking(checkRunning)
     }
   }
 

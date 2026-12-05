@@ -32,6 +32,7 @@ import plistlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import cs_config
 import launchd_agent
@@ -39,6 +40,9 @@ import os_schedule_gen
 from launchd_agent import AgentState, Launchctl
 
 LABEL = "local.crashsieve.alert"
+#: The app this agent belongs to: System Settings' Login Items lists the agent under its
+#: row. Restated from that app's layout.json, which a test pins.
+APP_BUNDLE_ID: Final = "local.crashwarden.menubar"
 #: crashkeep writes its record once per run, and a crash loop runs it every 30 s at most.
 THROTTLE_S = 30
 #: The daily backstop when the config names no `daily_at`: the config's own default.
@@ -155,6 +159,7 @@ def render_plist(spec: AgentSpec) -> bytes:
         "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
         "StandardOutPath": log,
         "StandardErrorPath": log,
+        **launchd_agent.associated_entry((APP_BUNDLE_ID,)),
     }
     environment = _environment(spec)
     if environment:

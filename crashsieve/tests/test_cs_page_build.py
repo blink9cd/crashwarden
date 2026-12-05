@@ -283,11 +283,12 @@ class AlertPageWriterTest(BuildCase):
         self.assertEqual(problem, "")
         page = self.state / "sweep.html"
         self.assertTrue(page.read_text("utf-8").startswith(PAGE_OPENING))
-        self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
         waiting = self.state / "waiting.json"
         self.assertTrue(waiting.read_text("ascii").startswith(WAITING_OPENING))
-        self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
 
     def test_a_waiting_list_that_cannot_be_written_is_a_problem(self) -> None:
         def refuse(path: Path, text: str, *, recheck: bool = False) -> None:

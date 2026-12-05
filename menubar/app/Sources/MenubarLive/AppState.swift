@@ -4,6 +4,8 @@
 // holds the system's activity. What the menu and the bar show is MenubarCore's, tested there.
 import Foundation
 import MenubarCore
+import MenubarKitCore
+import MenubarKitViews
 import os
 
 /// The controller, observed: each change bumps `revision`, which redraws every view.
@@ -36,6 +38,10 @@ public final class AppState: ObservableObject {
       refresh: { [weak self] tool, answered in
         guard let self else { return }
         controller.refresh(tool, then: answered)
+      },
+      refreshLogin: { [weak self] answered in
+        guard let self else { return }
+        controller.refreshOverrides(then: answered)
       },
       quit: { [weak self] in self?.quit() }))
 
@@ -99,13 +105,13 @@ public final class AppState: ObservableObject {
     let clock = RunLoopClock()
     // The user's own calendar, following a change of time zone while the app runs.
     let controller = MenubarController(
-      settings: settings, runner: probes, clock: clock, files: files,
+      settings: settings, runner: probes, clock: clock, files: files, uid: getuid(),
       wallClock: { Date() }, calendar: .autoupdatingCurrent)
     var loadedSettings: MenubarSettings?
     if case .loaded(let loaded) = settings { loadedSettings = loaded }
     let state = AppState(
       controller: controller, runner: processes, clock: clock, settings: loadedSettings,
-      quit: { MenuActions.quit() })
+      quit: { MenubarKitViews.MenuActions.quit() })
     if let loaded = loadedSettings {
       let watch = FileWatch(file: loaded.waitingFile) { [weak controller] in
         controller?.waitingFileChanged()

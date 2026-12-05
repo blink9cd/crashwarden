@@ -60,8 +60,8 @@ class HeadTests(unittest.TestCase):
         self.assertEqual(rest[3], "<title>crashwarden sweep</title>")
         self.assertTrue(page.endswith("</body>\n</html>\n"))
 
-    def test_the_head_links_the_tile_as_its_icon(self) -> None:
-        """The favicon is the teal tile, inline as a data URI."""
+    def test_the_head_links_the_small_app_icon(self) -> None:
+        """The favicon is Crashwarden.app's small icon, inline as a data URI."""
         page = cs_page_cap.render_page(fx.model(), fx.HEALTH)
         self.assertIn(f'<link rel="icon" href="{cs_page_mark.favicon_href()}">', page)
 

@@ -168,4 +168,4 @@ def measure(
 def _render(key: RegionKey, package: Path) -> str:
     """``file:line:col``, the file relative to *package*."""
     file, line, col = key[0], key[1], key[2]
-    return f"{os.path.relpath(file, package.resolve())}:{line}:{col}"
+    return f"{Path(os.path.relpath(file, package.resolve())).as_posix()}:{line}:{col}"

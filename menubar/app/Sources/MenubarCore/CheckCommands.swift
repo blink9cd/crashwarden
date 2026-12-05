@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The Check action's launchctl commands: start devicepull's agent, read whether it still
 /// runs, and start crashsieve's alert agent, each once, through launchd.
@@ -33,7 +34,7 @@ public enum CheckCommands {
   /// Whether a print that ended as `outcome` says the service runs: it exited 0 and its
   /// first `state = ` line, the service's own ahead of any nested section's, is `running`.
   public static func isRunning(_ outcome: CommandOutcome) -> Bool {
-    guard case .exited(code: 0, let output) = outcome,
+    guard case .exited(code: 0, let output, _) = outcome,
       let text = String(bytes: output, encoding: .utf8)
     else { return false }
     let state = text.split(whereSeparator: \.isNewline)
@@ -46,9 +47,9 @@ public enum CheckCommands {
   /// it worked.
   public static func failure(for outcome: CommandOutcome, step: CheckStep) -> String? {
     switch outcome {
-    case .exited(code: 0, _):
+    case .exited(code: 0, _, _):
       return nil
-    case .exited(let code, _):
+    case .exited(let code, _, _):
       return MenuText.checkFailed(step, MenuText.launchctlExited(code))
     case .timedOut:
       return MenuText.checkFailed(step, MenuText.launchctlTimedOut)

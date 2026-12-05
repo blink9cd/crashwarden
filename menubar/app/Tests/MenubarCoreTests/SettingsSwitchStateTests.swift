@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import Testing
 
 @testable import MenubarCore
@@ -36,6 +37,8 @@ private final class Rig {
   let runner = HeldRunner()
   /// The tools a refresh was asked for, in order.
   var refreshed: [Tool] = []
+  /// How many times a launchd override refresh was asked for.
+  var loginRefreshes = 0
   /// The refreshes' callbacks not yet called, oldest first.
   var waitingAnswers: [@MainActor () -> Void] = []
   var quits = 0
@@ -47,6 +50,10 @@ private final class Rig {
       settings: sampleSettings, runner: runner,
       refresh: { [unowned self] tool, answered in
         refreshed.append(tool)
+        waitingAnswers.append(answered)
+      },
+      refreshLogin: { [unowned self] answered in
+        loginRefreshes += 1
         waitingAnswers.append(answered)
       },
       quit: { [unowned self] in quits += 1 })
@@ -97,7 +104,8 @@ private let section: SettingsSection = {
 
 /// The section's row for `id`, checked to be `isOn` as the test reads it.
 private func row(_ id: SwitchID, on isOn: Bool) -> SwitchRow {
-  let found = (section.agents + section.devices).first { $0.id == id }!
+  let all = section.agents + section.devices + (section.login.map { [$0] } ?? [])
+  let found = all.first { $0.id == id }!
   #expect(found.isOn == isOn)
   return found
 }
@@ -172,8 +180,11 @@ private let worked = CommandOutcome.exited(code: 0, output: Data())
   rig.runner.answer(.timedOut)
   #expect(rig.quits == 0)
   #expect(rig.refreshed.isEmpty)
+  #expect(rig.loginRefreshes == 1)
   #expect(!rig.switches.isPending(.agent(.menubar)))
   #expect(rig.switches.failure(.agent(.menubar)) == SettingsCommands.failure(for: .timedOut))
+  rig.answered()
+  #expect(!rig.switches.isPending(.agent(.menubar)))
 }
 
 @MainActor
@@ -185,6 +196,24 @@ private let worked = CommandOutcome.exited(code: 0, output: Data())
       == [SettingsCommands.toggle(.agent(.menubar), to: false, settings: sampleSettings)!])
   rig.runner.answer(worked)
   #expect(rig.quits == 1)
+  #expect(rig.loginRefreshes == 0)
+}
+
+@MainActor
+@Test func aSuccessfulMenubarOnRefreshesOverridesAndDoesNotQuit() {
+  let rig = Rig()
+  let offLogin = SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: false)
+  rig.switches.toggle(offLogin)
+  #expect(
+    rig.runner.commands
+      == [SettingsCommands.toggle(.agent(.menubar), to: true, settings: sampleSettings)!])
+  rig.runner.answer(worked)
+  #expect(rig.quits == 0)
+  #expect(rig.loginRefreshes == 1)
+  #expect(rig.switches.isPending(.agent(.menubar)))
+  rig.answered()
+  #expect(!rig.switches.isPending(.agent(.menubar)))
+  #expect(rig.switches.failure(.agent(.menubar)) == nil)
 }
 
 @MainActor
@@ -231,7 +260,9 @@ private let worked = CommandOutcome.exited(code: 0, output: Data())
 @Test func withoutSettingsAToggleRunsNothing() {
   let runner = HeldRunner()
   let switches = SettingsSwitchState(
-    settings: nil, runner: runner, refresh: { _, _ in }, quit: {})
+    settings: nil, runner: runner, refresh: { _, _ in }, refreshLogin: { _ in }, quit: {})
+  #expect(!switches.canSwitch)
+  #expect(Rig().switches.canSwitch)
   switches.toggle(row(.agent(.crashkeep), on: true))
   #expect(runner.commands.isEmpty)
   #expect(!switches.isPending(.agent(.crashkeep)))

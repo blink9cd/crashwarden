@@ -6,9 +6,12 @@ through constants its `LayoutTests` holds equal to the file. Every other module 
 path only through `load_layout` and `Layout.paths`, so a name or a folder changes in one
 place.
 
-A layout file the loader cannot trust (unreadable, not a JSON object, a missing, unknown,
-empty or non-string key, a path value that is not home-relative or holds a ".." part, or
-a name that is not one path part) is a `LayoutError` naming the problem, never a partial
+The file is read and checked by menubar_kit's `mk_layout`, which holds the keys every
+tray shares; this tray declares its two own, the labels of the sibling agents the
+app's Check action starts (`NAME_KEYS`), which land in `Layout.extras`. A layout file the
+loader cannot trust (unreadable, not a JSON object, a missing, unknown, empty or
+non-string key, a path value that is not home-relative or holds a ".." part, or a name
+that is not one path part) is a `LayoutError` naming the problem, never a partial
 layout. Those last two refusals keep every derived path under the home a caller names.
 
 `settings_document` is what `--mode install` writes to `settings.json`, the keys the app's
@@ -39,88 +42,30 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+import mk_layout
+
 #: The layout file, beside this module's ``src/`` folder.
 LAYOUT_FILE: Final = Path(__file__).resolve().parents[1] / "layout.json"
-#: The keys whose values are paths under the home a caller names.
-_PATH_KEYS: Final = frozenset(
-    {"data_dir", "settings_file", "signing_config", "launch_agents_dir"}
-)
-#: The keys whose values each name one file or folder, or one launchd label.
-_NAME_KEYS: Final = frozenset(
-    {"app_name", "launchd_label", "executable", "alert_label", "devicepull_label"}
-)
-#: The path parts that would step out of, or stay at, the folder they are joined to.
-_DOT_PARTS: Final = frozenset({".", ".."})
+#: The tray's own name keys, beyond the kit's: its two sibling agents' labels. The
+#: command line never reads them; they are here so the app's constants have one source.
+NAME_KEYS: Final = frozenset({"alert_label", "devicepull_label"})
 #: The one settings format the app reads (`MenubarSettings.supportedFormat`).
 SETTINGS_FORMAT: Final = 1
 #: The character no path or requirement may hold: C strings end at it.
 _NUL: Final = "\x00"
 
 
-class LayoutError(ValueError):
-    """The layout file cannot be read or does not hold exactly the expected keys."""
+#: Re-exported so the entry script refuses one family of layout errors.
+LayoutError = mk_layout.LayoutError
 
 
 class SettingsError(ValueError):
     """settings.json is not a settings file the app would read; the text says why."""
-
-
-@dataclass(frozen=True)
-class MbPaths:
-    """Every file and folder the tool reads or writes, under one home."""
-
-    data_dir: Path
-    settings_file: Path
-    app_bundle: Path
-    logs_dir: Path
-    out_log: Path
-    err_log: Path
-    signing_config: Path
-    launch_agents_dir: Path
-    launch_agent_plist: Path
-
-
-@dataclass(frozen=True)
-class Layout:
-    """The layout file's values, one field per key, each spelled as its key."""
-
-    version: str
-    bundle_id: str
-    launchd_label: str
-    display_name: str
-    app_name: str
-    executable: str
-    data_dir: str
-    settings_file: str
-    signing_config: str
-    launch_agents_dir: str
-    #: crashsieve's alert agent, which the app's Check action starts last. The command line
-    #: never reads it; the key is here so the app's constant has one source.
-    alert_label: str
-    #: devicepull's agent, which the app's Check action starts before the alert agent.
-    #: Here, as `alert_label` is, so the app's constant has one source.
-    devicepull_label: str
-
-    def paths(self, home: Path) -> MbPaths:
-        """Every path the tool uses, derived under *home*."""
-        data = home / self.data_dir
-        logs = data / "logs"
-        agent_dir = home / self.launch_agents_dir
-        return MbPaths(
-            data_dir=data,
-            settings_file=home / self.settings_file,
-            app_bundle=data / self.app_name,
-            logs_dir=logs,
-            out_log=logs / "out.log",
-            err_log=logs / "err.log",
-            signing_config=home / self.signing_config,
-            launch_agents_dir=agent_dir,
-            launch_agent_plist=agent_dir / f"{self.launchd_label}.plist",
-        )
 
 
 @dataclass(frozen=True)
@@ -143,60 +88,9 @@ class NamedFiles:
     requirement: str | None = None
 
 
-def layout_keys() -> frozenset[str]:
-    """The keys a layout file must hold: `Layout`'s field names, exactly."""
-    return frozenset(field.name for field in dataclasses.fields(Layout))
-
-
-def _read_object(path: Path) -> dict[str, object]:
-    """The JSON object in *path*, or a LayoutError saying why there is none."""
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as error:
-        raise LayoutError(f"cannot read the layout file: {error}") from error
-    except json.JSONDecodeError as error:
-        raise LayoutError(f"the layout file is not JSON: {error}") from error
-    if not isinstance(document, dict):
-        raise LayoutError("the layout file must hold one JSON object")
-    return document
-
-
-def _check_keys(document: dict[str, object]) -> None:
-    """Refuse a missing or an unknown key, naming every one."""
-    expected = layout_keys()
-    missing = sorted(expected - document.keys())
-    if missing:
-        raise LayoutError(f"the layout file is missing key(s): {', '.join(missing)}")
-    unknown = sorted(document.keys() - expected)
-    if unknown:
-        raise LayoutError(f"the layout file has unknown key(s): {', '.join(unknown)}")
-
-
-def _check_value(key: str, value: object) -> str:
-    """*value*, once it is a nonempty string that stays where it is joined.
-
-    A path key must be home-relative with no ".." part; a name key must be one path part.
-    """
-    if not isinstance(value, str):
-        raise LayoutError(f"layout key {key} must be a string")
-    if not value:
-        raise LayoutError(f"layout key {key} is empty")
-    # "~" would be expanded by nothing here and read as a folder literally named "~".
-    if key in _PATH_KEYS and (Path(value).is_absolute() or value.startswith("~")):
-        raise LayoutError(f"layout key {key} must be relative to the home folder")
-    if key in _PATH_KEYS and ".." in Path(value).parts:
-        raise LayoutError(f"layout key {key} must not hold a .. part")
-    if key in _NAME_KEYS and ("/" in value or value in _DOT_PARTS):
-        raise LayoutError(f"layout key {key} must be one path part, not . or ..")
-    return value
-
-
-def load_layout(path: Path = LAYOUT_FILE) -> Layout:
-    """Read and check the layout file at *path*; raise LayoutError when it is untrusted."""
-    document = _read_object(path)
-    _check_keys(document)
-    values = {key: _check_value(key, document[key]) for key in sorted(document)}
-    return Layout(**values)
+def load_layout(path: Path = LAYOUT_FILE) -> mk_layout.Layout:
+    """Read and check the layout file through the kit, with the tray's name keys."""
+    return mk_layout.load_layout(path, name_keys=NAME_KEYS)
 
 
 def settings_document(named: NamedFiles) -> dict[str, object]:
@@ -239,6 +133,13 @@ def _settings_object(data: bytes) -> dict[str, object]:
     return document
 
 
+def _is_absolute_path(value: str) -> bool:
+    """True when `value` is absolute on this host or a POSIX absolute path."""
+    if sys.platform == "win32":  # pragma: only-on win32
+        return Path(value).is_absolute() or value.startswith("/")
+    return Path(value).is_absolute()  # pragma: only-on posix
+
+
 def _file_path(document: dict[str, object], key: str) -> Path:
     """The nonempty absolute path under `key`; SettingsError when it is anything else."""
     value = document.get(key)
@@ -246,7 +147,7 @@ def _file_path(document: dict[str, object], key: str) -> Path:
         raise SettingsError(f"{key} is not a path")
     # The app refuses a relative path too: it would resolve against the app's own
     # working folder, not where install found the file.
-    if not Path(value).is_absolute():
+    if not _is_absolute_path(value):
         raise SettingsError(f"{key} is not an absolute path")
     if _NUL in value:
         raise SettingsError(f"{key} holds a NUL character")

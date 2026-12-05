@@ -6,6 +6,7 @@ bundle swap and the stale-folder sweep are `test_app_swap`'s.
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import sys
@@ -20,14 +21,28 @@ import app_bundle  # noqa: E402 - on sys.path once _app_fixtures is imported
 import app_install  # noqa: E402 - on sys.path once _app_fixtures is imported
 import swgate_signing  # noqa: E402 - on sys.path once _app_fixtures is imported
 
-if sys.platform == "win32":
-    # POSIX only, as a signed app is; also lets the win32 type-check skip os.getuid.
-    raise unittest.SkipTest("a signed app runs on macOS only")  # pragma: only-on win32
-
 #: The invented entry script, below the invented checkout.
 _SCRIPT = "invented_tool/invented_tool.py"
+#: Whether the current process is POSIX root (Windows has no geteuid).
+_IS_ROOT = getattr(os, "geteuid", lambda: -1)() == 0
+#: Why POSIX-only private-folder tests skip on Windows.
+_POSIX_ONLY = "make_private uses POSIX descriptors and ownership"
 
 
+class MakePrivateWin32Test(unittest.TestCase):
+    """`make_private` refuses Windows cleanly with ENOSYS rather than at import time."""
+
+    def test_win32_make_private_raises_enosys(self) -> None:
+        kit = fx.make_host_kit(self, script=_SCRIPT, product="invented")
+        with (
+            mock.patch.object(app_install.sys, "platform", "win32"),
+            self.assertRaises(OSError) as caught,
+        ):
+            app_install.make_private(kit.home / "data")
+        self.assertEqual(caught.exception.errno, errno.ENOSYS)
+
+
+@unittest.skipIf(sys.platform == "win32", _POSIX_ONLY)
 class MakePrivateTest(unittest.TestCase):
     """`make_private`: the folder it checks is the folder it changes."""
 
@@ -134,14 +149,14 @@ class MakePrivateTest(unittest.TestCase):
 
         def foreign(descriptor: int) -> os.stat_result:
             fields = list(real_fstat(descriptor))
-            fields[stat.ST_UID] = os.getuid() + 1
+            fields[stat.ST_UID] = getattr(os, "getuid", lambda: 0)() + 1
             return os.stat_result(fields)
 
         with mock.patch.object(app_install.os, "fstat", side_effect=foreign):
             self.assert_refused_untouched("another user")
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o755)
 
-    @unittest.skipIf(os.geteuid() == 0, "root reads a folder whatever its mode")
+    @unittest.skipIf(_IS_ROOT, "root reads a folder whatever its mode")
     def test_an_unreadable_folder_of_ours_is_refused_naming_it(self) -> None:
         for mode in (0o000, 0o300):
             with self.subTest(mode=oct(mode)):

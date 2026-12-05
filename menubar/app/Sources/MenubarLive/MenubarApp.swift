@@ -3,6 +3,7 @@
 // Excluded from coverage as a real-host seam: SwiftUI and AppKit only.
 import AppKit
 import MenubarCore
+import MenubarKitViews
 import SwiftUI
 
 /// The crashwarden menu-bar app: one menu-bar extra, and no window.
@@ -19,9 +20,10 @@ public struct MenubarApp: App {
       MenuView(state: state)
     } label: {
       let bar = state.controller.barState
-      // The id reads `revision`, tying the label to every change the controller reports.
-      Image(nsImage: BarLabel.image(for: bar))
-        .accessibilityLabel(Text(verbatim: MenuText.barLabel(bar)))
+      // The kit's label sets the spoken words on the SwiftUI image too, which the menu bar
+      // reads. The id reads `revision`, tying the label to every change the controller
+      // reports.
+      BarLabelImage(image: BarLabel.image(for: bar), spoken: BarLabel.spoken(for: bar))
         .id(state.revision)
     }
     .menuBarExtraStyle(.window)

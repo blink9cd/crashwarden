@@ -45,11 +45,6 @@ from app_bundle import Refused
 from app_host import Host
 from swgate_signing import GIT_TIMEOUT_SECONDS, is_not_a_repository
 
-if sys.platform == "win32":
-    # A private folder is opened with POSIX flags and checked against the POSIX user id;
-    # this arm also lets a win32 type-check pass treat those names as unreachable.
-    raise ImportError("a signed app needs macOS")  # pragma: only-on win32
-
 #: The mode of every folder an app keeps to itself: its user's alone.
 PRIVATE_MODE: Final = 0o700
 #: The errors a no-follow folder open fails with when a symbolic link is at the path.
@@ -58,6 +53,10 @@ _LINK_OPEN_ERRORS: Final = frozenset({errno.ELOOP, errno.ENOTDIR})
 _DIR_QUESTIONS: Final = ("--git-dir", "--git-common-dir")
 #: `renamex_np`'s flag that exchanges its two paths in one step (macOS's <stdio.h>).
 RENAME_SWAP: Final = 0x00000002
+#: Linux's `AT_FDCWD` for `renameat2`, from <fcntl.h>.
+_LINUX_AT_FDCWD: Final = -100
+#: Linux's `RENAME_EXCHANGE` for `renameat2`, from <linux/fs.h>.
+_RENAME_EXCHANGE: Final = 0x00000002
 #: An install's work folder named by its pid: `.staging-<pid>`, or `.old-<pid>-<name>`,
 #: a name an app may give a work folder of its own (an icon build, say) so the sweep
 #: clears it after a kill. ASCII digits only.
@@ -80,6 +79,15 @@ def make_private(folder: Path) -> None:
     the level's own descriptor. Any other file-system failure (a file at the path) is the
     OSError itself.
     """
+    if sys.platform == "win32":  # pragma: only-on win32
+        raise OSError(errno.ENOSYS, "make_private needs POSIX", str(folder))
+    _make_private_posix(folder)  # pragma: only-on posix
+
+
+def _make_private_posix(folder: Path) -> None:  # pragma: only-on posix
+    """POSIX implementation of `make_private`."""
+    if sys.platform == "win32":  # pragma: only-on win32
+        raise OSError(errno.ENOSYS, "make_private needs POSIX", str(folder))
     base, names = _missing_levels(folder)
     descriptor = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
     for name in names:
@@ -89,7 +97,7 @@ def make_private(folder: Path) -> None:
     os.close(descriptor)
 
 
-def _missing_levels(folder: Path) -> tuple[Path, list[str]]:
+def _missing_levels(folder: Path) -> tuple[Path, list[str]]:  # pragma: only-on posix
     """The deepest existing parent of `folder`, and the names below it down to `folder`.
 
     `folder` itself is always among the names, so an existing one is still judged.
@@ -102,11 +110,13 @@ def _missing_levels(folder: Path) -> tuple[Path, list[str]]:
     return base, names
 
 
-def _private_level(parent: int, level: Path) -> int:
+def _private_level(parent: int, level: Path) -> int:  # pragma: only-on posix
     """Make `level` in the open folder `parent`, judge it, and return it open.
 
     `parent` is closed either way: the walk holds one descriptor at a time.
     """
+    if sys.platform == "win32":  # pragma: only-on win32
+        raise OSError(errno.ENOSYS, "make_private needs POSIX", str(level))
     try:
         # An existing entry is judged by the open below, never by its name.
         with contextlib.suppress(FileExistsError):
@@ -125,11 +135,13 @@ def _private_level(parent: int, level: Path) -> int:
     return descriptor
 
 
-def _open_folder_unfollowed(folder: Path, parent: int) -> int:
+def _open_folder_unfollowed(folder: Path, parent: int) -> int:  # pragma: only-on posix
     """`folder` opened in `parent` without following a link.
 
     Refused for a link at its path or a folder it cannot read.
     """
+    if sys.platform == "win32":  # pragma: only-on win32
+        raise OSError(errno.ENOSYS, "make_private needs POSIX", str(folder))
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
     try:
         return os.open(folder.name, flags, dir_fd=parent)
@@ -150,19 +162,63 @@ def _open_folder_unfollowed(folder: Path, parent: int) -> int:
         raise
 
 
-def exchange_paths(first: Path, second: Path) -> None:
-    """Exchange `first` and `second` in one atomic step, with `renamex_np(RENAME_SWAP)`.
+def _exchange_with_libc(
+    libc: object, first: Path, second: Path
+) -> int:  # pragma: only-on posix
+    """Invoke `renamex_np` (macOS) or `renameat2` (Linux) on `libc`; return C status."""
+    raw_first, raw_second = os.fsencode(first), os.fsencode(second)
+    renamex = getattr(libc, "renamex_np", None)
+    if renamex is not None:
+        # Declared, so ctypes checks each argument instead of guessing its C type.
+        renamex.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        renamex.restype = ctypes.c_int
+        return int(renamex(raw_first, raw_second, RENAME_SWAP))
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is not None:
+        renameat2.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        renameat2.restype = ctypes.c_int
+        return int(
+            renameat2(
+                _LINUX_AT_FDCWD,
+                raw_first,
+                _LINUX_AT_FDCWD,
+                raw_second,
+                _RENAME_EXCHANGE,
+            )
+        )
+    raise OSError(
+        errno.ENOSYS,
+        "this system has neither renamex_np nor renameat2",
+        str(first),
+        None,
+        str(second),
+    )
 
+
+def exchange_paths(first: Path, second: Path) -> None:
+    """Exchange `first` and `second` in one atomic step.
+
+    Uses macOS's `renamex_np(RENAME_SWAP)` or Linux's `renameat2(RENAME_EXCHANGE)`.
     Both must exist on one volume. A failure is the OSError the C call's errno names,
-    with nothing moved.
+    with nothing moved; a system with neither call raises OSError(ENOSYS).
     """
-    libc = ctypes.CDLL(None, use_errno=True)
-    call = libc.renamex_np
-    # Declared, so ctypes checks each argument instead of guessing its C type.
-    call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
-    call.restype = ctypes.c_int
-    status = call(os.fsencode(first), os.fsencode(second), RENAME_SWAP)
-    if status != 0:
+    if sys.platform == "win32":  # pragma: only-on win32
+        raise OSError(
+            errno.ENOSYS,
+            "this system has neither renamex_np nor renameat2",
+            str(first),
+            None,
+            str(second),
+        )
+    libc = ctypes.CDLL(None, use_errno=True)  # pragma: only-on posix
+    status = _exchange_with_libc(libc, first, second)  # pragma: only-on posix
+    if status != 0:  # pragma: only-on posix
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), str(first), None, str(second))
 
@@ -220,7 +276,7 @@ def swap_in(
         staged.rename(final)
 
 
-def pid_is_alive(pid: int) -> bool:
+def pid_is_alive(pid: int) -> bool:  # pragma: only-on posix
     """Whether a process with `pid` exists, by `kill(pid, 0)`, which sends nothing.
 
     Only "no such process" reads as dead. Another user's process (a permission error),

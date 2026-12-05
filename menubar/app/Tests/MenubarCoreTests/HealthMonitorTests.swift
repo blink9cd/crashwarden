@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 
+import struct MenubarKitCore.Command
+import enum MenubarKitCore.CommandOutcome
+
 @testable import MenubarCore
 
 /// A monitor over fakes, with the fakes, for one test.

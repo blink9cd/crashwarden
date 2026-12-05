@@ -57,6 +57,10 @@ def _alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    except OSError as exc:
+        if sys.platform == "win32" and exc.winerror == 87:
+            return False
+        raise
     return True
 
 
@@ -277,6 +281,54 @@ class SiblingTrustTests(_TempDirCase):
         self.assertEqual(len(calls), 1)
 
 
+class PortableTrustTests(_TempDirCase):
+    """Cross-platform checks for `_untrusted` and `sibling_health` trust refusals."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.script = self.dir / "crashkeep.py"
+        self.script.write_text("", encoding="utf-8", newline="\n")
+
+    @staticmethod
+    def _stat_result(uid: int, mode: int) -> os.stat_result:
+        return os.stat_result((mode, 0, 0, 1, uid, 0, 0, 0, 0, 0))
+
+    def test_trust_checks_owner_mode_and_src_folder(self) -> None:
+        (self.dir / "src").mkdir()
+        private = self._stat_result(1000, 0o100600)
+        with (
+            mock.patch.object(cs_page_health, "_uid", return_value=1000),
+            mock.patch.object(Path, "stat", return_value=private),
+        ):
+            self.assertIsNone(cs_page_health._untrusted(self.script))
+
+        other_owner = self._stat_result(1001, 0o100600)
+        run, calls = _runner((0, b"ok\n"))
+        with (
+            mock.patch.object(cs_page_health, "_uid", return_value=1000),
+            mock.patch.object(Path, "stat", return_value=other_owner),
+        ):
+            got = cs_page_health.sibling_health("c", self.script, python="py", run=run)
+        self.assertEqual(
+            (got, calls), (Health("c", 2, _NOT_OWNED_SCRIPT, "crashkeep.py"), [])
+        )
+
+        writable = self._stat_result(1000, 0o100664)
+        with (
+            mock.patch.object(cs_page_health, "_uid", return_value=1000),
+            mock.patch.object(Path, "stat", return_value=writable),
+        ):
+            self.assertEqual(cs_page_health._untrusted(self.script), _WRITABLE_SCRIPT)
+
+    def test_trust_passes_without_a_src_folder(self) -> None:
+        private = self._stat_result(1000, 0o100600)
+        with (
+            mock.patch.object(cs_page_health, "_uid", return_value=1000),
+            mock.patch.object(Path, "stat", return_value=private),
+        ):
+            self.assertIsNone(cs_page_health._untrusted(self.script))
+
+
 class RealRunTests(_TempDirCase):
     """real_run against a throwaway script, with this interpreter: a live boundary test."""
 
@@ -287,7 +339,8 @@ class RealRunTests(_TempDirCase):
 
     def test_exit_code_and_stdout_come_back_and_stdin_is_empty(self) -> None:
         path = self._script(
-            "import sys\nprint(repr(sys.stdin.read()))\n"
+            "import sys\n"
+            "sys.stdout.buffer.write((repr(sys.stdin.read()) + '\\n').encode())\n"
             "sys.stderr.write('e')\nsys.exit(1)\n"
         )
         self.assertEqual(
@@ -349,7 +402,9 @@ class RealRunTests(_TempDirCase):
         )
 
     def test_no_shell_reads_the_arguments(self) -> None:
-        path = self._script("import sys\nprint(sys.argv[1])\n")
+        path = self._script(
+            "import sys\nsys.stdout.buffer.write((sys.argv[1] + '\\n').encode())\n"
+        )
         argv = [sys.executable, str(path), "$HOME; echo x"]
         self.assertEqual(cs_page_health.real_run(argv, 10.0), (0, b"$HOME; echo x\n"))
 

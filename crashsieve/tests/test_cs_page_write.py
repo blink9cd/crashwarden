@@ -255,6 +255,7 @@ class SwappedTargetTest(TargetCase):
         self.assertIsInstance(refusal, PageTargetError)
         self.assertIn("does not begin with the sweep page's opening", str(refusal))
 
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
     def test_a_link_to_a_page_swapped_in_is_refused_not_followed(self) -> None:
         elsewhere = self.root / "elsewhere.html"
         elsewhere.write_text(PAGE_OPENING + _BODY, encoding="utf-8", newline="\n")
@@ -263,6 +264,15 @@ class SwappedTargetTest(TargetCase):
         self.assertIsInstance(refusal, PageTargetError)
         self.assertIn("does not begin with the sweep page's opening", str(refusal))
 
+    def test_a_read_error_during_opening_check_is_refused(self) -> None:
+        self.target.write_text(PAGE_OPENING + _BODY, encoding="utf-8", newline="\n")
+        with mock.patch.object(
+            cs_page_write, "read_head", side_effect=OSError("invented")
+        ):
+            self.assert_refused(
+                self.target, "does not begin with the sweep page's opening"
+            )
+
 
 class WritePageTest(TargetCase):
     """`write_page`: atomic, private, and never through a link."""
@@ -270,13 +280,15 @@ class WritePageTest(TargetCase):
     def test_the_page_is_written_private(self) -> None:
         cs_page_write.write_page(self.target, PAGE_OPENING + _BODY)
         self.assertEqual(self.target.read_text("utf-8"), PAGE_OPENING + _BODY)
-        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
 
     def test_an_earlier_wider_page_becomes_private(self) -> None:
         self.target.write_text("old", encoding="utf-8", newline="\n")
         self.target.chmod(0o644)
         cs_page_write.write_page(self.target, PAGE_OPENING + _BODY)
-        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
 
     def test_a_symlink_is_replaced_not_followed(self) -> None:
         sibling = self.root / "sibling.txt"

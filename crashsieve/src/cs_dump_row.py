@@ -49,6 +49,7 @@ def row_from_dump(file: str, dump: Minidump) -> Row:
         os_version="",
         # One per frame, as every row has; a dump's frame is never symbolized.
         symbols=("",),
+        reason="",
     )
 
 

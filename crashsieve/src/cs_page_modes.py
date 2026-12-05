@@ -1,4 +1,4 @@
-"""crashsieve's `page` and `icon` modes: write the sweep page, or crashsieve's icon.
+"""crashsieve's `page` mode: write the sweep page.
 
 It sweeps `--path`, else crashkeep's archive, triages the reports by the store (none named
 means an empty one) and the alert record, and writes one static page, then the waiting list
@@ -23,10 +23,6 @@ crashsieve's own folder, which locates the sibling agents whose health the page 
 the folder of the Host's script: `crashsieve.py` resolves that from its own `__file__`, so
 it never depends on the working directory.
 
-`icon` writes `cs_page_mark.tile_svg()`, the mark on a rounded teal square, to `--out`,
-through a staging file beside it and one rename, readable by everyone since the result is
-committed (`icon/tile.svg`).
-
 ``cs_libs.install`` must run before this module is imported.
 """
 
@@ -39,7 +35,6 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
-import atomic_write
 import cs_bucketing
 import cs_buckets
 import cs_config
@@ -57,6 +52,7 @@ from cs_alert_modes import (
 )
 from cs_alert_record import (
     LOCK_NAME,
+    PRIVATE_LOCK,
     READ_MALFORMED,
     STATE_DIR_MODE,
     RecordRead,
@@ -64,16 +60,12 @@ from cs_alert_record import (
 )
 from cs_host import Host, UsageError
 from cs_page_build import build_page, page_problem
-from cs_page_mark import tile_svg
 from cs_page_write import check_default, check_target, default_page, write_page
 from cs_waiting import check_waiting_target, waiting_path, write_waiting
 
 PAGE: Final = "page"
-ICON: Final = "icon"
-MODES: Final = (PAGE, ICON)
+MODES: Final = (PAGE,)
 EXIT_OK: Final = 0
-#: The icon is a committed file, so it is written readable by everyone.
-ICON_FILE_MODE: Final = 0o644
 #: How long `page` waits for an alert run to let go of the lock. An alert run's longest
 #: part is the page's two sibling statuses, up to 10 s each, so a minute outlasts one.
 LOCK_WAIT_S: Final = 60.0
@@ -119,7 +111,7 @@ def _alert_lock(state: Path) -> Iterator[None]:
     """
     deadline = time.monotonic() + LOCK_WAIT_S
     while True:
-        lock = run_lock.acquire(state / LOCK_NAME, private=True)
+        lock = run_lock.acquire(state / LOCK_NAME, private=PRIVATE_LOCK)
         if lock is not None:
             break
         if time.monotonic() >= deadline:
@@ -280,23 +272,4 @@ def _agent_store(read: RecordRead, config: cs_config.SieveConfig) -> Path | None
     return config.store
 
 
-def _do_icon(
-    args: argparse.Namespace, config: cs_config.SieveConfig, host: Host
-) -> int:
-    """Write crashsieve's icon to `--out` in one step, then name where it went.
-
-    :raises UsageError: no `--out`, or its folder does not exist.
-    :raises OSError: the file cannot be written.
-    """
-    del config  # the tile is drawn from constants alone
-    if args.out is None:
-        raise UsageError("icon needs --out")
-    out: Path = args.out
-    if not out.parent.is_dir():
-        raise UsageError(f"--out's folder {out.parent} does not exist; create it first")
-    atomic_write.replace_bytes(out, tile_svg().encode("utf-8"), mode=ICON_FILE_MODE)
-    say(f"icon written: {out}", host.out)
-    return EXIT_OK
-
-
-HANDLERS: Final[Mapping[str, Handler]] = {PAGE: _do_page, ICON: _do_icon}
+HANDLERS: Final[Mapping[str, Handler]] = {PAGE: _do_page}

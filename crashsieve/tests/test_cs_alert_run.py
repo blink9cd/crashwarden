@@ -232,7 +232,9 @@ class RunAlertTest(unittest.TestCase):
         self.assertEqual(outcome.problem, "crashkeep's config names no archive")
 
     def test_a_held_lock_returns_at_once_and_touches_nothing(self) -> None:
-        lock = run_lock.acquire(self.state / cs_alert_record.LOCK_NAME, private=True)
+        lock = run_lock.acquire(
+            self.state / cs_alert_record.LOCK_NAME, private=cs_alert_record.PRIVATE_LOCK
+        )
         assert lock is not None
         with lock:
             outcome = self.run_alert()

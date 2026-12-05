@@ -286,13 +286,15 @@ class WriteTest(TargetCase):
     def test_it_writes_the_text_privately(self) -> None:
         cs_waiting.write_waiting(self.target, self.text)
         self.assertEqual(self.target.read_text("ascii"), self.text)
-        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
 
     def test_an_open_file_is_made_private(self) -> None:
         self.target.write_text(self.text, encoding="ascii", newline="\n")
         self.target.chmod(0o644)
         cs_waiting.write_waiting(self.target, self.text, recheck=True)
-        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
 
     def test_a_recheck_refuses_a_foreign_file_and_leaves_it(self) -> None:
         self.target.write_text(_FOREIGN, encoding="utf-8", newline="\n")

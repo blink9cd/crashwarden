@@ -62,6 +62,9 @@ class SignOutFolderTest(unittest.TestCase):
         self.sign()
         self.assertEqual(self.kit.log[-2:], ["sign", "verify"])
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX directory modes do not exist on Windows"
+    )
     def test_a_group_or_other_writable_output_folder_is_refused(self) -> None:
         for mode in (0o775, 0o757, 0o1777):
             self.out_dir.chmod(mode)
@@ -70,6 +73,9 @@ class SignOutFolderTest(unittest.TestCase):
                 self.assertIn(f"mode {mode:04o}", text)
                 self.assertIn("chmod go-w", text)
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX ownership does not exist on Windows"
+    )
     def test_an_output_folder_of_another_user_is_refused(self) -> None:
         with mock.patch.object(app_bundle.os, "getuid", return_value=_another_uid()):
             self.assertIn("belongs to another user", self.refused())

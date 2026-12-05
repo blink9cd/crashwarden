@@ -27,15 +27,18 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 import ck_copy
 import ck_inbox
 import ck_libs
+import ck_presence
 import ck_state
 from ck_classify import PREFIX_BYTES, Kind, Verdict, classify, classify_by_name
 from ck_config import Config
@@ -152,20 +155,45 @@ def _clipped(lines: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     return tuple(ck_state.clip_line(line) for line in lines)
 
 
-def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunRecord:
-    """Keep every real crash report in the sources, then the inbox's; return the record.
+def _build_presence(
+    config: Config,
+    finished: str,
+    active_targets: set[str],
+    retired_targets: set[str],
+    *,
+    complete: bool,
+) -> tuple[ck_presence.PresenceSnapshot, int, int, int | None]:
+    """Compute the presence snapshot and archive pruning counts against `config.archive`."""
+    retired_only = retired_targets - active_targets
+    archived = ck_presence.archived_source_reports(config.archive)
+    present_active = active_targets & archived
+    present_retired = retired_only & archived
+    archive_total = len(archived)
+    archive_retired = len(present_retired)
+    archive_deleted = (
+        archive_total - len(present_active) - archive_retired if complete else None
+    )
+    snapshot = ck_presence.PresenceSnapshot(
+        finished=finished,
+        archive=str(config.archive.resolve()),
+        complete=complete,
+        active=tuple(sorted(present_active)),
+        retired=tuple(sorted(present_retired)),
+    )
+    return snapshot, archive_total, archive_retired, archive_deleted
 
-    A discovered source keeps its minidumps only. The folders discovery found and could
-    not list go into the record by name, at most `MAX_DISCOVERY_KEPT` of each, a name too
-    long to carry left out (`ck_state.fit_names`), with counts of the rest. Failure and
-    unreadable-source lines are capped too (`MAX_FAILURES_KEPT`, `MAX_UNREADABLE_KEPT`),
-    with exact counts beyond them, and each kept line is clipped (`ck_state.clip_line`),
-    so planted folders cannot grow the record past what its reader accepts.
-    """
+
+def _archive_with_presence(
+    config: Config, *, now: Callable[[], datetime]
+) -> tuple[ck_state.RunRecord, ck_presence.PresenceSnapshot]:
+    """Archive all source and inbox reports, returning both the run record and presence."""
     listing = list_sources(config.sources)
     discovered = frozenset(config.discovered)
     counts: Counter[str] = Counter()
     failures: list[str] = []
+    active_targets: set[str] = set()
+    retired_targets: set[str] = set()
+    source_failures = 0
     for path in listing.files:
         try:
             verdict = _verdict(path, dumps_only=path.parent in discovered)
@@ -174,6 +202,7 @@ def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunR
             continue
         except OSError as exc:
             counts[ck_copy.FAILED] += 1
+            source_failures += 1
             # Not str(exc): it already quotes the path, which the line leads with.
             failures.append(
                 ck_state.shown(f"{path}: {type(exc).__name__}: {exc.strerror or exc}")
@@ -185,13 +214,28 @@ def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunR
         result = ck_copy.archive_one(path, config.archive)
         counts[result.outcome] += 1
         if result.outcome == ck_copy.FAILED:
+            source_failures += 1
             failures.append(ck_state.shown(f"{path}: {result.detail}"))
+        elif result.target is not None:
+            rel = result.target.relative_to(config.archive).as_posix()
+            if path.parent.name == "Retired":
+                retired_targets.add(rel)
+            else:
+                active_targets.add(rel)
     finished = now()
+    finished_iso = finished.isoformat(timespec="seconds")
     unreadable = listing.unreadable + _archive_inbox(config, finished, counts, failures)
     found_names, discovered_more = ck_state.fit_names(config.discovered_names)
     unlisted_names, unlisted_more = ck_state.fit_names(config.unlisted_names)
-    return ck_state.RunRecord(
-        finished=finished.isoformat(timespec="seconds"),
+    snapshot, archive_total, archive_retired, archive_deleted = _build_presence(
+        config,
+        finished_iso,
+        active_targets,
+        retired_targets,
+        complete=not listing.unreadable and source_failures == 0,
+    )
+    record = ck_state.RunRecord(
+        finished=finished_iso,
         copied=counts[ck_copy.COPIED],
         present=counts[ck_copy.PRESENT],
         skipped=counts[SKIPPED],
@@ -205,11 +249,32 @@ def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunR
         unreadable_more=max(0, len(unreadable) - ck_state.MAX_UNREADABLE_KEPT),
         discovered_more=discovered_more,
         unlisted_more=unlisted_more,
+        archive_total=archive_total,
+        archive_retired=archive_retired,
+        archive_deleted=archive_deleted,
     )
+    return record, snapshot
+
+
+def archive_all(config: Config, *, now: Callable[[], datetime]) -> ck_state.RunRecord:
+    """Keep every real crash report in the sources, then the inbox's; return the record.
+
+    A discovered source keeps its minidumps only. The folders discovery found and could
+    not list go into the record by name, at most `MAX_DISCOVERY_KEPT` of each, a name too
+    long to carry left out (`ck_state.fit_names`), with counts of the rest. Failure and
+    unreadable-source lines are capped too (`MAX_FAILURES_KEPT`, `MAX_UNREADABLE_KEPT`),
+    with exact counts beyond them, and each kept line is clipped (`ck_state.clip_line`),
+    so planted folders cannot grow the record past what its reader accepts.
+    """
+    return _archive_with_presence(config, now=now)[0]
 
 
 def run_once(
-    config: Config, state: Path, *, now: Callable[[], datetime]
+    config: Config,
+    state: Path,
+    *,
+    now: Callable[[], datetime],
+    err: TextIO | None = None,
 ) -> ck_state.RunRecord | None:
     """Run once under the lock and record the result; None when another run holds the lock.
 
@@ -220,6 +285,10 @@ def run_once(
     if lock is None:
         return None
     with lock:
-        record = archive_all(config, now=now)
+        record, snapshot = _archive_with_presence(config, now=now)
         ck_state.write_last_run(state, record)
+        try:
+            ck_presence.write_presence(state, snapshot)
+        except ck_presence.PresenceTooLarge as exc:
+            print(f"crashkeep: {exc}", file=err if err is not None else sys.stderr)
         return record

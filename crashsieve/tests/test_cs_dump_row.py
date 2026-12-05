@@ -20,6 +20,7 @@ import cs_libs
 cs_libs.install(Path(cs_libs.__file__))
 
 import cs_dump_row  # noqa: E402 - needs the library path installed above
+import cs_read  # noqa: E402 - as above
 from _cs_dump_fixtures import (  # noqa: E402 - as above
     SAMPLE_MODULES,
     SAMPLE_PC,
@@ -134,7 +135,7 @@ class DumpRowTest(unittest.TestCase):
     def test_missing_file_is_unreadable(self) -> None:
         path = self.root / "gone.dmp"
         with self.assertRaises(OSError) as caught:
-            path.open("rb")
+            cs_read.read_capped(path, 1)
         self.assertEqual(dump_row(path), Unreadable(str(path), str(caught.exception)))
 
 

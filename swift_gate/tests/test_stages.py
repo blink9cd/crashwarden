@@ -174,6 +174,10 @@ class ScratchTests(_StageCase):
         self.assertEqual(base.name, "swift_gate")
         self.assertNotIn(self.root, base.parents)
 
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "Windows does not enforce POSIX directory mode bits",
+    )
     def test_the_base_is_made_the_user_s_alone(self) -> None:
         # --sign signs what it finds here, so no other user may write in the base.
         self.opts.scratch_base.mkdir(mode=0o777)
@@ -394,6 +398,41 @@ class ReportPathTest(unittest.TestCase):
                 mock.patch.object(Path, "resolve", side_effect=error),
             ):
                 self.assertIsNone(self.report_for(report))
+
+
+class ManifestCleanupTests(_StageCase):
+    """A manifest failure on a cold scratch dir leaves nothing behind in TMPDIR."""
+
+    def test_failed_manifest_removes_newly_created_scratch_and_base(self) -> None:
+        runner = self.runner(outcomes=[("dump-package", 1, "error: module cache")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.scratch.exists())
+        self.assertFalse(self.opts.scratch_base.exists())
+
+    def test_failed_manifest_keeps_preexisting_base(self) -> None:
+        self.opts.scratch_base.mkdir(mode=0o700)
+        runner = self.runner(outcomes=[("dump-package", 1, "error: bad manifest")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.scratch.exists())
+        self.assertTrue(self.opts.scratch_base.exists())
+
+    def test_failed_manifest_keeps_warm_scratch_cache(self) -> None:
+        self.opts.scratch_base.mkdir(mode=0o700)
+        self.scratch.mkdir(mode=0o700)
+        marker = self.scratch / "cached"
+        write(marker, "ok")
+        runner = self.runner(outcomes=[("dump-package", 1, "error: typo")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(marker.exists())
+
+    def test_failed_build_keeps_newly_created_scratch(self) -> None:
+        runner = self.runner(outcomes=[("build --build-tests", 1, "error: boom")])
+        result = self.gate(runner)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(self.scratch.exists())
 
 
 if __name__ == "__main__":

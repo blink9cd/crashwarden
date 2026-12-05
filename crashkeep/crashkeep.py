@@ -143,7 +143,7 @@ def _do_run(
     """Keep every real crash report once; exit 1 when any item failed."""
     config = ck_config.load_config(config_path, home=host.home)
     config = ck_discover.with_discovered(config, home=host.home)
-    record = ck_run.run_once(config, state, now=host.now)
+    record = ck_run.run_once(config, state, now=host.now, err=host.err)
     if record is None:
         print(
             "crashkeep: another run is in progress; it or the next trigger takes these "
@@ -421,30 +421,20 @@ def _judge_status(config_path: Path, state: Path, host: Host) -> _Judged | None:
     )
 
 
-def _print_off(args: argparse.Namespace, host: Host) -> int:
-    """Print a switched-off agent's status, `off (switched off)`, and exit 0."""
-    if args.format == "json":
-        print(cw_status.report_json(cw_status.off_report(TOOL)), file=host.out)
-    else:
-        print(f"crashkeep: {cw_status.OFF_SUMMARY}", file=host.out)
-    return EXIT_OK
-
-
 def _do_status(
     args: argparse.Namespace, config_path: Path, state: Path, host: Host
 ) -> int:
     """Print the judged status as `crashkeep: <line>` lines, then its notes, or as JSON."""
     judged = _judge_status(config_path, state, host)
-    if judged is None:
-        return _print_off(args, host)
-    code, lines, notes = judged.code, judged.lines, judged.notes
     if args.format == "json":
-        report = cw_status.report_from_lines(TOOL, code, lines, notes=notes)
-        print(cw_status.report_json(report), file=host.out)
-        return code
-    for line in (*lines, *notes):
+        print(ck_status.status_json(TOOL, judged, state), file=host.out)
+        return EXIT_OK if judged is None else judged.code
+    if judged is None:
+        print(f"crashkeep: {cw_status.OFF_SUMMARY}", file=host.out)
+        return EXIT_OK
+    for line in (*judged.lines, *judged.notes):
         print(f"crashkeep: {line}", file=host.out)
-    return code
+    return judged.code
 
 
 _Handler = Callable[[argparse.Namespace, Path, Path, Host], int]

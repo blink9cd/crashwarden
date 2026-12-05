@@ -2,6 +2,51 @@
 
 Notable changes to crashwarden, newest first.
 
+## 0.4.0 - 2026-12-05
+
+### Added
+
+- Pruned-report tracking across `crashkeep`, `crashsieve`, and `menubar`. On each run,
+  `crashkeep` records which archived source reports (`.ips`, `.hang`, `.dmp`, excluding the
+  sanitizer inbox) are still present in active sources vs. only in a `Retired` folder, writes
+  `<state>/presence.json`, and records `archive_total`, `archive_retired`, and
+  `archive_deleted` in `last.json` (withholding `archive_deleted` whenever any source folder
+  was unreadable or failed to copy). `crashkeep --mode status` appends the summary to its
+  healthy line and emits a `saved` JSON row; the menu-bar app displays it as a `Saved` row in
+  its `STATUS` section; and `crashsieve`'s `sweep.html` shows the total in the header plus
+  `deleted` and `retired` pills on signature rows and individual reports inside **All N
+  reports**.
+- Family icon, burst mark, and Login Items association for `Crashwarden.app`. The menu-bar
+  app now bundles `AppIcon.icns` rendered from `menubar/icon/` via Inkscape, shares the
+  eight-point burst-in-cracked-shield mark with `sweep.html` (whose favicon is the app's
+  small icon), shows waiting signatures in blue under `FINDINGS`, and associates `crashkeep`,
+  `crashsieve`, and `devicepull` LaunchAgents with `Crashwarden.app` via
+  `AssociatedBundleIdentifiers`.
+- `crashsieve` now displays Objective-C and C++ uncaught-exception reasons in signature
+  detail, JSON output, and the sweep page's error line, and matches new crashes against
+  optional sourcewarden leads.
+- `menubar_kit` vendored whole (Python and Swift package) to share the menu frame, status
+  rows, switches, process runner, file watch, and window fit.
+
+### Changed
+
+- `crashsieve` signing rule version 3 drops abort-path frames (including glibc 2.34's
+  `pthread_kill` frames) from the top of the stack before signing, and tries lab bucket rules
+  before fuzz rules.
+- `menubar` is now built on `menubar_kit`, aligns `Start at login`, `Quit`, shortcuts, and
+  row spacing, and keeps the `Open crash report page` action disabled as "no page yet" until
+  the sweep page exists.
+
+### Fixed
+
+- Cross-platform test and type-check portability across Linux and Windows in the commands and
+  vendored libraries (`signed_app`, `menubar_kit`, `atomic_write`, `bounded_run`,
+  `os_schedule_gen`, and `swift_gate`).
+- `crashsieve` reports sweep-page build failures alongside notification and leads failures,
+  and exits `2` cleanly on an unreadable or non-UTF-8 favicon file.
+- `signed_app` keeps a torn earlier `Info.plist` with a warning instead of raising a
+  traceback, and cleans up newly created scratch folders when staging fails.
+
 ## 0.3.0 - 2026-11-30
 
 ### Added

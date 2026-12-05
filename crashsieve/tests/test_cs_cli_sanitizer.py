@@ -53,7 +53,7 @@ class SanitizerCliTest(CliCase):
     def test_capture_refuses_it_at_exit_2_writing_nothing(self) -> None:
         root = self.root / "bugs"
         root.mkdir()
-        self.write_config(f'evidence_root = "{root}"\n')
+        self.write_config(f'evidence_root = "{root.as_posix()}"\n')
         code = self.main(
             "--mode",
             "capture",

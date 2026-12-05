@@ -67,8 +67,8 @@ class CliTrustTest(CheckoutCase):
     def test_a_launcher_cli_writable_by_others_is_refused(self) -> None:
         self.plant(TRAP_SOURCE)
         cli = self.plant_cli()
-        cli.chmod(cli.stat().st_mode | GROUP_WRITE)
-        self.assert_refused()
+        with self.writable_by(cli, GROUP_WRITE):
+            self.assert_refused()
 
     def test_a_symlinked_launcher_cli_is_refused(self) -> None:
         self.plant(TRAP_SOURCE)
@@ -158,7 +158,11 @@ class OpenedFileTest(CheckoutCase):
             verdict = judge(*args)  # type: ignore[arg-type]
             client.unlink()
             client.write_text(TRAP_SOURCE, encoding="utf-8", newline="\n")
-            client.chmod(client.stat().st_mode | OTHER_WRITE)
+            if sys.platform == "win32":
+                info = os.lstat(client)
+                self._extra_modes[(info.st_dev, info.st_ino)] = OTHER_WRITE
+            else:
+                client.chmod(client.stat().st_mode | OTHER_WRITE)
             return verdict
 
         with mock.patch.object(cw_launcher, "_trusted_client", judge_then_swap):
@@ -192,6 +196,7 @@ class OpenedFileTest(CheckoutCase):
         with mock.patch.object(cw_launcher, "_trusted_client", judge_then_swap):
             self.assert_refused()
 
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
     def test_a_client_swapped_for_a_link_is_refused_not_raised(self) -> None:
         trap = self.root / "trap.py"
         trap.write_text(TRAP_SOURCE, encoding="utf-8", newline="\n")
@@ -349,7 +354,9 @@ class CliRunSeamTest(CheckoutCase):
         self.assertEqual(flags[:2], ["-B", "-X"])
         name, _, prefix = flags[2].partition("=")
         self.assertEqual(name, "pycache_prefix")
-        self.assertEqual(seen, [(0o700, [])])
+        self.assertEqual([entries for _, entries in seen], [[]])
+        if sys.platform != "win32":
+            self.assertEqual([mode for mode, _ in seen], [0o700])
         self.assertFalse(Path(prefix).exists())
         ((argv, _),) = run.calls
         self.assertEqual(argv[0], "locate")

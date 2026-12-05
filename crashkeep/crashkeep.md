@@ -303,7 +303,7 @@ minimal `PATH` cannot pick another Python. The agent's own output goes to `agent
 state folder. When the tree also holds the stable launcher (the author's source tree does; a
 published copy does not), install starts the agent through it instead, or refuses at exit
 `2` while it is unhealthy ([cw_launcher.md](../cw_launcher/cw_launcher.md)); a published
-copy always installs the direct form.
+copy always installs the direct form. The plist, in either form, names Crashwarden.app (`local.crashwarden.menubar`) through `AssociatedBundleIdentifiers`, so System Settings' Login Items lists the agent under that app.
 
 ## Options
 
@@ -393,7 +393,10 @@ For a program, such as a menu-bar app, `--format json` prints the same verdict a
 of JSON instead, built by the shared `cw_status` report, with the same exit code:
 each line a healthy status shows becomes a `status` row, and each line of a failing one a
 reason, `needs attention` for exit `1` and `cannot judge` for exit `2`. The discovery note,
-when there is one, is a `discovery` row whatever the exit code. The object's keys are those
+when there is one, is a `discovery` row whatever the exit code. When `last.json` records at
+least one archived source report (`archive_total > 0`), a `saved` row carries the pruning
+summary (`D deleted, R retired of T`, or `R retired of T` after an incomplete run), including
+when the agent is switched off (read best-effort without writing). The object's keys are those
 [cw_status.md](../cw_status/cw_status.md) lists.
 
 ```bash
@@ -462,8 +465,10 @@ off.
   is at or under `warn_size_mb`. Files the last run found gone before it read them are named on
   the healthy line (`N gone before read`) for information only: source files macOS pruned,
   and inbox files gone before they were read, which macOS did not prune; so are inbox reports
-  still waiting for their `SUMMARY:` line (`N waiting in the inbox`). Also `0`: the installed
-  agent is switched off (`off (switched off)`).
+  still waiting for their `SUMMARY:` line (`N waiting in the inbox`). When `archive_total` is
+  greater than 0, the healthy line appends `(D deleted, R retired of T)` (or
+  `(R retired of T)` if a source was unreadable or failed to read) after the archive size.
+  Also `0`: the installed agent is switched off (`off (switched off)`).
 - `1`: needs attention, one line per reason: the last run failed to keep a report, a source
   could not be read, the archive is over `warn_size_mb`, launchd's answer was unknown, the
   config was edited since install (the daily time, the sources, or the inbox, as above), the
@@ -505,7 +510,8 @@ from before discovery was recorded has no note.
 | Path | What |
 | --- | --- |
 | `$HOME/Library/LaunchAgents/local.crashkeep.plist` | the agent, written by install, removed by uninstall |
-| `<state folder>/last.json` | the last run's finish time, counts (`copied`, `present`, `skipped`, `failed`, `pruned`, and `waiting`, `unreadable_more`, `discovered_more` and `unlisted_more` when not 0), its unreadable-source and failure lines (capped in number, each clipped to 1 KiB as JSON), and the folder names `discovered` and `unlisted` (capped in number, each at most 1 KiB as JSON), read by status and install; a record without `pruned` or one of the counts written only when not 0, from an earlier version or a run with nothing to count, reads it as 0, and one without the names reads them as empty |
+| `<state folder>/last.json` | the last run's finish time, counts (`copied`, `present`, `skipped`, `failed`, `pruned`, and `waiting`, `unreadable_more`, `discovered_more` and `unlisted_more` when not 0), optional archive pruning counts (`archive_total`, `archive_retired`, and `archive_deleted`, omitted when unset; `archive_deleted` is omitted when a source was unreadable or failed), its unreadable-source and failure lines (capped in number, each clipped to 1 KiB as JSON), and the folder names `discovered` and `unlisted` (capped in number, each at most 1 KiB as JSON), read by status and install; a record without `pruned` or one of the counts written only when not 0, from an earlier version or a run with nothing to count, reads it as 0, and one without the names reads them as empty |
+| `<state folder>/presence.json` | format-1 presence snapshot (mode `0600`, 4 MiB cap) recording `finished`, the resolved `archive` path, whether the source scan was `complete`, and sorted disjoint lists of archive-relative POSIX paths for watched source reports (`.ips`, `.hang`, `.dmp`) currently matched in `active` vs `Retired` source folders; if serialized bytes exceed 4 MiB, any stale file is removed and a warning is printed to stderr without failing the run |
 | `<state folder>/installed.json` | the install record: the configured `sources`, `daily_at`, `inbox`, and `discovered` folders the last install baked in, read by status |
 | `<state folder>/run.lock` | the run lock |
 | `<state folder>/agent.log` | the agent's output |

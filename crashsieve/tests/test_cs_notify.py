@@ -105,6 +105,36 @@ class TextTest(unittest.TestCase):
         self.assertIn(cs_notify.ELLIPSIS, message)
         self.assertTrue(message.endswith(f"--signature {SIG}"))
 
+    def test_a_sourcewarden_lead_is_named_as_a_possible_match(self) -> None:
+        matched = Finding(
+            NEW, SIG, "samplecrash", "EXC_BAD_ACCESS", 1, sourcewarden_lead="ns::f"
+        )
+        self.assertEqual(
+            cs_notify.alert_message([matched], fresh=False),
+            f"new: samplecrash EXC_BAD_ACCESS ({SIG}), may match sourcewarden lead "
+            f"ns::f. Look: crashsieve.py --mode sweep --signature {SIG}",
+        )
+        bucketed = Finding(NEW, SIG, "p", "E", 1, "fuzz", sourcewarden_lead="g")
+        self.assertEqual(
+            cs_notify.finding_text(bucketed),
+            f"new fuzz crash: p E ({SIG}), may match sourcewarden lead g",
+        )
+
+    def test_a_long_sourcewarden_function_is_shortened_and_spelled_safe(self) -> None:
+        name = "a\x1b" + "b" * 300
+        text = cs_notify.finding_text(
+            Finding(NEW, SIG, "p", "E", 1, sourcewarden_lead=name)
+        )
+        self.assertNotIn("\x1b", text)
+        phrase = text.split("may match sourcewarden lead ", 1)[1]
+        self.assertEqual(len(phrase), cs_notify.SOURCEWARDEN_LEAD_SHOWN)
+        self.assertTrue(phrase.endswith(cs_notify.ELLIPSIS))
+        message = cs_notify.alert_message(
+            [Finding(NEW, SIG, "p" * 300, "E", 1, sourcewarden_lead=name)], fresh=True
+        )
+        self.assertLessEqual(len(message), cs_notify.MESSAGE_LIMIT)
+        self.assertTrue(message.endswith(f"--signature {SIG}"))
+
     def test_the_failure_message_names_the_reason_and_the_status_mode(self) -> None:
         self.assertEqual(
             cs_notify.failure_message("the store is missing"),

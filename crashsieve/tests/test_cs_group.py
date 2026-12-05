@@ -50,6 +50,25 @@ T_LATE_2 = "2021-03-04 07:01:00.0000 +0000"
 
 
 class SignatureTest(unittest.TestCase):
+    def test_the_exception_reason_is_not_signed(self) -> None:
+        plain = row("a")
+        reasoned = dataclasses.replace(plain, reason="SampleException: boom")
+        self.assertEqual(cs_group.signature_id(plain), cs_group.signature_id(reasoned))
+
+    def test_a_parsed_exception_reason_does_not_change_the_signature(self) -> None:
+        body = json.loads(report_bytes().split(b"\n", 1)[1])
+        without = cs_row.row_from_body("a.ips", body)
+        body["exceptionReason"] = {
+            "name": "SampleException",
+            "composed_message": "boom",
+        }
+        reasoned = cs_row.row_from_body("a.ips", body)
+        self.assertEqual(without.reason, "")
+        self.assertEqual(reasoned.reason, "SampleException: boom")
+        self.assertEqual(
+            cs_group.signature_id(without), cs_group.signature_id(reasoned)
+        )
+
     def test_the_id_is_twelve_hex_characters_and_stable(self) -> None:
         sig = cs_group.signature_id(row("a"))
         self.assertRegex(sig, re.compile(r"\A[0-9a-f]{12}\Z"))

@@ -135,6 +135,83 @@ class CutTest(unittest.TestCase):
         self.assertEqual(text.cut_frames(()), ())
 
 
+#: The contract's abort frames, rule version 3, written out as it lists them.
+_ABORT_NAMES = (
+    "abort",
+    "__assert_rtn",
+    "pthread_kill",
+    "__pthread_kill",
+    "__pthread_kill_implementation",
+    "__pthread_kill_internal",
+    "__GI___pthread_kill",
+    "raise",
+    "__GI_raise",
+    "__GI_abort",
+    "__assert_fail",
+    "__assert_fail_base",
+)
+_ABORT_MODULES = (
+    "libsystem_c.dylib",
+    "libsystem_kernel.dylib",
+    "libsystem_pthread.dylib",
+    "libc.so.6",
+)
+
+
+class AbortCutTest(unittest.TestCase):
+    """cut_frames: the abort machinery on top, dropped with the runtime frames."""
+
+    def test_the_abort_frames_are_the_contracts_exactly(self) -> None:
+        self.assertEqual(text.ABORT_FRAMES, frozenset(_ABORT_NAMES + _ABORT_MODULES))
+
+    def test_every_abort_frame_on_top_is_dropped(self) -> None:
+        for frame in _ABORT_NAMES + _ABORT_MODULES:
+            with self.subTest(frame=frame):
+                self.assertEqual(text.cut_frames((frame, "f")), ("f",))
+
+    def test_runtime_and_abort_frames_drop_in_one_loop(self) -> None:
+        frames = ("pthread_kill", "_sigtramp", "abort", "__asan_x", "f", "g")
+        self.assertEqual(text.cut_frames(frames), ("f", "g"))
+
+    def test_an_abort_frame_below_a_kept_frame_is_kept(self) -> None:
+        frames = ("f", "abort", "libsystem_c.dylib", "main")
+        self.assertEqual(text.cut_frames(frames), ("f", "abort", "libsystem_c.dylib"))
+
+    def test_the_names_match_exactly_and_case_sensitively(self) -> None:
+        for near in (
+            "abortTransaction",
+            "Abort",
+            "raise_error",
+            "libc.so.6.1",
+            "_abort",
+        ):
+            with self.subTest(frame=near):
+                self.assertEqual(text.cut_frames((near, "f")), (near, "f"))
+
+    def test_the_live_macos_assert_stack_signs_the_asserting_function(self) -> None:
+        # The live stb_vorbis seek assert abort: runtime frames, then the abort path.
+        frames = (
+            "__sanitizer_print_stack_trace",
+            "fuzzer::PrintStackTrace()",
+            "fuzzer::Fuzzer::CrashCallback()",
+            "_sigtramp",
+            "pthread_kill",
+            "libsystem_c.dylib",
+            "libsystem_c.dylib",
+            "stb_vorbis_seek",
+            "ma_stbvorbis_seek_to_pcm_frame",
+            "ma_decoder_seek_to_pcm_frame",
+        )
+        self.assertEqual(
+            text.cut_frames(frames),
+            (
+                "stb_vorbis_seek",
+                "ma_stbvorbis_seek_to_pcm_frame",
+                "ma_decoder_seek_to_pcm_frame",
+            ),
+        )
+
+
 class ProgramTest(unittest.TestCase):
     def test_the_name_up_to_its_first_dot(self) -> None:
         self.assertEqual(text.program_from_name("tool.4242.sanitizer"), "tool")

@@ -30,14 +30,20 @@ same for both, which is what lets `--to` replace a page written either way.
 ### What it shows
 
 - **A header** under crashwarden's mark, with the time it was built, prominent, and the
-  archive folders it swept. The mark is inline SVG in the text color, hidden from screen
-  readers; its geometry is `mark.json` in crashsieve's folder, the one source any other
-  drawing of the mark (a menu-bar app's, say) reads too, and `cs_page_mark`'s test fails
-  when the page and that file disagree. The tab's icon is the same mark in its tile form,
-  white on a rounded teal square, inline as a `data:` URI; that teal is also the page's
-  accent color, and a test holds the two to one value. The header's band spans the window,
-  but its contents sit in the same centered column as the sidebar and list below, so the
-  title lines up with them at any width.
+  archive folders it swept. The mark is the warden family's cracked shield with
+  crashwarden's burst, an eight-point star, cut between the cracks; it is inline SVG in the
+  text color, hidden from screen readers. Its geometry is `mark.json` in crashsieve's
+  folder, the one source any other drawing of the mark (the menu-bar app's, say) is held to,
+  and `cs_page_mark`'s test fails when the page and that file disagree. The tab's icon is
+  Crashwarden.app's small icon (`menubar/icon/app-icon-small.svg`), inline as a `data:` URI;
+  when that file is missing or not UTF-8, `page` exits 2 with one line naming it. The page's accent is the teal
+  `mark.json` records as `tile_color`, and a test holds the two to one value. The
+  header's band spans the window, but its contents sit in the same centered column as the
+  sidebar and list below, so the title lines up with them at any width. When crashkeep's
+  `presence.json` matches a swept archive and at least one source report (`.ips`, `.hang`,
+  `.dmp`) was swept, the header adds a `Saved from Mac pruning:` line beneath `Swept`
+  showing how many swept reports are deleted and retired (omitting the deleted count when
+  crashkeep's last run was incomplete).
 - **Health**: one row each for crashkeep, the alert agent, and devicepull, with a verdict
   word (Healthy, Off, Needs a look, or Cannot judge) and the first line of that agent's
   status. Off is an agent switched off on purpose, whose status exits 0: its row is a
@@ -86,12 +92,15 @@ same for both, which is what lets `--to` replace a page written either way.
   that order. A signature's OS is its newest report's. Needs triage's suspect bursts follow
   under their own heading.
 - **A signature row** (Needs triage) shows its size, a quiet source pill, the process, its
-  report count, its entry's label when it has one, and `launched by <process>` when the
-  newest report's responsible process is another one. Beneath that is the error line, then
-  the executable path and first and last seen times. It opens to its store entry's summary
-  and link, its next step, one sample stack (the newest report's first five frames with a
-  known symbol), and every listed report, with its time, source, file, termination and
-  frames, behind a nested "All N reports" toggle. A sanitizer report's row also shows its
+  report count, optional `deleted`/`retired` presence pills across all of the signature's
+  reports (`all deleted` / `N deleted`, `all retired` / `N retired`) when crashkeep's
+  `presence.json` applies, its entry's label when it has one, and `launched by <process>`
+  when the newest report's responsible process is another one. Beneath that is the error
+  line, then the executable path and first and last seen times. It opens to its store
+  entry's summary and link, its next step, one sample stack (the newest report's first five
+  frames with a known symbol), and every listed report, with its time, source, optional
+  `deleted` or `retired` pill, file, termination and frames, behind a nested "All N reports"
+  toggle. A sanitizer report's row also shows its
   sidecar's `producer`, `target` and `link`, each labeled and only when present; the link
   is shown as text, never made a link, since the producer wrote it. Its next step is a
   grown lead's growth since its entry last changed, or for an unrecorded signature the
@@ -132,13 +141,15 @@ of these that applies:
    `libclang_rt.asan`, `.ubsan`, `.tsan`, `.lsan` or `.msan`) is among the kept frames and
    no abort message names a sanitizer: one built to abort ends through libc's `abort`, so
    its only abort message is the generic `abort() called`;
-3. the first abort message (`asi`), such as a sanitizer's summary or
+3. the exception reason, `<name>: <composed message>`, of an uncaught Objective-C or C++
+   exception (`exceptionReason`): its own words say more than libc's generic abort message;
+4. the first abort message (`asi`), such as a sanitizer's summary or
    `memory corruption of free block`;
-4. `sent by itself`, when the crashed thread's top frame is `kill`, `__kill`,
+5. `sent by itself`, when the crashed thread's top frame is `kill`, `__kill`,
    `pthread_kill` or `__pthread_kill` and none of its kept frames is `abort` (or
    `__abort`, `abort_with_payload`, `abort_with_reason`): a process that aborts also ends
    in `__pthread_kill`, and its abort says more;
-5. `killed by the system`, for a SIGKILL.
+6. `killed by the system`, for a SIGKILL.
 
 #### Size: how much a crash is worth a look
 

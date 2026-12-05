@@ -483,7 +483,7 @@ class SignCliTests(_CliCase):
         self.assertNotIn(TEAM_ID, out + err)
 
     def test_default_setting_path_is_under_home(self) -> None:
-        with mock.patch.dict(os.environ, {"HOME": "/h"}):
+        with mock.patch.dict(os.environ, {"HOME": "/h", "USERPROFILE": "/h"}):
             default = (
                 swift_gate.build_parser().parse_args(["--path", "."]).signing_config
             )

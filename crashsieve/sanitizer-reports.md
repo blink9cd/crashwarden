@@ -1,6 +1,6 @@
 # Sanitizer reports: the format crashsieve reads and the rule it signs by
 
-**Rule version: 2.**
+**Rule version: 3.**
 
 crashsieve keeps and signs the text reports that AddressSanitizer, UndefinedBehaviorSanitizer,
 LeakSanitizer and libFuzzer print, from any program and any producer. This document is the
@@ -129,9 +129,13 @@ not one: it stays in the frame. Argument lists stay part of the frame: a C++ fra
 
 The normalized frames are then cut, in this order:
 
-1. **Runtime frames.** Frames at the top of the stack that start with one of these prefixes
-   (case-sensitive) are dropped, up to the first frame that does not; a matching frame below
-   that one is kept.
+1. **Runtime and abort frames.** Frames at the top of the stack that are runtime frames or
+   abort frames are dropped, up to the first frame that is neither; a matching frame below
+   that one is kept. The two kinds are dropped in one pass, not one after the other: the
+   abort machinery sits below the runtime frames, and `_sigtramp` may sit among the abort
+   frames, so `pthread_kill`, `_sigtramp`, `abort`, `__asan_report`, `f` keeps only `f`.
+
+   A **runtime frame** starts with one of these prefixes (case-sensitive):
 
    | Prefix |
    | --- |
@@ -144,6 +148,31 @@ The normalized frames are then cut, in this order:
    | `wrap_` |
    | `fuzzer::` |
    | `_sigtramp` |
+
+   An **abort frame** is exactly one of these names (case-sensitive, the whole frame, never
+   a prefix, so `abortTransaction` and `Abort` are kept). They are the path an `assert()`
+   or `abort()` takes to the signal the sanitizer catches: without them, every assert abort
+   in every program would sign the same C library frames. The last four are what an
+   unsymbolized frame in the system C library normalizes to.
+
+   | Name | What it is |
+   | --- | --- |
+   | `abort` | the C library's abort |
+   | `__assert_rtn` | macOS's assert failure handler |
+   | `pthread_kill` | the signal sent to the thread (macOS) |
+   | `__pthread_kill` | the same, one call down (macOS) |
+   | `__pthread_kill_implementation` | glibc 2.34 and later's signal to the thread |
+   | `__pthread_kill_internal` | the same, one call up (glibc 2.34 and later) |
+   | `__GI___pthread_kill` | glibc 2.34 and later's internal `pthread_kill` |
+   | `raise` | the signal raised |
+   | `__GI_raise` | glibc's internal `raise` |
+   | `__GI_abort` | glibc's internal `abort` |
+   | `__assert_fail` | glibc's assert failure handler |
+   | `__assert_fail_base` | the same, one call down (glibc) |
+   | `libsystem_c.dylib` | an unsymbolized frame in macOS's C library |
+   | `libsystem_kernel.dylib` | an unsymbolized frame in macOS's kernel interface library |
+   | `libsystem_pthread.dylib` | an unsymbolized frame in macOS's threads library |
+   | `libc.so.6` | an unsymbolized frame in glibc |
 
 2. **The harness.** The stack ends at the first frame that is exactly
    `LLVMFuzzerTestOneInput`; that frame is kept, and every frame below it dropped.
@@ -300,3 +329,4 @@ for its type and then its length, and `time` for its form after every key's type
 | --- | --- |
 | `1` | The first rule: everything above but the line-count cap |
 | `2` | Version 1 with the line-count cap: a report of more than 65,536 lines is refused. No signature moves; only reports past the cap, which version 1 signed, are now refused. The cap bounds the work and memory one report can cost, since a 4 MiB report of very short lines is over a million lines |
+| `3` | Version 2 with the abort frames: the C library's abort and assert machinery is dropped from the top of the stack together with the runtime frames. Only signatures whose stack, after its runtime frames, starts with an abort frame move; every other signature, and every refusal, is unchanged. Before it, every `assert()` abort signed the same C library frames (`pthread_kill` and two unsymbolized `libsystem_c.dylib` frames on macOS), whichever assert fired in whichever program, so unrelated bugs shared one signature; now the asserting function is signed first |

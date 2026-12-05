@@ -1,0 +1,19 @@
+INFO: Running with entropic power schedule (0xFF, 100).
+Assertion failed: (offset < window), function vorb_seek, file vorb.c, line 4929.
+==8181== ERROR: libFuzzer: deadly signal
+    #0 0x1006c4b58 in __sanitizer_print_stack_trace+0x28 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x54b58)
+    #1 0x10002c1d4 in fuzzer::PrintStackTrace()+0x30 (vorb_fuzz:arm64+0x10002c1d4)
+    #2 0x10001d0c0 in fuzzer::Fuzzer::CrashCallback()+0x50 (vorb_fuzz:arm64+0x10001d0c0)
+    #3 0x18c4b2a20 in _sigtramp+0x34 (libsystem_platform.dylib:arm64e+0x3a20)
+    #4 0x18c483888 in pthread_kill+0x128 (libsystem_pthread.dylib:arm64e+0x6888)
+    #5 0x18c38c84c  (/usr/lib/system/libsystem_c.dylib:arm64e+0x7984c)
+    #6 0x18c38bb3c  (/usr/lib/system/libsystem_c.dylib:arm64e+0x78b3c)
+    #7 0x100004e10 in vorb_seek /<build>/src/vorb.c:4929:7
+    #8 0x100004c20 in vorb_seek_to_pcm /<build>/src/vorb_decode.c:310:12
+    #9 0x100004a30 in decode_seek /<build>/src/decode.c:88:10
+    #10 0x100003a40 in LLVMFuzzerTestOneInput /<build>/src/fuzz_vorb.c:21:5
+    #11 0x100020a10 in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) FuzzerLoop.cpp:617:13
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal

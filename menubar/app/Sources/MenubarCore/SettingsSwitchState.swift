@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The Settings section's state: whether it is open, which switches are waiting on their
 /// command or on the fresh answer that follows it, and the line a failed one left.
@@ -12,9 +13,15 @@ public final class SettingsSwitchState {
   /// Ask `tool` afresh, then call back once its fresh answer is shown.
   public typealias Refresh =
     @MainActor (_ tool: Tool, _ answered: @escaping @MainActor () -> Void) -> Void
+  /// Read launchd's per-user overrides afresh, then call back once the menu reflects them.
+  public typealias RefreshLogin = @MainActor (_ answered: @escaping @MainActor () -> Void) -> Void
 
   /// Called after any change a row or the section would show.
   public var onChange: (@MainActor () -> Void)?
+
+  /// Whether switches can act: the settings name the scripts to run. While false every
+  /// switch draws disabled.
+  public var canSwitch: Bool { settings != nil }
 
   /// The settings naming the interpreter and each tool's script; nil when unusable.
   private let settings: MenubarSettings?
@@ -22,6 +29,8 @@ public final class SettingsSwitchState {
   private let runner: any CommandRunner
   /// Ask a tool for its status again.
   private let refresh: Refresh
+  /// Read launchd's overrides again for Start at login.
+  private let refreshLogin: RefreshLogin
   /// Quit the app, after its own switch turned it off.
   private let quit: @MainActor () -> Void
   /// Whether the section is expanded under its row.
@@ -38,15 +47,16 @@ public final class SettingsSwitchState {
   }
 
   /// Switches running commands for `settings` through `runner`, asking the switched tool
-  /// afresh through `refresh` after each, and calling `quit` once the app's own switch
-  /// turned it off.
+  /// afresh through `refresh` (or launchd overrides through `refreshLogin` for Start at
+  /// login) after each, and calling `quit` once Start at login turned the app off.
   public init(
     settings: MenubarSettings?, runner: any CommandRunner, refresh: @escaping Refresh,
-    quit: @escaping @MainActor () -> Void
+    refreshLogin: @escaping RefreshLogin, quit: @escaping @MainActor () -> Void
   ) {
     self.settings = settings
     self.runner = runner
     self.refresh = refresh
+    self.refreshLogin = refreshLogin
     self.quit = quit
   }
 
@@ -84,7 +94,7 @@ public final class SettingsSwitchState {
   /// sits clickable beside the switch it is about to lose.
   private func finish(_ row: SwitchRow, turningOn: Bool, outcome: CommandOutcome) {
     let failure = SettingsCommands.failure(for: outcome)
-    if failure == nil, row.id == .agent(.menubar), !turningOn {
+    if failure == nil, row.id == .agent(.menubar), LoginToggle.quitsAfter(turningOn: turningOn) {
       quit()
       return
     }
@@ -93,17 +103,19 @@ public final class SettingsSwitchState {
       notice.record(failure)
       failures[row.id] = notice
     }
-    guard let tool = Self.tool(answering: row.id) else {
-      pending.remove(row.id)
-      return
+    let finishRefresh: (@escaping @MainActor () -> Void) -> Void
+    if let tool = Self.tool(answering: row.id) {
+      finishRefresh = { [refresh] done in refresh(tool, done) }
+    } else {
+      finishRefresh = refreshLogin
     }
     guard failure == nil else {
       // Freed now, so nothing may free a later toggle of the same row when this answers.
       pending.remove(row.id)
-      refresh(tool) {}
+      finishRefresh {}
       return
     }
-    refresh(tool) { [weak self] in self?.pending.remove(row.id) }
+    finishRefresh { [weak self] in self?.pending.remove(row.id) }
   }
 
   /// The tool whose status answer says whether `id` is on: the agent's own, devicepull's

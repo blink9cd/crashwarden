@@ -6,6 +6,7 @@ The command exits 0 and prints the table below.
 
 ```text
 5 report(s), 4 signature(s): 3 new, 1 known
+wild: 3 report(s), 3 signature(s)
 NEW    95ccb7f782d4  SampleApp  hang/  1 report(s)  top: ?
     2021-03-04 05:06:07.123 +0000  samples/reports/SampleApp_2021-03-04-050607_samplehost.hang
 NEW    7dbef4a5a244  othertool  EXC_BAD_ACCESS/SIGSEGV  1 report(s)  top: libsample.dylib:sample_free
@@ -54,6 +55,7 @@ header time stamp, in UTC.
 ```text
 1 report(s), 1 signature(s): 1 new, 0 known
 SIMULATED  Sample  2025-11-23 12:13:20.000000 +0000  samples/out-dumps/simulated.dmp
+wild: 1 report(s), 1 signature(s)
 NEW    17d38cee0669  Sample  EXC_BAD_ACCESS/  1 report(s)  top: Sample:+0x4010
     2025-11-23 12:13:20.000000 +0000  samples/out-dumps/sample.dmp
 ```
@@ -110,6 +112,20 @@ line is unchanged.
 | --- | --- | --- |
 | samplecrash overflows a sample buffer | 2021-03-05 | an invented heap overflow, fixed in a later invented release ([reference](https://example.com/samplecrash/issues/1)) |
 
+```
+
+## One signature and a sourcewarden lead
+
+The `--config samples/leads-config.toml --signature 7dbef4a5a244` command exits 0. Its
+second line names the believed lead in `sample_unref`, the `othertool` report's frame 1; the
+waiting lead in `sample_parse` matches no frame and is not named. The report's block follows
+as usual:
+
+```text
+SIGNATURE  7dbef4a5a244  othertool  1 report(s)  NEW
+MAY MATCH  sourcewarden lead 0123456789abcdef in sample_unref; if it is the same bug, run: sourcewarden.py --mode confirm --lead 0123456789abcdef --crash-id 7dbef4a5a244
+
+    file         samples/reports/othertool-2021-03-04-090000.ips
 ```
 
 ## The session check

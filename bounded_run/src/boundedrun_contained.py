@@ -60,18 +60,18 @@ def drain_contained(
 
     try:
         contain(proc)
-        if memory is None:
-            return drain()
-        return boundedrun_memory.drain_watched(
-            proc.pid,
-            argv,
-            memory.limit,
-            memory.reader,
-            kill_tree_fn,
-            drain,
-            lambda: _kill_and_reap(proc, kill_tree_fn),
-            unreaped=lambda: proc.returncode is None,
-            observer=memory.observer,
-        )
+        if memory is not None:  # pragma: only-on posix
+            return boundedrun_memory.drain_watched(
+                proc.pid,
+                argv,
+                memory.limit,
+                memory.reader,
+                kill_tree_fn,
+                drain,
+                lambda: _kill_and_reap(proc, kill_tree_fn),
+                unreaped=lambda: proc.returncode is None,
+                observer=memory.observer,
+            )
+        return drain()
     finally:
         release(proc.pid)

@@ -37,6 +37,7 @@ from cs_page_text import (
     shown_over,
     text,
 )
+from cs_presence import DELETED, RETIRED
 from cs_store import Entry
 
 #: The most signatures one burst row lists; the rest are counted, so one row's cost is
@@ -165,15 +166,40 @@ def _source(sources: Sequence[str]) -> list[Markup]:
     return [_span("pill source", text(", ".join(sources)))]
 
 
+_PRESENCE_STATES: Final = (DELETED, RETIRED)
+
+
+def _presence_pills(deleted: int, retired: int, total: int) -> list[Markup]:
+    """Summary pills for a signature's deleted and retired report counts."""
+    pills: list[Markup] = []
+    if deleted > 0:
+        label = (
+            "all deleted" if deleted == total and total > 1 else f"{deleted} deleted"
+        )
+        pills.append(_span("pill deleted", plain(label)))
+    if retired > 0:
+        label = (
+            "all retired" if retired == total and total > 1 else f"{retired} retired"
+        )
+        pills.append(_span("pill retired", plain(label)))
+    return pills
+
+
 def _report(view: ReportView) -> Markup:
-    """One report: time, source, file, termination, any sidecar fields, then frames."""
+    """One report: time, source, presence state, file, termination, sidecar, frames."""
     frames = join(element("li", text(f, FRAME_CAP)) for f in view.frames)
     source = [*_source((view.source,)), _SPACE] if view.source else []
+    state = (
+        [_span(f"pill {view.source_state}", plain(view.source_state)), _SPACE]
+        if view.source_state in _PRESENCE_STATES
+        else []
+    )
     body = join(
         (
             _span("time", text(view.time)),
             _SPACE,
             *source,
+            *state,
             _span("file", text(view.file)),
             _SPACE,
             _span("term", text(view.termination)),
@@ -185,12 +211,13 @@ def _report(view: ReportView) -> Markup:
 
 
 def _headline(view: SignatureView) -> Markup:
-    """A signature's first line: size, source, process, count, entry label, launcher."""
+    """A signature's first line: size, source, process, count, presence, label, launcher."""
     parts = [
         _size(view.size),
         *_source(view.sources),
         _span("proc", text(view.process)),
         _span("pill", plain(plural(view.count, "report"))),
+        *_presence_pills(view.deleted_count, view.retired_count, view.count),
     ]
     if view.entry is not None:
         parts.append(_span("chip label", inline(view.entry.label)))

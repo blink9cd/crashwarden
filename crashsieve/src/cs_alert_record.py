@@ -20,7 +20,9 @@ through `cs_libs.install` first, as crashsieve.py and the suites do.
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -30,6 +32,8 @@ import atomic_write
 
 RECORD_NAME = "alerts.json"
 LOCK_NAME = "alert.lock"
+#: Private locks need POSIX O_NOFOLLOW and ownership; Windows takes a standard byte lock.
+PRIVATE_LOCK = hasattr(os, "O_NOFOLLOW")
 STATE_FILE_MODE = 0o600
 STATE_DIR_MODE = 0o700
 #: Far above any record a run writes (one 12-character ID per signature or burst, and a
@@ -236,6 +240,8 @@ def read_alert_record(state: Path) -> RecordRead:
 
     :raises OSError: the file exists but cannot be read (a permission refused, say).
     """
+    if state.exists() and not state.is_dir():
+        raise NotADirectoryError(errno.ENOTDIR, "not a directory", str(state))
     try:
         data = (state / RECORD_NAME).read_bytes()
     except FileNotFoundError:

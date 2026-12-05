@@ -359,5 +359,42 @@ class NeverOverwriteTest(unittest.TestCase):
         self.assertEqual(self._sums_names(), ["a.ips"])
 
 
+class PortableGuardTest(unittest.TestCase):
+    """Cross-platform checks for guards whose filesystem triggers are POSIX-only."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+
+    def test_sums_line_escapes_backslash_and_newline_and_refuses_controls(self) -> None:
+        digest = "a" * 64
+        self.assertEqual(
+            cs_capture.sums_line(digest, "c\\d.ips"), f"\\{digest}  c\\\\d.ips\n"
+        )
+        self.assertEqual(
+            cs_capture.sums_line(digest, "b.ips\nx"), f"\\{digest}  b.ips\\nx\n"
+        )
+        self.assertIsNone(cs_capture.sums_line(digest, "e\x1b[2J.ips"))
+
+    def test_write_sums_records_unsummable_names(self) -> None:
+        (self.dest / "a.ips").write_bytes(b"x")
+        with mock.patch.object(cs_capture, "sums_line", return_value=None):
+            left_out = cs_capture._write_sums(self.dest)
+        self.assertEqual(left_out, [("a.ips", cs_capture.UNSUMMABLE_NAME)])
+
+    def test_refuse_links_rejects_a_symlinked_target(self) -> None:
+        with (
+            mock.patch.object(Path, "is_symlink", return_value=True),
+            self.assertRaisesRegex(CaptureError, "symbolic link"),
+        ):
+            cs_capture._refuse_links(self.dest)
+
+    def test_read_source_refuses_unsafe_names_without_opening(self) -> None:
+        self.assertEqual(
+            cs_capture._read_source(Path("c\x1b[2J.ips")), cs_capture.UNSAFE_NAME
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

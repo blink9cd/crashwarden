@@ -7,8 +7,10 @@ real status; launchd's answer is stubbed.
 
 from __future__ import annotations
 
-import os
+import contextlib
+import io
 import stat
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -70,22 +72,47 @@ class PageModeTest(CliCase):
 
     def test_the_constants(self) -> None:
         self.assertEqual(cs_page_modes.PAGE, "page")
-        self.assertEqual(cs_page_modes.ICON, "icon")
-        self.assertEqual(cs_page_modes.MODES, ("page", "icon"))
-        self.assertIn("page", cs_page_modes.HANDLERS)
-        self.assertIn("icon", cs_page_modes.HANDLERS)
+        self.assertEqual(cs_page_modes.MODES, ("page",))
+        self.assertEqual(set(cs_page_modes.HANDLERS), {"page"})
+
+    def favicon_at(self, path: Path) -> None:
+        """Point the favicon at `path` for this test, with the cached read cleared."""
+        cs_page_mark.favicon_href.cache_clear()
+        self.addCleanup(cs_page_mark.favicon_href.cache_clear)
+        patcher = mock.patch.object(cs_page_mark, "FAVICON_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_refused_for_the_favicon(self, path: Path) -> None:
+        """page exits 2, names the favicon file on stderr, and writes no page."""
+        self.assertEqual(self.page(), 2)
+        err = self.err.getvalue()
+        self.assertTrue(str(path) in err or repr(str(path)) in err, err)
+        self.assertFalse((self.state / "sweep.html").exists())
+
+    def test_a_missing_favicon_file_exits_2(self) -> None:
+        missing = self.root / "absent" / "app-icon-small.svg"
+        self.favicon_at(missing)
+        self.assert_refused_for_the_favicon(missing)
+
+    def test_a_favicon_file_that_is_not_utf8_exits_2(self) -> None:
+        latin = self.root / "app-icon-small.svg"
+        latin.write_bytes(b"<svg>\xff\xfe</svg>")
+        self.favicon_at(latin)
+        self.assert_refused_for_the_favicon(latin)
 
     def test_page_writes_the_default_page_privately(self) -> None:
         self.assertEqual(self.page(), 0, self.err.getvalue())
         path = self.state / "sweep.html"
         self.assertTrue(path.read_text("utf-8").startswith(PAGE_OPENING))
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
         self.assertIn(f"page written: {path}", self.out.getvalue())
         waiting = self.state / "waiting.json"
         self.assertTrue(waiting.read_text("ascii").startswith(WAITING_OPENING))
-        self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
         self.assertIn(f"waiting list written: {waiting}", self.out.getvalue())
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
 
     def test_page_reads_a_named_store(self) -> None:
         self.write_store((self.first,))
@@ -114,12 +141,13 @@ class PageModeTest(CliCase):
         target.parent.mkdir()
         self.assertEqual(self.page("--to", str(target)), 0, self.err.getvalue())
         self.assertTrue(target.read_text("utf-8").startswith(PAGE_OPENING))
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         self.assertIn(f"page written: {target}", self.out.getvalue())
         waiting = target.parent / "waiting.json"
         self.assertTrue(waiting.read_text("ascii").startswith(WAITING_OPENING))
-        self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
         self.assertIn(f"waiting list written: {waiting}", self.out.getvalue())
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
         self.assertFalse((self.state / "sweep.html").exists())
         self.assertFalse((self.state / "waiting.json").exists())
 
@@ -237,52 +265,27 @@ class PageModeTest(CliCase):
         self.assertEqual(self.page("--to", str(target)), 0, self.err.getvalue())
         target.chmod(0o644)
         self.assertEqual(self.page("--to", str(target)), 0, self.err.getvalue())
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         self.assertTrue(target.read_text("utf-8").startswith(PAGE_OPENING))
 
 
-class IconModeTest(CliCase):
-    """--mode icon: the tile, written to --out in one step."""
+class IconModeGoneTest(CliCase):
+    """--mode icon and --out are gone: the app's icon drawings live in menubar/icon/ now."""
 
-    def icon(self, *extra: str) -> int:
-        """Run icon with the given extra arguments."""
-        return self.main("--mode", "icon", *extra)
+    def test_icon_is_not_a_mode(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as stopped:
+                self.main("--mode", "icon")
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("invalid choice: 'icon'", stderr.getvalue())
 
-    def test_icon_writes_the_tile(self) -> None:
-        out = self.root / "t.svg"
-        self.assertEqual(self.icon("--out", str(out)), 0, self.err.getvalue())
-        self.assertEqual(out.read_text("utf-8"), cs_page_mark.tile_svg())
-        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o644)
-        self.assertIn(f"icon written: {out}", self.out.getvalue())
-
-    def test_icon_replaces_an_earlier_file(self) -> None:
-        out = self.root / "t.svg"
-        out.write_bytes(b"old")
-        self.assertEqual(self.icon("--out", str(out)), 0, self.err.getvalue())
-        self.assertEqual(out.read_text("utf-8"), cs_page_mark.tile_svg())
-
-    def test_icon_writes_through_a_staging_file_and_a_rename(self) -> None:
-        out = self.root / "t.svg"
-        with mock.patch("os.replace", wraps=os.replace) as replace_call:
-            self.assertEqual(self.icon("--out", str(out)), 0, self.err.getvalue())
-        replace_call.assert_called_once()
-        staging, target = replace_call.call_args.args
-        self.assertEqual(Path(target), out)
-        self.assertEqual(Path(staging).parent, out.parent)
-        self.assertNotEqual(Path(staging), out)
-
-    def test_an_out_in_a_missing_folder_exits_2(self) -> None:
-        out = self.root / "absent" / "t.svg"
-        self.assertEqual(self.icon("--out", str(out)), 2)
-        self.assertEqual(
-            self.err.getvalue(),
-            f"crashsieve: --out's folder {out.parent} does not exist; create it first\n",
-        )
-        self.assertFalse(out.parent.exists())
-
-    def test_icon_without_out_exits_2(self) -> None:
-        self.assertEqual(self.icon(), 2)
-        self.assertIn("icon needs --out", self.err.getvalue())
+    def test_out_is_not_an_option(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as stopped:
+                self.main("--mode", "page", "--out", str(self.root / "t.svg"))
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("unrecognized arguments: --out", stderr.getvalue())
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite is run by unittest discovery

@@ -1,7 +1,9 @@
 import Foundation
+import MenubarKitCore
 
 /// Every word the menu and the bar use, in one place, so a change of wording edits this
-/// file alone.
+/// file alone; the one exception is a status time's words (`yesterday`, the month names),
+/// which the kit's `StatusTime` holds.
 public enum MenuText {
   /// Bytes in a KiB, for the size caps' wording.
   private static let bytesPerKiB = 1024
@@ -11,12 +13,13 @@ public enum MenuText {
   // MARK: Sections
 
   /// The waiting section's header, without a count: whenever the waiting list gives none.
-  public static let waitingHeader = "NEEDS TRIAGE"
+  /// A waiting signature is a finding, so the section is FINDINGS.
+  public static let waitingHeader = "FINDINGS"
   /// The health section's header.
   public static let healthHeader = "HEALTH"
-  /// The status section's header, between NEEDS TRIAGE and HEALTH.
+  /// The status section's header, between FINDINGS and HEALTH.
   public static let statusHeader = "STATUS"
-  /// The waiting section's one row when nothing waits, under the NEEDS TRIAGE header.
+  /// The waiting section's one line when nothing waits, under the FINDINGS header.
   public static let nothingWaiting = "None"
   /// The mark on a waiting row whose lead has grown.
   public static let grew = "grew"
@@ -27,11 +30,6 @@ public enum MenuText {
   /// The waiting section's header with the waiting group's `count`.
   public static func waitingHeader(count: Int) -> String {
     "\(waitingHeader)  (\(count))"
-  }
-
-  /// The row under the listed rows counting the `count` waiting signatures not shown.
-  public static func andMore(_ count: Int) -> String {
-    "+\(count) more"
   }
 
   /// A waiting row's report count, each report one crash.
@@ -55,18 +53,10 @@ public enum MenuText {
   public static let lastChecked = "Last checked"
   /// The status row giving devicepull's newest copy from a device.
   public static let devicesPulled = "Devices pulled"
+  /// The status row giving crashkeep's archived-report pruning summary.
+  public static let saved = "Saved"
   /// A status row's value when the thing has never happened.
   public static let never = "never"
-  /// The day before today, ahead of a status time's clock.
-  public static let yesterday = "yesterday"
-  /// The clock's mark before noon.
-  public static let beforeNoon = "AM"
-  /// The clock's mark from noon on.
-  public static let afterNoon = "PM"
-  /// Each month's short name, January first, so a time's wording needs no locale.
-  public static let monthNames = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-  ]
 
   // MARK: Actions
 
@@ -77,6 +67,8 @@ public enum MenuText {
   public static let checkForCrashes = "Check for new crashes now"
   /// The action quitting the app.
   public static let quit = "Quit"
+  /// The Check row's trailing word while a check runs.
+  public static let checkingTrailing = "Checking…"
   /// Why a kickstart failed: launchctl timed out.
   public static let launchctlTimedOut = "launchctl timed out"
   /// Why a check's device pull failed: it was still running when the wait ran out.
@@ -118,9 +110,11 @@ public enum MenuText {
   /// The action opening the Settings section, which switches agents and devices.
   public static let settings = "Settings"
   /// The Settings section's group of agent switches.
-  public static let agentsHeader = "Agents"
+  public static let agentsHeader = "AGENTS"
   /// The Settings section's group of device switches.
-  public static let devicesHeader = "Devices"
+  public static let devicesHeader = "DEVICES"
+  /// The Settings section's group for the menu-bar app itself.
+  public static let crashwardenHeader = "CRASHWARDEN"
   /// Why a switch failed: its command timed out.
   public static let commandTimedOut = "the command timed out"
 
@@ -130,7 +124,7 @@ public enum MenuText {
     case .crashkeep: "crashkeep"
     case .crashsieve: "crashsieve alerts"
     case .devicepull: "devicepull"
-    case .menubar: "menu bar app"
+    case .menubar: "Start at login"
     }
   }
 
@@ -151,31 +145,11 @@ public enum MenuText {
 
   // MARK: The bar, spoken
 
-  /// The bar's spoken waiting part when nothing waits. Its own words, not the menu row's:
-  /// spoken without the NEEDS TRIAGE header, a bare "none" would not say what there is none of.
-  public static let barNothingWaiting = "all clear"
-  /// The bar's spoken health when no agent lights the dot.
-  public static let barHealthy = "no agent needs a look"
-  /// The bar's spoken health under the orange dot.
-  public static let barAttention = "an agent needs a look"
-  /// The bar's spoken health under the gray dot.
-  public static let barUnknown = "something cannot be judged"
-
-  /// What VoiceOver reads for the bar in `state`: the app, the count, and the health. A
-  /// file that cannot be judged has no count, so under the gray dot the label never claims
-  /// none waiting.
-  public static func barLabel(_ state: BarState) -> String {
-    let health: String
-    switch state.dot {
-    case nil: health = barHealthy
-    case .attention: health = barAttention
-    case .unknown: health = barUnknown
-    }
-    // The count is text (`99+` past the cap), so only a bare 1 takes the singular verb.
-    let count = state.count.map { "\($0) \($0 == "1" ? "needs" : "need") triage" }
-    let parts = [count ?? (state.dot == .unknown ? nil : barNothingWaiting), health]
-    return "\(Layout.displayName): \(parts.compactMap { $0 }.joined(separator: ", "))"
-  }
+  /// The words after the bar's count when VoiceOver reads it: the kit's `BarSpeech` reads
+  /// `Crashwarden: 3 need triage`, and with no count the dot's own words. The count speaks
+  /// for the waiting findings whatever the dot, blue or worse. A file that cannot be judged
+  /// has no count and the gray dot, so the label never claims all clear then.
+  public static let triagePhrase = CountPhrase(singular: "needs triage", plural: "need triage")
 
   /// What VoiceOver reads for a health row's dot.
   public static func lightName(_ light: Light) -> String {

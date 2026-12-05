@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import Testing
 
 @testable import MenubarCore
@@ -129,10 +130,16 @@ final class FakeFileReader: FileReader {
   var files: [String: FileRead] = [:]
   /// Every read, in order.
   private(set) var reads: [Read] = []
+  /// The paths that exist without being read, such as the crash report page.
+  var present: Set<String> = []
 
   func read(_ path: String, limit: Int) -> FileRead {
     reads.append(Read(path: path, limit: limit))
     return files[path] ?? .missing
+  }
+
+  func exists(_ path: String) -> Bool {
+    present.contains(path)
   }
 }
 
@@ -243,11 +250,19 @@ enum Sample {
   }
 
   /// A board where every tool answered at exit 0, healthy but for each tool in `off`, which
-  /// answered verdict "off", and devicepull's answer carrying `devicepullRows` as its rows.
-  static func board(off: Set<Tool> = [], devicepullRows: [[String]] = []) -> HealthBoard {
+  /// answered verdict "off", devicepull's answer carrying `devicepullRows`, and crashkeep's
+  /// answer carrying `crashkeepRows` when non-empty.
+  static func board(
+    off: Set<Tool> = [], devicepullRows: [[String]] = [], crashkeepRows: [[String]] = []
+  ) -> HealthBoard {
     var board = HealthBoard()
     for tool in Tool.allCases {
-      let rows = tool == .devicepull ? devicepullRows : [["archived", "12"]]
+      let rows: [[String]] =
+        switch tool {
+        case .devicepull: devicepullRows
+        case .crashkeep: crashkeepRows.isEmpty ? [["archived", "12"]] : crashkeepRows
+        case .crashsieve: [["archived", "12"]]
+        }
       let answer = status(
         tool.rawValue, exit: 0, verdict: off.contains(tool) ? "off" : nil, rows: rows)
       board.record(HealthJudge.row(for: tool, outcome: .exited(code: 0, output: answer)))
@@ -291,10 +306,18 @@ extension MenuModel {
   /// The menu as `build` makes it, its times read at `Sample.now` on `Sample.calendar`, so
   /// a suite that checks no time need not pass them.
   static func build(
-    version: String, waiting: WaitingRead, board: HealthBoard, settings: MenubarSettings
+    version: String, waiting: WaitingRead, board: HealthBoard, settings: MenubarSettings,
+    loginOn: Bool = true
   ) -> MenuModel {
     build(
-      version: version, waiting: waiting, board: board, settings: settings,
+      version: version, waiting: waiting, board: board, settings: settings, loginOn: loginOn,
       at: WallTime(now: Sample.now, calendar: Sample.calendar))
+  }
+}
+
+extension CommandOutcome {
+  /// An exit with no stderr tail, the shape every test before the kit was written in.
+  static func exited(code: Int32, output: Data) -> CommandOutcome {
+    .exited(code: code, output: output, errorTail: "")
   }
 }

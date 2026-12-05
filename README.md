@@ -35,6 +35,9 @@ exit code.
   Tools, which builds the app and runs its Swift tests. Its `install`, and
   `build --sign`, also need `codesign`, which is part of macOS itself, and a codesign
   identity (*The signing identity*, below).
+- For menubar's `build` and `install`, Inkscape 1.x, which renders Crashwarden.app's
+  icon, found through the `INKSCAPE` variable, then `PATH`, then the standard app bundle;
+  `sips` and `iconutil` are part of macOS.
 - git, for menubar's `install` and `build --sign`. Both ask git whether the signing file
   sits inside a git checkout, and refuse one (*The signing identity*, below); `install`
   also asks whether its own folder is a linked git worktree, and refuses one. A copy that
@@ -84,11 +87,11 @@ for `bounded_run`'s tests. Each has its reference beside it, for example
 `cw_launcher` decides how crashkeep's, crashsieve's, and devicepull's agents are started; a
 published copy always installs the direct form, in which the interpreter that ran install
 runs the script ([cw_launcher/cw_launcher.md](cw_launcher/cw_launcher.md)). `cw_status`,
-also beside the commands, is the shared status JSON that crashkeep, crashsieve,
-devicepull, and menubar print with `--mode status --format json`
-([cw_status/cw_status.md](cw_status/cw_status.md)). That JSON, crashsieve's
-`waiting.json`, and devicepull's `--mode set-device` are what the menu-bar app reads and
-runs, and any other client program may use them the same way.
+also beside the commands, is the shared status JSON that crashkeep, crashsieve, and
+devicepull print with `--mode status --format json`, and menubar prints in the same shape
+through `menubar_kit` ([cw_status/cw_status.md](cw_status/cw_status.md)). That JSON,
+crashsieve's `waiting.json`, and devicepull's `--mode set-device` are what the menu-bar app
+reads and runs, and any other client program may use them the same way.
 
 menubar builds its app with `signed_app`, which holds the steps to bundle, sign, verify,
 and install an app, and ships whole so the build runs here as it does at its source.
@@ -98,9 +101,15 @@ coverage bar (*Tests*, below). With it come the libraries its modules import:
 `pyproject_config`, which reads its settings from `pyproject.toml`; `venv_prune`, which
 tells a virtual environment's folder apart from source; and `nested_checkout`, which
 finds the top of another git checkout. `tool_subdirs` ships because `pyproject_config`'s
-suite imports it. `inkscape_locate` ships because `signed_app`'s icon step imports it;
-Crashwarden.app has no icon file, so menubar never runs Inkscape. Each has its reference
+suite imports it. `inkscape_locate` ships because `signed_app`'s icon step imports it,
+and menubar's build runs Inkscape to render Crashwarden.app's icon. Each has its reference
 beside it, for example [signed_app/signed_app.md](signed_app/signed_app.md).
+
+menubar runs its build, install, status, and switch steps through `menubar_kit`, a small
+kit for a menu-bar app's command line, which ships whole with its tests, its doc, and its
+own Swift package, `menubar_kit/swift`, that the app's package depends on for its process
+runner, file watch, clock, and window fit
+([menubar_kit/menubar_kit.md](menubar_kit/menubar_kit.md)).
 
 ### The signing identity
 
@@ -290,7 +299,7 @@ Each command ships a `samples/` folder of invented inputs, never real reports, w
 commands to run on them from that command's folder and what they must print:
 
 - [crashkeep/samples/README.md](crashkeep/samples/README.md) runs crashkeep over six
-  reports and a four-file sanitizer inbox, keeping six files and skipping four, without
+  reports and a five-file sanitizer inbox, keeping seven files and skipping four, without
   touching the system's report folders or launchd.
 - [devicepull/samples/README.md](devicepull/samples/README.md) flattens an invented nested
   copy of a device's crash logs into a folder, as a run does, without a device, `devicectl`,
@@ -340,21 +349,24 @@ Inkscape (found as `inkscape_locate` finds it: the `INKSCAPE` variable, `PATH`, 
 with them, and Inkscape writes its own folders under `~/Library` as it runs.
 
 `pip install .` leaves `build/` and `crashwarden.egg-info/` beside the sources, and the
-tests and type checks on this page leave `.hypothesis/`, `.mypy_cache/`, and
-`menubar/app/.build/`. Each is safe to delete, and none changes what the test loop above
-or the mypy loop below reports.
+tests and type checks on this page leave `.hypothesis/`, `.mypy_cache/`,
+`menubar/app/.build/`, and `menubar_kit/swift/.build/`. Each is safe to delete, and none
+changes what the test loop above or the mypy loop below reports.
 
 Some comments are markers read by the author's own linters and coverage setup, which do not
 ship here: `# reliability: ignore[...]`, `# pragma: only-on win32` or `posix`,
 `# fuzz-target`, and `# import-alone:`. Nothing in this repository reads them; the
 `# shellcheck source=/dev/null` line in the install steps is one too (*Install*, above).
 `.swiftlint.yml`, at the top, is the same kind of file: the SwiftLint rule set the author's
-Swift linter applies to menubar's app, which no command on this page runs.
+Swift linter applies to menubar's app and the kit's package, which no command on this page
+runs.
 
-menubar's app has its own tests, in Swift, run from its package on macOS:
+menubar's app and the kit each have their own tests, in Swift, run from their packages on
+macOS:
 
 ```bash
 (cd menubar/app && swift test)
+(cd menubar_kit/swift && swift test)
 ```
 
 `swift_gate` runs them with the bar the repository holds them to, 100% region coverage of
@@ -362,6 +374,12 @@ the app's tested core, apart from its live layer and its executable:
 
 ```bash
 python swift_gate/swift_gate.py --path menubar/app
+```
+
+and the kit's package to the same bar, apart from its views and live seams:
+
+```bash
+python swift_gate/swift_gate.py --path menubar_kit/swift
 ```
 
 To type-check, run mypy, which the `test` extra installs, over one top-level folder at a

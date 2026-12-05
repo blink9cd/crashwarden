@@ -78,9 +78,13 @@ _HEALTH_MISSING: Final = (
 )
 #: The capped case's reports per signature, and a byte cap that the full page passes,
 #: so Simulated's dumps, then Ignored's and Ours' details are dropped, while it fits once
-#: those three are gone.
+#: those three are gone. The cap moves by exactly the page's growth whenever the page's
+#: fixed parts change (the burst mark and its favicon added 356 bytes; the family's small
+#: app icon replacing the tile as the favicon added 623 bytes; the pruned-report presence
+#: styles added 211 bytes), so the capped golden keeps
+#: dropping the same three and differs from the others only where they do.
 _CAPPED_REPORTS: Final = 2
-_CAPPED_BYTES: Final = 38659
+_CAPPED_BYTES: Final = 39849
 
 
 def _model(

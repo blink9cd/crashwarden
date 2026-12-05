@@ -1,7 +1,8 @@
 """crashsieve's alert text, and the macOS notification that carries it.
 
 A notification holds process names, exception types and signature or burst IDs, the same
-fields the committed store holds, and never a file path, which names the home folder.
+fields the committed store holds, and, for a new signature that may match a sourcewarden
+lead, that lead's function name; never a file path, which names the home folder.
 Report fields are untrusted, so each is spelled safe before use, and only the findings part
 of a message is bounded, so the command to look always fits.
 
@@ -33,6 +34,8 @@ FOLD_SHOWN = 3
 #: The most characters a message holds; Notification Center cuts a banner short anyway.
 MESSAGE_LIMIT = 240
 ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+#: The most characters of a sourcewarden lead's function name a finding's text shows.
+SOURCEWARDEN_LEAD_SHOWN = 60
 #: Said first when the record was missing or refused, so a burst of old findings is explained.
 FRESH_NOTE = "New alert record: everything new is listed once."
 OSASCRIPT = "/usr/bin/osascript"
@@ -57,7 +60,9 @@ class Finding:
     `key` is the signature ID (`NEW`, `LEAD`) or the burst ID (`BURST`); `count` is the
     reports of a new signature or a lead, or the signatures of a burst. `bucket` names a
     new signature's headline bucket other than `wild`, so its text says which (`fuzz`);
-    it is empty otherwise, and with no bucket rules always.
+    it is empty otherwise, and with no bucket rules always. `sourcewarden_lead` is the
+    function of a sourcewarden lead a new signature may match (`cs_leads`), empty when
+    none does or no leads file is configured.
     """
 
     kind: str
@@ -66,6 +71,7 @@ class Finding:
     exception: str
     count: int
     bucket: str = ""
+    sourcewarden_lead: str = ""
 
 
 def safe_text(text: str) -> str:
@@ -78,8 +84,19 @@ def safe_text(text: str) -> str:
     return stdio_utf8.spell_unsafe(stdio_utf8.printable(text))
 
 
+def _sourcewarden_phrase(finding: Finding) -> str:
+    """`, may match sourcewarden lead <function>`, shortened; empty with no such lead."""
+    if not finding.sourcewarden_lead:
+        return ""
+    function = bounded(safe_text(finding.sourcewarden_lead), SOURCEWARDEN_LEAD_SHOWN)
+    return f", may match sourcewarden lead {function}"
+
+
 def finding_text(finding: Finding) -> str:
-    """One finding as a short phrase: what it is, the process, the exception and the ID."""
+    """One finding as a short phrase: what it is, the process, the exception and the ID.
+
+    A new signature that may match a sourcewarden lead ends with that lead's function.
+    """
     process, exception = safe_text(finding.process), safe_text(finding.exception)
     if finding.kind == BURST:
         return (
@@ -93,8 +110,11 @@ def finding_text(finding: Finding) -> str:
         )
     if finding.bucket:
         bucket = safe_text(finding.bucket)
-        return f"new {bucket} crash: {process} {exception} ({finding.key})"
-    return f"new: {process} {exception} ({finding.key})"
+        return (
+            f"new {bucket} crash: {process} {exception} ({finding.key})"
+            + _sourcewarden_phrase(finding)
+        )
+    return f"new: {process} {exception} ({finding.key})" + _sourcewarden_phrase(finding)
 
 
 def look_command(findings: Sequence[Finding]) -> str:

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crashwarden"
-version = "0.3.0"
+version = "0.4.0"
 description = "Keep, triage, and scrub macOS crash reports."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -111,13 +111,18 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/nested_checkout",
   # The subdirectory conventions pyproject_config's suite imports.
   "$MYPY_CONFIG_FILE_DIR/tool_subdirs",
+  # menubar_kit's front module, which menubar's mb_libs puts on sys.path, the src/ it puts
+  # there in turn, and its tests/, whose shared fixtures menubar's fixtures import.
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
 ]
 
-# menubar's Swift package is gated by swift_gate, which ships here: run
-# python swift_gate/swift_gate.py --path menubar/app on macOS. It reads this table from
-# the nearest pyproject.toml.
+# menubar's Swift package and the kit's are gated by swift_gate, which ships here: run
+# python swift_gate/swift_gate.py --path menubar/app and --path menubar_kit/swift on macOS.
+# It reads this table from the nearest pyproject.toml.
 [tool.swift_gate]
-# The one macOS deployment floor the package declares, exactly.
+# The one macOS deployment floor both packages declare, exactly.
 macos_floor = "14"
 # The real-host seams: the app's live layer (processes, the file watch, and SwiftUI and
 # AppKit) and its executable. They hold no logic a test could reach, and MenubarLiveTests
@@ -126,4 +131,8 @@ macos_floor = "14"
 exclude = [
   "menubar/app/Sources/MenubarLive",
   "menubar/app/Sources/crashwarden-menubar",
+  # The kit's views: its SwiftUI rows, mark drawing, and menu actions, and its process,
+  # file-watch, clock, and window seams. They hold no logic a test could reach, and its
+  # MenubarKitViewsSmokeTests prove the live seams instead.
+  "menubar_kit/swift/Sources/MenubarKitViews",
 ]

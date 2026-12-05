@@ -159,6 +159,25 @@ class SieveConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "`buckets` must be a non-empty"):
             self.parse('buckets = ""\n')
 
+    def test_leads_resolves_like_the_other_paths(self) -> None:
+        got = self.parse('leads = "leads.json"\nbuckets = "~/b.toml"\n')
+        self.assertEqual(got.leads, self.folder / "leads.json")
+        self.assertEqual(got.buckets, HOME / "b.toml")
+        self.assertEqual(self.parse('leads = "~/l.json"\n').leads, HOME / "l.json")
+
+    def test_an_absent_leads_key_is_none(self) -> None:
+        self.assertIsNone(self.parse('store = "s.toml"\n').leads)
+        missing = cs_config.load_sieve_config(self.path, home=HOME, required=False)
+        self.assertIsNone(missing.leads)
+
+    def test_a_bad_leads_value_is_refused(self) -> None:
+        for text in ('leads = ""\n', "leads = 1\n", 'leads = "a\\u0000"\n'):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(ConfigError, "`leads`"),
+            ):
+                self.parse(text)
+
     @given(st.text(max_size=200))
     def test_fuzz_parse_sieve_config(self, text: str) -> None:
         try:

@@ -196,6 +196,32 @@ class DefaultBaseTests(test_cli._CliCase):
         self.assertEqual(caught.exception.action, "secure")
 
 
+class PortableScratchTests(unittest.TestCase):
+    """Platform-independent error wrapping in scratch_for, canonical_base, and prepare_scratch."""
+
+    def test_prepare_scratch_rejects_a_non_child(self) -> None:
+        base = Path("base")
+        with self.assertRaises(ValueError):
+            swgate_scratch.prepare_scratch(Path("other") / "pkg", base)
+
+    def test_scratch_for_wraps_resolve_errors(self) -> None:
+        for exc in (OSError("boom"), RuntimeError("loop")):
+            with (
+                self.subTest(exc=type(exc).__name__),
+                mock.patch.object(Path, "resolve", side_effect=exc),
+                self.assertRaises(swgate_scratch.ScratchError) as caught,
+            ):
+                swgate_scratch.scratch_for(Path("pkg"), Path("base"))
+            self.assertEqual(caught.exception.action, "create")
+
+    def test_canonical_base_keeps_absolute_path_when_resolve_fails(self) -> None:
+        base = Path("rel") / "swift_gate"
+        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("loop")):
+            got = swgate_scratch.canonical_base(base)
+        self.assertEqual(got.name, "swift_gate")
+        self.assertTrue(got.is_absolute())
+
+
 class HelpTests(unittest.TestCase):
     """--help says what a given base must be."""
 

@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import MenubarCore
+import MenubarKitCore
 import Testing
 
 @testable import MenubarLive
@@ -16,7 +17,7 @@ private final class SilentRunner: CommandRunner {
 @MainActor
 @Test func eachChangeTheStateReportsIsPublished() {
   let state = SettingsSwitchState(
-    settings: nil, runner: SilentRunner(), refresh: { _, _ in }, quit: {})
+    settings: nil, runner: SilentRunner(), refresh: { _, _ in }, refreshLogin: { _ in }, quit: {})
   let switches = SettingsSwitches(state: state)
   var publishes = 0
   let watch = switches.objectWillChange.sink { _ in publishes += 1 }

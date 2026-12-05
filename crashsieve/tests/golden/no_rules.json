@@ -28,7 +28,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": "101"
+      "pid": "101",
+      "reason": ""
     },
     {
       "file": "<root>/2021-03/b.ips",
@@ -58,7 +59,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": "102"
+      "pid": "102",
+      "reason": ""
     },
     {
       "file": "<root>/2021-03/c.ips",
@@ -84,7 +86,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": "202"
+      "pid": "202",
+      "reason": ""
     },
     {
       "file": "<root>/2021-03/d.ips",
@@ -110,7 +113,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": "303"
+      "pid": "303",
+      "reason": ""
     },
     {
       "file": "<root>/2021-03/e.ips",
@@ -136,7 +140,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": "404"
+      "pid": "404",
+      "reason": ""
     }
   ],
   "signatures": [
@@ -245,7 +250,8 @@
       "producer": "",
       "target": "",
       "link": "",
-      "pid": ""
+      "pid": "",
+      "reason": ""
     }
   ]
 }

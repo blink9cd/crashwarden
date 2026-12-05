@@ -383,6 +383,7 @@ def _report_block(row: Row) -> list[str]:
         ("target", row.target),
         ("link", row.link),
     ]
+    pairs.append(("reason", row.reason))
     pairs.extend(("abort", line) for line in row.abort)
     pairs.extend((f"frame {i}", frame) for i, frame in enumerate(row.frames))
     return [
@@ -390,26 +391,29 @@ def _report_block(row: Row) -> list[str]:
     ]
 
 
-def _detail(header: str, rows: Sequence[Row]) -> str:
-    """`header`, then a blank line and a block per report, every line made safe to print."""
-    lines = [header]
+def _detail(header: str, rows: Sequence[Row], notes: Sequence[str] = ()) -> str:
+    """`header` and `notes`, then a blank line and a block per report, every line safe."""
+    lines = [header, *notes]
     for row in rows:
         lines.append("")
         lines.extend(_report_block(row))
     return "".join(_shown(line) + "\n" for line in lines)
 
 
-def render_signature_detail(signature: str, rows: Sequence[Row], store: Store) -> str:
+def render_signature_detail(
+    signature: str, rows: Sequence[Row], store: Store, notes: Sequence[str] = ()
+) -> str:
     """One signature in full: its ID, process, count and store status, then each report.
 
-    `rows` are the signature's own rows, at least one.
+    `rows` are the signature's own rows, at least one. `notes` follow the header line, one
+    each (the sourcewarden leads it may match, `cs_leads.confirm_lines`).
     """
     entry = store.lookup(signature)
     status = "NEW" if entry is None else f"KNOWN {entry.slug} ({entry.verdict})"
     header = (
         f"SIGNATURE  {signature}  {rows[0].process}  {len(rows)} report(s)  {status}"
     )
-    return _detail(header, rows)
+    return _detail(header, rows, notes)
 
 
 def render_burst_detail(burst: Burst, rows: Sequence[Row]) -> str:

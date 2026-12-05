@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import Testing
 
 @testable import MenubarCore
@@ -50,33 +51,37 @@ func anOffVerdictAtAnotherExitCannotBeJudged(code: Int32) {
 
 // MARK: Agent switches
 
-@Test func agentSwitchesReadTheirVerdicts() {
+@Test func agentSwitchesReadTheirVerdictsAndLoginReadsLaunchd() {
   let board = Sample.board(off: [.crashkeep])
-  let section = SettingsSection.build(board: board, settings: Sample.settings(menubar: true))
+  let section = SettingsSection.build(
+    board: board, settings: Sample.settings(menubar: true), loginOn: true)
   #expect(
     section.agents.map(\.id) == [
-      .agent(.crashkeep), .agent(.crashsieve),
-      .agent(.devicepull), .agent(.menubar),
+      .agent(.crashkeep), .agent(.crashsieve), .agent(.devicepull),
     ])
   #expect(section.agents.first { $0.id == .agent(.crashkeep) }?.isOn == false)
   #expect(section.agents.first { $0.id == .agent(.crashsieve) }?.isOn == true)
-  #expect(section.agents.first { $0.id == .agent(.menubar) }?.isOn == true)
+  #expect(section.login == SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: true))
+  let offSection = SettingsSection.build(
+    board: board, settings: Sample.settings(menubar: true), loginOn: false)
+  #expect(offSection.login == SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: false))
 }
 
 @Test func eachAgentSwitchHasItsTitle() {
   let section = SettingsSection.build(
     board: Sample.board(), settings: Sample.settings(menubar: true))
+  #expect(section.agents.map(\.title) == ["crashkeep", "crashsieve alerts", "devicepull"])
+  #expect(section.login?.title == "Start at login")
   #expect(
-    section.agents.map(\.title) == [
-      "crashkeep", "crashsieve alerts", "devicepull", "menu bar app",
+    AgentSwitch.allCases.map(MenuText.switchName) == [
+      "crashkeep", "crashsieve alerts", "devicepull", "Start at login",
     ])
-  #expect(AgentSwitch.allCases.map(MenuText.switchName) == section.agents.map(\.title))
 }
 
 @Test func theMenubarSwitchHidesWithoutItsSettingsKey() {
   let section = SettingsSection.build(
     board: Sample.board(), settings: Sample.settings(menubar: false))
-  #expect(!section.agents.contains { $0.id == .agent(.menubar) })
+  #expect(section.login == nil)
 }
 
 @Test func anAgentNotYetAnsweredIsLeftOut() {
@@ -211,8 +216,15 @@ func aMalformedDeviceValueDropsTheDevice(value: String) {
 @Test func theMenubarAndDeviceTogglesUseTheirOwnScripts() {
   let settings = Sample.settings(menubar: true)
   #expect(
-    SettingsCommands.toggle(.agent(.menubar), to: false, settings: settings)?.arguments
-      == ["/opt/sample/menubar.py", "--mode", "disable"])
+    SettingsCommands.toggle(.agent(.menubar), to: false, settings: settings)
+      == LoginToggle.command(
+        python: settings.python, menubar: "/opt/sample/menubar.py", turnOn: false,
+        timeoutSeconds: SettingsCommands.timeoutSeconds))
+  #expect(
+    SettingsCommands.toggle(.agent(.menubar), to: true, settings: settings)
+      == LoginToggle.command(
+        python: settings.python, menubar: "/opt/sample/menubar.py", turnOn: true,
+        timeoutSeconds: SettingsCommands.timeoutSeconds))
   #expect(
     SettingsCommands.toggle(.device(id: "BBBB5678"), to: false, settings: settings)?.arguments
       == [
@@ -266,8 +278,9 @@ func aFailedToggleWithoutAnOutputLineSaysItsExitCode(output: Data) {
 @Test func theSettingsActionSitsBeforeQuit() {
   #expect(MenuAction.allCases == [.openSweepPage, .check, .settings, .quit])
   #expect(MenuAction.settings.title == "Settings")
-  #expect(MenuText.agentsHeader == "Agents")
-  #expect(MenuText.devicesHeader == "Devices")
+  #expect(MenuText.agentsHeader == "AGENTS")
+  #expect(MenuText.devicesHeader == "DEVICES")
+  #expect(MenuText.crashwardenHeader == "CRASHWARDEN")
 }
 
 @Test func theMenuCarriesTheSettingsSection() {
@@ -275,14 +288,18 @@ func aFailedToggleWithoutAnOutputLineSaysItsExitCode(output: Data) {
     off: [.crashsieve], devicepullRows: [["device AAAA1234", "on devicectl"]])
   let settings = Sample.settings(menubar: true)
   let menu = MenuModel.build(
-    version: "0.1.0", waiting: .unjudged("x"), board: board, settings: settings)
-  #expect(menu.settings == SettingsSection.build(board: board, settings: settings))
+    version: "0.1.0", waiting: .unjudged("x"), board: board, settings: settings, loginOn: false)
+  #expect(
+    menu.settings == SettingsSection.build(board: board, settings: settings, loginOn: false))
   #expect(menu.settings.devices.count == 1)
+  #expect(menu.settings.login?.isOn == false)
 }
 
-@Test func anUnconfiguredMenuHasNoSwitches() {
-  let menu = MenuModel.unconfigured(.missing, version: "0.1.0")
-  #expect(menu.settings == SettingsSection.empty)
-  #expect(SettingsSection.empty.agents.isEmpty)
-  #expect(SettingsSection.empty.devices.isEmpty)
+@Test func anUnconfiguredMenuCarriesOnlyTheLoginSwitch() {
+  let menu = MenuModel.unconfigured(.missing, version: "0.1.0", loginOn: false)
+  #expect(menu.settings == SettingsSection.unconfigured(loginOn: false))
+  #expect(menu.settings.agents.isEmpty)
+  #expect(menu.settings.devices.isEmpty)
+  #expect(
+    menu.settings.login == SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: false))
 }

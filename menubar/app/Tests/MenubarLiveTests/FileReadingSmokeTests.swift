@@ -97,3 +97,12 @@ private struct Scratch: ~Copyable {
   #expect(
     LocalFileReader(ownedOnly: true).read(path, limit: 64) == .failed(MenuText.writableByOthers))
 }
+
+@MainActor
+@Test func aFileExistsOnceWrittenAndNotBefore() throws {
+  let scratch = try Scratch()
+  let absent = try scratch.path("sweep.html")
+  #expect(!LocalFileReader().exists(absent))
+  let written = try scratch.path("sweep.html", data: Data("<html></html>".utf8))
+  #expect(LocalFileReader().exists(written))
+}

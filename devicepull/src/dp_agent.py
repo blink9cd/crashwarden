@@ -20,6 +20,7 @@ import plistlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import dp_config
 import dp_libs
@@ -31,6 +32,9 @@ import os_schedule_gen  # noqa: E402 - as above
 from launchd_agent import AgentState, Launchctl  # noqa: E402 - as above
 
 LABEL = "local.devicepull"
+#: The app this agent belongs to: System Settings' Login Items lists the agent under its
+#: row. Restated from that app's layout.json, which a test pins.
+APP_BUNDLE_ID: Final = "local.crashwarden.menubar"
 #: The agent's stdout and stderr, in the state folder.
 LOG_NAME = "agent.log"
 #: Code points below this are C0 control characters, refused with DEL in any plist path.
@@ -126,6 +130,7 @@ def render_plist(spec: AgentSpec) -> bytes:
         "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
         "StandardOutPath": log,
         "StandardErrorPath": log,
+        **launchd_agent.associated_entry((APP_BUNDLE_ID,)),
     }
     if spec.scratch:
         plist["EnvironmentVariables"] = dict(spec.scratch)

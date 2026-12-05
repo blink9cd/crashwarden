@@ -1,4 +1,4 @@
-# Sanitizer report test vectors, rule version 2
+# Sanitizer report test vectors, rule version 3
 
 The test vectors for [`../../sanitizer-reports.md`](../../sanitizer-reports.md). Every
 implementation of that rule must give each case below the result its row states. Every
@@ -52,6 +52,11 @@ ASCII. Decode it as JSON to get the strings.
 | `trailing-space` | no | `"trailing-space"` | `"heap-buffer-overflow"` | `["read_cell", "libtrail.1.dylib", "main"]` | `df81a02f6113` | Spaces and tabs at the end of frame lines, trimmed before the source location and module are removed |
 | `unicode-space` | no | `"unicode-space"` | `"global-buffer-overflow"` | `["scan_nbsp\u00a0", "next\u0085line", "sep\u2028para"]` | `672b1d4aa583` | U+00A0, U+0085 and U+2028 in frame lines: none is whitespace, none ends a line, and none is trimmed |
 | `empty-module` | no | `"empty-module"` | `"heap-buffer-overflow"` | `["poke_byte", "(+0x3e20)", "main"]` | `0776fb177271` | An empty module `(+0x3e20)` is not a module, so it stays as the frame |
+| `assert-macos` | no | `"assert-macos"` | `"deadly"` | `["vorb_seek", "vorb_seek_to_pcm", "decode_seek"]` | `598ec3e84437` | A macOS `assert()` abort under libFuzzer: the runtime frames, `_sigtramp`, `pthread_kill`, and two unsymbolized `libsystem_c.dylib` frames (abort and `__assert_rtn`) dropped, so the asserting function is signed first |
+| `assert-glibc` | no | `"assert-glibc"` | `"deadly"` | `["next_token", "parse_expr", "LLVMFuzzerTestOneInput"]` | `fe5449a0a82b` | A glibc `assert()` abort: an unsymbolized `libc.so.6` frame, `__GI_raise`, `__GI_abort`, `__assert_fail_base`, and `__assert_fail` dropped after the runtime frames |
+| `assert-glibc-234` | no | `"assert-glibc-234"` | `"deadly"` | `["read_field", "parse_record", "LLVMFuzzerTestOneInput"]` | `bd46fc3b487a` | A glibc 2.34 or later `assert()` abort: `__pthread_kill_implementation`, `__pthread_kill_internal`, and `__GI___pthread_kill` above `__GI_raise`, all dropped |
+| `abort-below` | no | `"abort-below"` | `"heap-buffer-overflow"` | `["copy_tail", "abort", "libsystem_c.dylib"]` | `6249f7c5f0e4` | Abort frames below the first kept frame are kept, as runtime frames are |
+| `abort-near-miss` | no | `"abort-near-miss"` | `"heap-use-after-free"` | `["abortTransaction", "commit_log", "main"]` | `b764b7721efb` | `abortTransaction` on top is not an abort frame: the names match exactly, never as a prefix |
 | `line-at-cap` | no | `"line-at-cap"` | `"heap-buffer-overflow"` | `["read_chunk_length", "parse_chunks"]` | `a220bf7e9fcb` | A line of 4,096 bytes (2,048 two-byte characters) before the start: accepted |
 | `line-count-at-cap` | no | `"line-count-at-cap"` | `"heap-buffer-overflow"` | `["read_chunk_length", "parse_chunks", "decode_image"]` | `341149dc9b93` | A report of 65,536 lines, empty program-output lines before the start: accepted |
 | `frames-at-cap` | no | `"frames-at-cap"` | `"stack-overflow"` | `["walk_leaf", "walk_node", "walk_node"]` | `0d8b900c8333` | A stack of 256 frame lines: accepted |
@@ -108,6 +113,11 @@ frame-00 ["frame-00", "stack-buffer-overflow", "", "scan_word", "split_words"]
 trailing-space ["trailing-space", "heap-buffer-overflow", "", "read_cell", "libtrail.1.dylib", "main"]
 unicode-space ["unicode-space", "global-buffer-overflow", "", "scan_nbsp\u00a0", "next\u0085line", "sep\u2028para"]
 empty-module ["empty-module", "heap-buffer-overflow", "", "poke_byte", "(+0x3e20)", "main"]
+assert-macos ["assert-macos", "deadly", "", "vorb_seek", "vorb_seek_to_pcm", "decode_seek"]
+assert-glibc ["assert-glibc", "deadly", "", "next_token", "parse_expr", "LLVMFuzzerTestOneInput"]
+assert-glibc-234 ["assert-glibc-234", "deadly", "", "read_field", "parse_record", "LLVMFuzzerTestOneInput"]
+abort-below ["abort-below", "heap-buffer-overflow", "", "copy_tail", "abort", "libsystem_c.dylib"]
+abort-near-miss ["abort-near-miss", "heap-use-after-free", "", "abortTransaction", "commit_log", "main"]
 line-at-cap ["line-at-cap", "heap-buffer-overflow", "", "read_chunk_length", "parse_chunks"]
 line-count-at-cap ["line-count-at-cap", "heap-buffer-overflow", "", "read_chunk_length", "parse_chunks", "decode_image"]
 frames-at-cap ["frames-at-cap", "stack-overflow", "", "walk_leaf", "walk_node", "walk_node"]

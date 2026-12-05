@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 # DailySchedule lives in this tool's private src/, re-exported so every consumer still
 # imports os_schedule_gen alone.
@@ -74,7 +74,7 @@ from sched_hosts import (  # noqa: F401 - re-exported
     select_backend,
     systemd_unit_dir,
 )
-from sched_weekly import DAYS, WeeklySchedule, parse_schedule  # noqa: F401 - re-exported
+from sched_weekly import DAYS, WeeklySchedule, launchd_interval, parse_schedule  # noqa: F401 - re-exported
 
 # The general Task Scheduler renderer and its triggers live in src/ as well;
 # build_task_xml below is one call to it.
@@ -89,8 +89,11 @@ from sched_task_xml import (  # noqa: F401 - re-exported
 )
 
 # Each format's escape, and the one systemd value no escape can save, live there too.
-from sched_escape import (
+from sched_escape import (  # noqa: F401 - re-exported
+    ASSOCIATED_KEY,
+    NO_APPS,
     NO_ENVIRONMENT,
+    associated_entry,
     command_words,
     cron_quote,
     cron_word,
@@ -315,6 +318,7 @@ def build_launchd_plist(
     working_directory: Optional[str] = None,
     log_paths: "tuple[str, str] | None" = None,
     environment: "Mapping[str, str]" = NO_ENVIRONMENT,
+    apps: "Sequence[str]" = NO_APPS,
 ) -> bytes:
     """The user LaunchAgent plist, as the bytes to write.
 
@@ -348,33 +352,29 @@ def build_launchd_plist(
     *script* None drops that word and the directory derived from it; an explicit
     *working_directory* replaces that directory. *log_paths* (stdout, stderr) replaces
     the two log paths derived from *state_dir*, and with neither given both keys are
-    left out, so launchd discards the job's output. *environment* adds variables beside
-    PATH. A bad *label*, or an *environment* naming PATH, raises ValueError.
+    left out, so launchd discards the job's output. *environment* adds variables beside PATH,
+    *apps* names its app (none: no key). A bad *label*, or PATH in *environment*, raises ValueError.
     """
     refuse_bad_name(label, what="label")
-    interval: "dict[str, int]" = {"Hour": schedule.hour, "Minute": schedule.minute}
-    if isinstance(schedule, WeeklySchedule):
-        interval = {"Weekday": schedule.launchd_weekday, **interval}
-    if every_hour:
-        interval = {"Minute": schedule.minute}
     if working_directory is None and script is not None:
         working_directory = str(PurePosixPath(script).parent)
     if log_paths is None and state_dir is not None:
-        logs = logs_dir(state_dir)
-        log_paths = (str(logs / "launchd.out.log"), str(logs / "launchd.err.log"))
+        logs_posix = logs_dir(state_dir).as_posix()
+        log_paths = (f"{logs_posix}/launchd.out.log", f"{logs_posix}/launchd.err.log")
     plist: "dict[str, object]" = {
         "Label": label,
         "ProgramArguments": [python, *([] if script is None else [script]), *args],
-        "StartCalendarInterval": interval,
+        "StartCalendarInterval": launchd_interval(schedule, every_hour),
         "RunAtLoad": run_at_load,
+        **associated_entry(apps),
     }
     if working_directory is not None:
         plist["WorkingDirectory"] = working_directory
     if log_paths is not None:
         plist["StandardOutPath"], plist["StandardErrorPath"] = log_paths
-    # An agent gets a minimal environment, not a login shell's. No escaping: plistlib
-    # owns the serialization, so a space, percent, or quote survives as is, and it
-    # sorts the keys, so the order they are set in here changes no byte.
+    # An agent gets a minimal environment, not a login shell's. No escaping: plistlib owns
+    # the serialization (a space, percent, or quote survives as is) and sorts the keys, so
+    # the order set in here changes no byte.
     if variables := launchd_environment(path_value, environment):
         plist["EnvironmentVariables"] = variables
     return plistlib.dumps(plist)

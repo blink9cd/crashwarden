@@ -241,11 +241,12 @@ class LaunchdPlistContentTests(unittest.TestCase):
         """launchd discards a dead job's streams, and this tool's own log is never
         opened if it dies early, so the plist redirects both into the state dir."""
         self.assertEqual(
-            self.plist["StandardOutPath"], str(self.state / "logs" / "launchd.out.log")
+            self.plist["StandardOutPath"],
+            (self.state / "logs" / "launchd.out.log").as_posix(),
         )
         self.assertEqual(
             self.plist["StandardErrorPath"],
-            str(self.state / "logs" / "launchd.err.log"),
+            (self.state / "logs" / "launchd.err.log").as_posix(),
         )
 
 
@@ -314,8 +315,8 @@ class WeeklyPlistDefaultsTests(unittest.TestCase):
                 "ProgramArguments": [FAKE_PYTHON, FAKE_SCRIPT, "--mode", "run"],
                 "StartCalendarInterval": {"Weekday": 3, "Hour": 13, "Minute": 45},
                 "WorkingDirectory": "/opt/example/sweep",
-                "StandardOutPath": str(state / "logs" / "launchd.out.log"),
-                "StandardErrorPath": str(state / "logs" / "launchd.err.log"),
+                "StandardOutPath": (state / "logs" / "launchd.out.log").as_posix(),
+                "StandardErrorPath": (state / "logs" / "launchd.err.log").as_posix(),
                 "RunAtLoad": False,
                 "EnvironmentVariables": {"PATH": FAKE_PATH},
             }

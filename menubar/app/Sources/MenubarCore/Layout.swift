@@ -6,7 +6,7 @@ import Foundation
 /// `LayoutTests` fails when the two disagree, so the file stays the one source.
 public enum Layout {
   /// The app's version, the `version` key, which is crashwarden's own.
-  public static let version = "0.3.0"
+  public static let version = "0.4.0"
   /// The app's bundle identifier and log subsystem, the `bundle_id` key.
   public static let bundleID = "local.crashwarden.menubar"
   /// The launch agent's label, the `launchd_label` key.

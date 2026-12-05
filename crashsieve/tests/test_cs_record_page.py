@@ -64,8 +64,8 @@ class RecordPageTest(CliCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.write_store()
-        self.write_config(f'store = "{self.store}"\n')
-        self.write_archive_config(f'archive = "{self.reports}"\n')
+        self.write_config(f'store = "{self.store.as_posix()}"\n')
+        self.write_archive_config(f'archive = "{self.reports.as_posix()}"\n')
 
     def write_archive_config(self, text: str) -> None:
         """Write crashkeep's config, which names the archive, under the config home."""
@@ -115,7 +115,9 @@ class RecordPageTest(CliCase):
         self.assertNotIn(self.first, self.waiting())
 
     def test_a_refused_rules_file_is_one_line_and_exit_0(self) -> None:
-        self.write_config(f'store = "{self.store}"\nbuckets = "buckets.toml"\n')
+        self.write_config(
+            f'store = "{self.store.as_posix()}"\nbuckets = "buckets.toml"\n'
+        )
         rules = self.xdg / "crashwarden" / "buckets.toml"
         rules.write_text("[[rule]]\nbucket = 1\n", encoding="utf-8", newline="\n")
         self.assertEqual(self.record(), 0)
@@ -200,7 +202,7 @@ class RecordPageTest(CliCase):
         # A symlink loop makes Path.resolve raise RuntimeError on Python 3.12; later
         # versions return the path, so the error is invented here to hold on every one.
         loop = self.root / "loop.toml"
-        self.write_config(f'store = "{loop}"\n')
+        self.write_config(f'store = "{loop.as_posix()}"\n')
         real_resolve = Path.resolve
 
         def resolve(path: Path, strict: bool = False) -> Path:
@@ -285,7 +287,7 @@ class RecordPageTest(CliCase):
 
     def test_a_missing_archive_is_named_without_its_type(self) -> None:
         missing = self.root / "gone"
-        self.write_archive_config(f'archive = "{missing}"\n')
+        self.write_archive_config(f'archive = "{missing.as_posix()}"\n')
         self.assertEqual(self.record(), 0)
         self.assertEqual(self.recorded(), (self.first,))
         self.assertEqual(
@@ -310,7 +312,9 @@ class RecordPageTest(CliCase):
     @unittest.skipIf(sys.platform == "win32", "the alert's private lock is POSIX-only")
     def test_a_held_lock_keeps_the_record_and_says_so(self) -> None:
         self.state.mkdir(parents=True)
-        lock = run_lock.acquire(self.state / LOCK_NAME, private=True)
+        lock = run_lock.acquire(
+            self.state / LOCK_NAME, private=cs_alert_record.PRIVATE_LOCK
+        )
         assert lock is not None
         self.addCleanup(lock.release)
         self.assertEqual(self.record(), 0)

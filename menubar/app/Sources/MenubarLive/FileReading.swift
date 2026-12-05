@@ -1,4 +1,4 @@
-// The settings file and `waiting.json`, read from disk.
+// The settings file and `waiting.json`, read from disk, and the page file looked for.
 //
 // Excluded from coverage as a real-host seam: it only opens, measures and reads one file.
 // Every judgment about the bytes is MenubarCore's, and tested there; this file's behavior at
@@ -41,6 +41,11 @@ public final class LocalFileReader: FileReader {
     }
     guard info.st_size <= limit else { return .tooLarge }
     return Self.readAll(descriptor, limit: limit)
+  }
+
+  /// Whether anything is at `path`, by the file system's own answer.
+  public func exists(_ path: String) -> Bool {
+    FileManager.default.fileExists(atPath: path)
   }
 
   /// What an open that failed with `code` reads as: missing, a link refused when the file

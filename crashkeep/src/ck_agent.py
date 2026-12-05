@@ -29,6 +29,7 @@ import plistlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import ck_libs
 
@@ -43,6 +44,9 @@ import os_schedule_gen  # noqa: E402 - the shared library is findable only after
 from launchd_agent import AgentState, Launchctl  # noqa: E402 - as above
 
 LABEL = "local.crashkeep"
+#: The app this agent belongs to: System Settings' Login Items lists the agent under its
+#: row. Restated from that app's layout.json, which a test pins.
+APP_BUNDLE_ID: Final = "local.crashwarden.menubar"
 #: A crash loop rewrites the folder constantly; one run per 30 s takes every report present.
 THROTTLE_S = 30
 #: The daily catch-up's time when the config names none: the config's own default.
@@ -148,6 +152,7 @@ def render_plist(spec: AgentSpec) -> bytes:
         "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
         "StandardOutPath": log,
         "StandardErrorPath": log,
+        **launchd_agent.associated_entry((APP_BUNDLE_ID,)),
     }
     # Only a non-empty environment is written, so an unrouted job inherits launchd's own.
     if spec.scratch:

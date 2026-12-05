@@ -13,7 +13,11 @@ the size its reader accepts announces nothing and records that as its problem. A
 sweeps and can record writes the sweep page through its page writer, if it has one, after
 any notification and before the record; a page that cannot be written becomes the record's
 problem when the run has none of its own and the record still fits with it, and sends no
-failure notification. A run that cannot record (a held lock, a store or archive problem, a
+failure notification. A sourcewarden leads file that is missing or refused never stops
+the run: it announces without naming any sourcewarden lead, and the file's problem becomes
+the record's when the run has none of its own, no page problem, and the record still fits
+with it; it is reported after the run's own or the page's, and sends no failure
+notification. A run that cannot record (a held lock, a store or archive problem, a
 full record, refused rules) leaves the page as it was.
 
 Two texts per problem: `detail`, which may name a path and goes only to the record, stderr
@@ -33,12 +37,15 @@ from pathlib import Path
 import cs_alert
 import cs_alert_record
 import cs_buckets
+import cs_leads
 import cs_notify
 import cs_store
 import cs_sweep
 import run_lock
 from cs_alert_record import RecordRead
 from cs_buckets import Rules
+from cs_group import by_signature
+from cs_leads import SourcewardenLead
 from cs_page_build import PageWriter
 
 Notify = Callable[[str, str], bool]
@@ -64,6 +71,8 @@ class AlertRequest:
 
     `buckets` names the bucket rules file the sweep tags signatures with; None means no
     rules. It is read inside the run, so a refused file is the run's recorded problem.
+    `leads` names sourcewarden's leads file, which a new signature is compared with; None
+    means no comparison. A missing or refused one is recorded too, but never stops the run.
     """
 
     archive: tuple[Path, ...] | None
@@ -71,16 +80,22 @@ class AlertRequest:
     state: Path
     window: timedelta
     buckets: Path | None = None
+    leads: Path | None = None
 
 
 @dataclass(frozen=True)
 class AlertOutcome:
-    """What a run did: stepped aside, announced, or found a problem."""
+    """What a run did: stepped aside, announced, or found a problem.
+
+    `problem` is the run's first problem; `also` holds any later one (a sourcewarden leads
+    file's), which is reported too but never outranks it.
+    """
 
     busy: bool = False
     findings: tuple[cs_notify.Finding, ...] = ()
     message: str = ""
     problem: str = ""
+    also: tuple[str, ...] = ()
 
 
 def _store(path: Path) -> cs_store.Store | Problem:
@@ -111,6 +126,26 @@ def _rules(path: Path | None) -> Rules | Problem:
         return Problem(
             f"the bucket rules {path} cannot be used: {exc}", REASON_RULES_INVALID
         )
+
+
+def _leads(path: Path | None) -> tuple[tuple[SourcewardenLead, ...], str]:
+    """The sourcewarden leads at `path` (none for None), and why not when they cannot be read."""
+    if path is None:
+        return (), ""
+    try:
+        return cs_leads.load_leads(path), ""
+    except cs_leads.LeadsError as exc:
+        return (), str(exc)
+
+
+def _with_leads_problem(
+    record: cs_alert_record.AlertRecord, problem: str
+) -> cs_alert_record.AlertRecord:
+    """`record` noting the leads file's `problem`, unless it has its own or would not fit."""
+    if not problem or record.problem:
+        return record
+    noted = replace(record, problem=problem)
+    return noted if cs_alert_record.fits(noted) else record
 
 
 def _pending(read: RecordRead) -> bool:
@@ -154,23 +189,43 @@ def _settle(
     store: cs_store.Store,
     chosen: cs_alert_record.AlertRecord,
     page: PageWriter | None,
-) -> str:
-    """Write the page for `chosen`, then the record once; the run's problem.
+    leads_problem: str,
+) -> tuple[str, ...]:
+    """Write the page for `chosen`, then the record once; the run's problems, first first.
 
     The page is written after the notification, so its failure can never cost one. Its
     problem becomes the record's only when the run found none of its own, and only when
     the record still fits with it: `chosen` was checked to fit without it, and a record
     that could not be written would cost what the run announced. Either way the page
-    problem is still the run's, so `alert` reports it.
+    problem is still the run's, so `alert` reports it, after the run's own when it has
+    one. The leads file's problem ranks last (`_with_leads_problem`), and is reported
+    after the others.
     """
-    problem = "" if page is None else page(result, store, chosen)
-    if not problem or chosen.problem:
-        cs_alert_record.write_alert_record(request.state, chosen)
-        return chosen.problem
-    noted = replace(chosen, problem=problem)
-    fitting = noted if cs_alert_record.fits(noted) else chosen
-    cs_alert_record.write_alert_record(request.state, fitting)
-    return problem
+    shown = _with_leads_problem(chosen, leads_problem)
+    page_problem = "" if page is None else page(result, store, shown)
+    record = chosen
+    if page_problem and not chosen.problem:
+        noted = replace(chosen, problem=page_problem)
+        record = noted if cs_alert_record.fits(noted) else chosen
+    cs_alert_record.write_alert_record(
+        request.state, _with_leads_problem(record, leads_problem)
+    )
+    # `chosen.problem`, when set, is the run's own (a notification not shown): the page
+    # problem then follows it rather than being dropped, and the leads problem comes last.
+    ranked = (chosen.problem, page_problem, leads_problem)
+    return tuple(problem for problem in ranked if problem)
+
+
+def _outcome(
+    problems: tuple[str, ...],
+    findings: tuple[cs_notify.Finding, ...] = (),
+    message: str = "",
+) -> AlertOutcome:
+    """The outcome reporting `problems`, the first as `problem` and the rest as `also`."""
+    first = problems[0] if problems else ""
+    return AlertOutcome(
+        findings=findings, message=message, problem=first, also=problems[1:]
+    )
 
 
 def _announce(
@@ -184,9 +239,15 @@ def _announce(
     notify: Notify,
     page: PageWriter | None,
 ) -> AlertOutcome:
-    """Sweep, decide, notify once for every finding, write the page, record what was shown."""
+    """Sweep, decide, notify once for every finding, write the page, record what was shown.
+
+    Each new signature is compared with sourcewarden's leads, when a leads file is named;
+    the file's problem, if any, is the run's after its own and the page's (`_settle`).
+    """
+    leads, leads_problem = _leads(request.leads)
     result = cs_sweep.sweep(paths, since=None, window=request.window, rules=rules)
     decision = cs_alert.decide(result, store, read.record)
+    findings = cs_leads.annotate(decision.findings, by_signature(result.rows), leads)
     finished = now().isoformat(timespec="seconds")
     # Whatever was pending is now either announced or, with no findings, nothing to say.
     done = replace(decision.record, finished=finished, problem="", reset_pending=False)
@@ -199,10 +260,9 @@ def _announce(
             REASON_RECORD_FULL,
         )
         return _fail(request.state, read, full, now=now, notify=notify)
-    if not decision.findings:
-        problem = _settle(request, result, store, done, page)
-        return AlertOutcome(problem=problem)
-    message = cs_notify.alert_message(decision.findings, fresh=_pending(read))
+    if not findings:
+        return _outcome(_settle(request, result, store, done, page, leads_problem))
+    message = cs_notify.alert_message(findings, fresh=_pending(read))
     if notify(cs_notify.TITLE, message):
         chosen = done
     else:
@@ -213,8 +273,8 @@ def _announce(
             problem=NOTIFY_FAILED,
             reset_pending=_pending(read),
         )
-    problem = _settle(request, result, store, chosen, page)
-    return AlertOutcome(findings=decision.findings, message=message, problem=problem)
+    problems = _settle(request, result, store, chosen, page, leads_problem)
+    return _outcome(problems, findings=findings, message=message)
 
 
 def run_alert(
@@ -231,7 +291,9 @@ def run_alert(
 
     :raises OSError: the state folder or an existing record cannot be read or written.
     """
-    lock = run_lock.acquire(request.state / cs_alert_record.LOCK_NAME, private=True)
+    lock = run_lock.acquire(
+        request.state / cs_alert_record.LOCK_NAME, private=cs_alert_record.PRIVATE_LOCK
+    )
     if lock is None:
         return AlertOutcome(busy=True)
     with lock:

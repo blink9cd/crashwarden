@@ -241,6 +241,7 @@ class SniffTest(unittest.TestCase):
         (self.folder / "dir").mkdir()
         self.assertFalse(cs_sanitizer.is_sanitizer_file(self.folder / "dir"))
 
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
     def test_a_link_is_not_followed(self) -> None:
         report = write_pair(self.folder, "tool.4242", REPORT.encode())
         link = self.folder / "link"

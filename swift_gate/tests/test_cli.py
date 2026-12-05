@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -199,11 +200,19 @@ class ScratchFailureTests(_CliCase):
         code, out, _ = self.main(["--scratch-path", str(blocker)], runner)
         self.assertEqual(code, 2)
         line = _error_line(out)
-        self.assertEqual(
-            line,
-            "ERROR: could not create the scratch directory: "
-            "NotADirectoryError: Not a directory",
-        )
+        if os.name == "nt":
+            self.assertTrue(
+                line.startswith(
+                    "ERROR: could not create the scratch directory: FileExistsError:"
+                ),
+                line,
+            )
+        else:
+            self.assertEqual(
+                line,
+                "ERROR: could not create the scratch directory: "
+                "NotADirectoryError: Not a directory",
+            )
         self.assertNotIn(str(self.root), line)
         self.assertEqual(runner.calls, [])  # no swift call before the scratch exists
 

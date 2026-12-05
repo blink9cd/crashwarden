@@ -82,6 +82,9 @@ import os_schedule_gen  # noqa: E402 - same bootstrap
 from bounded_run import run_bounded  # noqa: E402 - same bootstrap
 
 # Re-exported: callers import these from this module, never from its private src/.
+from os_schedule_gen import ASSOCIATED_KEY as ASSOCIATED_KEY  # noqa: E402 - same bootstrap
+from os_schedule_gen import NO_APPS as NO_APPS  # noqa: E402 - same bootstrap
+from os_schedule_gen import associated_entry as associated_entry  # noqa: E402 - same bootstrap
 from launchd_plist import KEEP_ALIVE_ALWAYS as KEEP_ALIVE_ALWAYS  # noqa: E402 - same bootstrap
 from launchd_plist import PROCESS_TYPE_BACKGROUND as PROCESS_TYPE_BACKGROUND  # noqa: E402 - same bootstrap
 from launchd_plist import PROCESS_TYPE_INTERACTIVE as PROCESS_TYPE_INTERACTIVE  # noqa: E402 - same bootstrap

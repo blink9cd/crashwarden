@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import Testing
 
 @testable import MenubarCore
@@ -14,12 +15,11 @@ import Testing
 }
 
 @Test func theSectionHeadersAndTheMoreLine() {
-  #expect(MenuText.waitingHeader == "NEEDS TRIAGE")
-  #expect(MenuText.waitingHeader(count: 18) == "NEEDS TRIAGE  (18)")
+  // The waiting signatures are findings, in their own section.
+  #expect(MenuText.waitingHeader == "FINDINGS")
+  #expect(MenuText.waitingHeader(count: 18) == "FINDINGS  (18)")
   #expect(MenuText.healthHeader == "HEALTH")
-  #expect(MenuText.andMore(13) == "+13 more")
   #expect(MenuText.nothingWaiting == "None")
-  #expect(MenuText.barNothingWaiting == "all clear")
   #expect(MenuText.grew == "grew")
   #expect(MenuText.countOverflow == "99+")
 }
@@ -28,6 +28,7 @@ import Testing
   #expect(MenuText.openCrashReportPage == "Open crash report page")
   #expect(MenuText.checkForCrashes == "Check for new crashes now")
   #expect(MenuText.quit == "Quit")
+  #expect(MenuText.checkingTrailing == "Checking…")
 }
 
 @Test func theNotSetUpRows() {
@@ -73,18 +74,29 @@ import Testing
   #expect(MenuText.commandTimedOut == "the command timed out")
   #expect(
     MenuText.commandCouldNotStart("no such file") == "the command could not start: no such file")
+  #expect(MenuText.crashwardenHeader == "CRASHWARDEN")
+  #expect(MenuText.switchName(.menubar) == "Start at login")
 }
 
-/// The bar's spoken label states the count and the health; a file that cannot be judged
-/// claims no count, so it never says nothing is waiting.
+/// The bar's spoken label is the kit's with crashwarden's own phrase: the count and "needs
+/// triage" or "need triage", or with no count, what the dot means. A file that cannot be
+/// judged claims no count, so it never says all clear.
 @Test(arguments: [
-  (BarState(count: nil, dot: nil), "Crashwarden: all clear, no agent needs a look"),
-  (BarState(count: "3", dot: nil), "Crashwarden: 3 need triage, no agent needs a look"),
-  (BarState(count: "99+", dot: .attention), "Crashwarden: 99+ need triage, an agent needs a look"),
-  (BarState(count: nil, dot: .attention), "Crashwarden: all clear, an agent needs a look"),
+  (BarState(count: nil, dot: nil), "Crashwarden: all clear"),
+  (BarState(count: "3", dot: .attention), "Crashwarden: 3 need triage"),
+  (BarState(count: "99+", dot: .attention), "Crashwarden: 99+ need triage"),
+  (BarState(count: nil, dot: .attention), "Crashwarden: something needs a look"),
   (BarState(count: nil, dot: .unknown), "Crashwarden: something cannot be judged"),
-  (BarState(count: "1", dot: .unknown), "Crashwarden: 1 needs triage, something cannot be judged"),
+  (BarState(count: "1", dot: .attention), "Crashwarden: 1 needs triage"),
+  (BarState(count: "3", dot: .finding), "Crashwarden: 3 need triage"),
+  (BarState(count: "1", dot: .finding), "Crashwarden: 1 needs triage"),
 ])
 func theBarLabelIsSpoken(state: BarState, spoken: String) {
-  #expect(MenuText.barLabel(state) == spoken)
+  #expect(
+    BarSpeech.describe(app: Layout.displayName, state: state, phrase: MenuText.triagePhrase)
+      == spoken)
+}
+
+@Test func theBarsPhraseIsNeedsTriage() {
+  #expect(MenuText.triagePhrase == CountPhrase(singular: "needs triage", plural: "need triage"))
 }

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import ck_presence
 import ck_state
 import ck_status
 import launchd_agent
@@ -310,6 +311,7 @@ class StatusIsReadOnlyTest(unittest.TestCase):
         write_file(self.config.parent, self.config.name, text.encode(), mtime=old)
         write_file(archive / "2021-03", "a.ips", b"an invented report", mtime=old)
         write_file(self.state, ck_state.LOCK_NAME, b"", mtime=old)
+        write_file(self.state, ck_presence.PRESENCE_NAME, b"{}", mtime=old)
         self.cli = _load_cli()
         self.out = io.StringIO()
 
@@ -411,3 +413,37 @@ class DiscoveryNoteTest(unittest.TestCase):
         (note,) = judge(facts(record=record)).notes
         self.assertNotIn("\x1b", note)
         self.assertEqual(ck_state.shown(note), note)
+
+
+class SavedSummaryTest(unittest.TestCase):
+    """saved_summary and the healthy line suffix for archived report pruning counts."""
+
+    def test_saved_summary_formats_complete_incomplete_and_absent_counts(self) -> None:
+        self.assertIsNone(ck_status.saved_summary(None))
+        self.assertIsNone(ck_status.saved_summary(GOOD))
+        zero = replace(GOOD, archive_total=0, archive_retired=0, archive_deleted=0)
+        self.assertIsNone(ck_status.saved_summary(zero))
+        complete = replace(
+            GOOD, archive_total=142, archive_retired=14, archive_deleted=89
+        )
+        self.assertEqual(
+            ck_status.saved_summary(complete), "89 deleted, 14 retired of 142"
+        )
+        incomplete = replace(
+            GOOD, archive_total=142, archive_retired=14, archive_deleted=None
+        )
+        self.assertEqual(ck_status.saved_summary(incomplete), "14 retired of 142")
+
+    def test_healthy_line_appends_saved_summary_only_when_present(self) -> None:
+        base = judge(facts(record=GOOD)).lines[0]
+        self.assertNotIn("retired of", base)
+        complete = replace(
+            GOOD, archive_total=142, archive_retired=14, archive_deleted=89
+        )
+        line = judge(facts(record=complete)).lines[0]
+        self.assertTrue(line.endswith("1.0 MB (89 deleted, 14 retired of 142)"))
+        incomplete = replace(
+            GOOD, archive_total=142, archive_retired=14, archive_deleted=None
+        )
+        inc_line = judge(facts(record=incomplete)).lines[0]
+        self.assertTrue(inc_line.endswith("1.0 MB (14 retired of 142)"))

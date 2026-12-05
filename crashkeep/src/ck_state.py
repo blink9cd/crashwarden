@@ -90,6 +90,8 @@ _OPTIONAL_COUNTS = (
 #: Written only when not 0, so a run with no inbox, with every source read, and with
 #: every folder named, writes none of these keys.
 _OMITTED_AT_ZERO = ("waiting", "unreadable_more", "discovered_more", "unlisted_more")
+#: Optional archive-level pruning counts; omitted when None.
+_ARCHIVE_COUNTS = ("archive_total", "archive_retired", "archive_deleted")
 #: How many folder names a record keeps in each of `discovered` and `unlisted`; far above
 #: any Mac's count, so a longer list is not one a run wrote.
 MAX_DISCOVERY_KEPT = 200
@@ -154,6 +156,12 @@ class RunRecord:
     discovered_more: int = 0
     #: Unlisted folders past those named in `unlisted`: over the cap, or too long.
     unlisted_more: int = 0
+    #: Total watched source reports (`.ips`, `.hang`, `.dmp`) in the archive at run end.
+    archive_total: int | None = None
+    #: Archived source reports matched only in a `Retired` source folder.
+    archive_retired: int | None = None
+    #: Archived source reports missing from all watched sources; None if run was incomplete.
+    archive_deleted: int | None = None
 
 
 @dataclass(frozen=True)
@@ -174,17 +182,43 @@ class RecordTooLarge(OSError):
 
 
 def record_bytes(record: RunRecord) -> bytes:
-    """Serialize `record` as JSON, leaving each `_OMITTED_AT_ZERO` count out when 0."""
+    """Serialize `record` as JSON, omitting `_OMITTED_AT_ZERO` at 0 and `None` archive counts."""
     data = asdict(record)
     for key in _OMITTED_AT_ZERO:
         if not data[key]:
             del data[key]
+    for key in _ARCHIVE_COUNTS:
+        if data[key] is None:
+            del data[key]
     return json.dumps(data, indent=2).encode()
 
 
-def _is_count(value: object) -> bool:
+def _is_count(value: object) -> TypeGuard[int]:
     """A non-negative int; JSON `true` loads as a bool, which is an int, so it is refused."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _parse_archive_counts(
+    obj: dict[str, object],
+) -> tuple[int | None, int | None, int | None] | None:
+    """Parse optional archive counts, returning None if mistyped or inconsistent."""
+    values: list[int | None] = []
+    for key in _ARCHIVE_COUNTS:
+        if key not in obj:
+            values.append(None)
+            continue
+        val = obj[key]
+        if not _is_count(val):
+            return None
+        values.append(val)
+    total, retired, deleted = values
+    if total is None:
+        if retired is not None or deleted is not None:
+            return None
+        return (None, None, None)
+    if (retired or 0) + (deleted or 0) > total:
+        return None
+    return (total, retired, deleted)
 
 
 def _is_lines(value: object) -> bool:
@@ -244,6 +278,10 @@ def parse_run_record(data: bytes) -> RunRecord | None:
         return None
     if not is_names(obj.get("unlisted", []), report_folders=False):
         return None
+    archive_counts = _parse_archive_counts(obj)
+    if archive_counts is None:
+        return None
+    archive_total, archive_retired, archive_deleted = archive_counts
     return RunRecord(
         finished=obj["finished"],
         copied=obj["copied"],
@@ -259,6 +297,9 @@ def parse_run_record(data: bytes) -> RunRecord | None:
         unreadable_more=obj.get("unreadable_more", 0),
         discovered_more=obj.get("discovered_more", 0),
         unlisted_more=obj.get("unlisted_more", 0),
+        archive_total=archive_total,
+        archive_retired=archive_retired,
+        archive_deleted=archive_deleted,
     )
 
 

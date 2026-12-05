@@ -213,6 +213,16 @@ class IdentityCharacterTests(_FileCase):
         self.write('identity = "Apple Development: Ex\\u00e4mple Person"\n')
         self.assertEqual(self.read(), Configured("Apple Development: Exämple Person"))
 
+    def test_an_os_error_reading_the_setting_is_reported(self) -> None:
+        def unreadable(_path: Path) -> str:
+            raise PermissionError("denied")
+
+        with self.assertRaises(SigningConfigError) as caught:
+            swgate_signing.read_signing_identity(
+                self.path, checkout_roots=(), read_text=unreadable
+            )
+        self.assertIn("cannot read the signing setting", str(caught.exception))
+
 
 class GitEnvironmentTests(unittest.TestCase):
     """L3: git runs with every repository-local variable dropped, the ceiling too."""

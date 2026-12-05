@@ -212,7 +212,8 @@ class AssembleTest(BundleCase):
         executable = app_bundle.bundle_executable(bundle, self.bundle_info)
         self.assertEqual(executable, bundle / "Contents" / "MacOS" / "invented")
         self.assertEqual(executable.read_bytes(), fx.BUILT_BYTES)
-        self.assertTrue(executable.stat().st_mode & stat.S_IXUSR)
+        if sys.platform != "win32":
+            self.assertTrue(executable.stat().st_mode & stat.S_IXUSR)
         self.assertEqual(
             (bundle / "Contents" / "Info.plist").read_bytes(), self.plist()
         )

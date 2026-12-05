@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from cs_error import OTHER_OS
+from cs_presence import ArchivePresence
 from cs_row import Unreadable
 from cs_size import MEDIUM
 from cs_store import Entry
@@ -30,6 +31,8 @@ class ReportView:
     link: str = ""
     #: The kind of report it is (`cs_sweep.source_label`), empty when not given.
     source: str = ""
+    #: Source presence state (`""`, `"retired"`, or `"deleted"`).
+    source_state: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,9 @@ class SignatureView:
     bucket: str = ""
     #: The link a claim lent its bucket, "" for none.
     bucket_link: str = ""
+    #: Counts of retired and deleted source reports across all rows of this signature.
+    deleted_count: int = 0
+    retired_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -185,3 +191,5 @@ class PageModel:
     archive: tuple[str, ...]
     #: All nine, in GROUPS order; with bucket rules, BUCKET_GROUPS's two follow Waiting.
     groups: tuple[Group, ...]
+    #: Swept archive pruning counts from crashkeep's presence.json, or None when absent.
+    archive_presence: ArchivePresence | None = None

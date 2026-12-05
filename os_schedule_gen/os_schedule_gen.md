@@ -46,11 +46,12 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` | The trigger types `render_task_xml` renders, and their union. |
 | `LOGON_TYPES` | The logon types `render_task_xml` accepts; the constant in `src/sched_task_xml.py` is the list. |
 | `build_systemd_units(schedule, python, script, path_value, *, unit_basename=SYSTEMD_UNIT_BASENAME, description=..., args=("--mode", "run"), working_directory=None, time_limit_seconds=RUN_TIME_LIMIT_SECONDS)` | The `.service` then `.timer` text. |
-| `build_launchd_plist(schedule, python, script, state_dir, path_value, *, label=LAUNCHD_LABEL, args=("--mode", "run"), run_at_load=False, every_hour=False, working_directory=None, log_paths=None, environment=<none>)` | The LaunchAgent plist, as bytes. |
+| `build_launchd_plist(schedule, python, script, state_dir, path_value, *, label=LAUNCHD_LABEL, args=("--mode", "run"), run_at_load=False, every_hour=False, working_directory=None, log_paths=None, environment=<none>, apps=<none>)` | The LaunchAgent plist, as bytes. |
 | `build_cron_line(schedule, python, script, path_value, *, args=("--mode", "run"), working_directory=None)` | The crontab line for an operator to paste. |
 | `build_parser()` · `main(argv=None)` | The command line's parser, and its entry point returning the exit code. |
 | `systemd_unit_dir(home, environ=None)` | Where a systemd USER unit lives, honoring `XDG_CONFIG_HOME`. |
 | `launchd_plist_path(home, label=LAUNCHD_LABEL)` | Where the user LaunchAgent plist lives. |
+| `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the empty default. |
 | `DailySchedule` · `parse_daily_time(time_hhmm)` | One instant that fires every day, and its `--time` parser (`None` when malformed). |
 | `logs_dir(state_dir)` | Where sweep logs live: one definition, because the launchd registrar must create it long before the sweep writes into it. |
 | `select_backend(platform, has_systemd=...)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation` and `BACKEND_*`, in `src/sched_hosts.py`. |
@@ -85,8 +86,12 @@ from it; with neither, the plist has no log keys. Its `environment=` mapping add
 variables to `EnvironmentVariables` beside `PATH` (a scheduled agent's `TMPDIR`, say); by
 default it is empty and read-only, which changes no byte of the plist. `PATH` itself
 comes from `path_value` alone, so an `environment` naming it raises `ValueError`, and an
-empty `path_value` still writes no `PATH` key, extra variables or not. `build_cron_line`
-enters a `working_directory` with `cd "<dir>" &&` ahead of the command, so the job does
+empty `path_value` still writes no `PATH` key, extra variables or not. Its `apps=` names
+the app the agent belongs to, written as `AssociatedBundleIdentifiers`, so System
+Settings' Login Items lists the agent under that app's row; `associated_entry(apps)`
+builds the entry (nothing for none, `ValueError` for a blank or non-string id), and the
+default, none, writes no key and changes no byte. `build_cron_line` enters a
+`working_directory` with `cd "<dir>" &&` ahead of the command, so the job does
 not run if the directory cannot be entered; the directory must be absolute, because `cd`
 reads a leading `-` as an option.
 

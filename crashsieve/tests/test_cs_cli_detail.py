@@ -125,10 +125,28 @@ class SignatureDetailTest(SweepDetailCase):
         self.assertIn(field("abort", "libsystem_malloc.dylib: second message"), lines)
         self.assertIn("3 report(s)", lines[0])
 
+    def test_the_exception_reason_has_its_own_line_before_the_abort_lines(self) -> None:
+        body = json.loads(report_bytes(time="x").split(b"\n", 1)[1])
+        body["asi"] = {"libsystem_c.dylib": ["abort() called"]}
+        body["exceptionReason"] = {
+            "name": "SampleException",
+            "composed_message": "boom",
+        }
+        header = report_bytes(time="x").split(b"\n", 1)[0]
+        write_report(self.reports, "d.ips", header + b"\n" + json.dumps(body).encode())
+        self.sweep("--signature", self.first)
+        lines = self.lines()
+        reason = field("reason", "SampleException: boom")
+        abort = field("abort", "libsystem_c.dylib: abort() called")
+        self.assertIn(reason, lines)
+        self.assertLess(lines.index(reason), lines.index(abort))
+        self.assertEqual(sum(line.startswith("    reason") for line in lines), 1)
+
     def test_an_empty_field_is_left_out(self) -> None:
         write_report(self.reports, "SampleApp_2021-03-04-050607_samplehost.hang", HANG)
         rows = crashsieve.cs_sweep.sweep([self.reports], since=None).rows
-        hang = cs_group.signature_id(rows[0])
+        hang_row = next(row for row in rows if row.process == "SampleApp")
+        hang = cs_group.signature_id(hang_row)
         self.assertEqual(self.sweep("--signature", hang), 0)
         labels = [line.split()[0] for line in self.lines()[1:] if line]
         self.assertEqual(

@@ -49,6 +49,7 @@ from cs_page_rows import (
 )
 from cs_page_style import BUCKETED_STYLE, STYLE
 from cs_page_text import Markup, element, join, plain, text
+from cs_presence import ArchivePresence
 
 TITLE: Final = "crashwarden sweep"
 #: What joins a panel's parts, and the page's other blocks.
@@ -129,6 +130,18 @@ def _head(style: str) -> Markup:
     return Markup(page_opening(style) + rest)
 
 
+def _saved_line(presence: ArchivePresence) -> Markup:
+    """The header's pruned-report summary line from crashkeep's presence counts."""
+    if presence.deleted is not None:
+        summary = (
+            f"{presence.deleted} deleted, {presence.retired} retired "
+            f"of {presence.total} archived"
+        )
+    else:
+        summary = f"{presence.retired} retired of {presence.total} archived"
+    return element("p", plain(f"Saved from Mac pruning: {summary}"), cls="saved")
+
+
 def _header(model: PageModel, *, rows_dropped: bool) -> Markup:
     """The page's heading: when it was built, prominent, then the archive folders swept.
 
@@ -142,6 +155,8 @@ def _header(model: PageModel, *, rows_dropped: bool) -> Markup:
         element("p", built, cls="built"),
         element("p", swept, cls="swept"),
     ]
+    if model.archive_presence is not None:
+        parts.append(_saved_line(model.archive_presence))
     if rows_dropped:
         parts.append(element("p", plain(_ROWS_DROPPED), cls="dropped"))
     return element("header", join(parts), cls="top")

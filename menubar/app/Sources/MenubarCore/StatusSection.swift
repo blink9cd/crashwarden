@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// One row of the STATUS section: a label, and its value drawn in the secondary color.
 public struct StatusLine: Equatable, Sendable {
@@ -17,7 +18,7 @@ public enum LastTime: Equatable, Sendable {
 }
 
 /// The moment the menu is drawn, and the user's calendar, whose time zone its times are
-/// read in; their days and months are always Gregorian (`StatusTime`).
+/// read in; their days and months are always Gregorian (the kit's `StatusTime`).
 public struct WallTime: Sendable {
   /// The wall-clock time now.
   public let now: Date
@@ -31,30 +32,42 @@ public struct WallTime: Sendable {
   }
 }
 
-/// The STATUS section's rows: when crashsieve last built the waiting list, and when
-/// devicepull last copied from a device. A row whose answer is unknown is left out.
+/// The STATUS section's rows: when crashsieve last built the waiting list, when
+/// devicepull last copied from a device, and crashkeep's saved-from-pruning summary.
+/// A row whose answer is unknown is left out.
 public enum StatusSection {
   /// The label of devicepull's status row giving its newest copy.
   static let lastPullLabel = "last pull"
   /// That row's value when no device has been copied.
   static let neverPulled = "never"
+  /// The label of crashkeep's status row giving its archived-report pruning summary.
+  static let savedLabel = "saved"
 
   /// The rows for `waiting` and `board`, each time worded at `time`.
   public static func lines(waiting: WaitingRead, board: HealthBoard, at time: WallTime)
     -> [StatusLine]
   {
-    let rows: [(String, LastTime?)] = [
-      (MenuText.lastChecked, lastChecked(waiting)), (MenuText.devicesPulled, lastPull(board)),
-    ]
-    return rows.compactMap { label, last in
-      last.map {
-        StatusLine(label: label, value: text($0, now: time.now, calendar: time.calendar))
-      }
+    var result: [StatusLine] = []
+    if let checked = lastChecked(waiting) {
+      result.append(
+        StatusLine(
+          label: MenuText.lastChecked,
+          value: text(checked, now: time.now, calendar: time.calendar)))
     }
+    if let pulled = lastPull(board) {
+      result.append(
+        StatusLine(
+          label: MenuText.devicesPulled,
+          value: text(pulled, now: time.now, calendar: time.calendar)))
+    }
+    if let summary = saved(board) {
+      result.append(StatusLine(label: MenuText.saved, value: summary))
+    }
+    return result
   }
 
   /// When the waiting list was built: the file's build time, stale or not; never when
-  /// there is no file; unknown when it cannot be read, whose reason NEEDS TRIAGE shows.
+  /// there is no file; unknown when it cannot be read, whose reason FINDINGS shows.
   static func lastChecked(_ waiting: WaitingRead) -> LastTime? {
     switch waiting {
     case .ready(let snapshot): .time(snapshot.built)
@@ -76,50 +89,23 @@ public enum StatusSection {
     return ISOInstant.instant(value).map(LastTime.time)
   }
 
+  /// crashkeep's archived-report pruning summary, from the `saved` row of its latest usable
+  /// answer, off included. Unknown without an answer or the row, or when the value is blank.
+  static func saved(_ board: HealthBoard) -> String? {
+    guard
+      let report = board.rows.first(where: { $0.tool == .crashkeep })?.report,
+      let raw = report.rows.first(where: { $0.label == savedLabel })?.value
+    else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return Display.shown(trimmed)
+  }
+
   /// `time` as its row shows it.
   private static func text(_ time: LastTime, now: Date, calendar: Calendar) -> String {
     switch time {
     case .time(let date): StatusTime.text(date, now: now, calendar: calendar)
     case .never: MenuText.never
     }
-  }
-}
-
-/// A status time's wording, in the 12-hour style and the same words in every locale:
-/// `2:15 PM` the same day, `yesterday 2:15 PM` the day before, `Nov 22 2:15 PM` before
-/// that. The days are Gregorian ones, in `calendar`'s time zone.
-public enum StatusTime {
-  /// The hours on a 12-hour clock's face.
-  private static let hoursOnFace = 12
-
-  /// `date` worded at `now`. A date ahead of `now`, from a clock that moved, shows its
-  /// clock alone, as for today, never a day that would read as long ago.
-  ///
-  /// Only `calendar`'s time zone is used: every day, month, and hour is read on the
-  /// Gregorian calendar, since the month names are Gregorian, and a user's own calendar
-  /// can be Hebrew, whose month 13 has no name among them, or Islamic, whose months would
-  /// be named wrong.
-  public static func text(_ date: Date, now: Date, calendar user: Calendar) -> String {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = user.timeZone
-    let time = clock(date, calendar: calendar)
-    if date >= now || calendar.isDate(date, inSameDayAs: now) { return time }
-    if let dayBefore = calendar.date(byAdding: .day, value: -1, to: now),
-      calendar.isDate(date, inSameDayAs: dayBefore)
-    {
-      return "\(MenuText.yesterday) \(time)"
-    }
-    // A Gregorian month runs 1 to 12, the names' index plus one.
-    let month = MenuText.monthNames[calendar.component(.month, from: date) - 1]
-    return "\(month) \(calendar.component(.day, from: date)) \(time)"
-  }
-
-  /// `date`'s clock: hour without a leading zero, two-digit minute, and the noon mark.
-  private static func clock(_ date: Date, calendar: Calendar) -> String {
-    let hour = calendar.component(.hour, from: date)
-    let minute = calendar.component(.minute, from: date)
-    let face = hour % hoursOnFace == 0 ? hoursOnFace : hour % hoursOnFace
-    let mark = hour < hoursOnFace ? MenuText.beforeNoon : MenuText.afterNoon
-    return String(format: "%d:%02d %@", face, minute, mark)
   }
 }

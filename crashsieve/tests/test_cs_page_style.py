@@ -125,7 +125,7 @@ class PaletteTests(unittest.TestCase):
         self.assertAlmostEqual(_contrast(palette, "t", "b"), 21.0, places=3)
 
     def test_the_accent_is_the_tile_color(self) -> None:
-        """The page's accent and the favicon's tile are one teal."""
+        """The page's accent is the teal mark.json records as `tile_color`."""
         self.assertEqual(cs_page_mark.TILE_COLOR, cs_page_style.LIGHT["accent"])
 
     def test_the_teal_values_are_the_specs(self) -> None:

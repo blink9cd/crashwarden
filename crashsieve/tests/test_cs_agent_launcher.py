@@ -26,7 +26,15 @@ from _cs_alert_fixtures import write_store  # noqa: E402 - as above
 from _cs_cli_harness import PYTHON, SCRIPT, CliCase  # noqa: E402 - as above
 
 #: An invented launcher executable, as a healthy launcher reports it.
-LAUNCHER = "/opt/example/Example Launcher.app/Contents/MacOS/launcher"
+LAUNCHER = str(
+    Path("/").resolve()
+    / "opt"
+    / "example"
+    / "Example Launcher.app"
+    / "Contents"
+    / "MacOS"
+    / "launcher"
+)
 
 
 class FakeClient:
@@ -87,7 +95,7 @@ class LauncherInstallTest(CliCase):
         config = self.xdg / "crashkeep" / "config.toml"
         config.parent.mkdir(parents=True)
         config.write_text(
-            f'archive = "{self.reports}"\n', encoding="utf-8", newline="\n"
+            f'archive = "{self.reports.as_posix()}"\n', encoding="utf-8", newline="\n"
         )
         record = self.state_home / "crashkeep" / "last.json"
         record.parent.mkdir(parents=True)
@@ -128,11 +136,12 @@ class LauncherInstallTest(CliCase):
         )
 
     def test_a_venv_install_registers_its_bin_python(self) -> None:
-        self.host = dataclasses.replace(self.host, prefix="/opt/venv")
+        venv = str(Path("/").resolve() / "opt" / "venv")
+        self.host = dataclasses.replace(self.host, prefix=venv)
         code, install = self.install_with(FakeClient(LAUNCHER))
         self.assertEqual(code, 0, self.err.getvalue())
         plist = plistlib.loads(install.call_args.kwargs["plist"])
-        self.assertEqual(plist["ProgramArguments"][2], "/opt/venv/bin/python")
+        self.assertEqual(plist["ProgramArguments"][2], f"{venv}/bin/python")
 
     def test_no_launcher_answered_installs_the_direct_form(self) -> None:
         code, install = self.install_with(FakeClient(None))

@@ -98,6 +98,7 @@ a {{ color: var(--accent-fg); }}
 .mark {{ flex: none; width: 1.2em; height: 1.2em; }}
 .built {{ margin: 0.35rem 0 0; color: var(--fg); font-size: 1.05rem; font-weight: 600; }}
 .swept {{ margin: 0.15rem 0 0; color: var(--muted); overflow-wrap: anywhere; }}
+.saved {{ margin: 0.15rem 0 0; color: var(--muted); font-size: 0.875rem; }}
 .shell {{ display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 2rem;
   max-width: var(--frame); margin: 0 auto; padding: var(--gutter); }}
 .tab-input {{ position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden;
@@ -155,6 +156,8 @@ _MAIN: Final = f"""main {{ min-width: 0; overflow-wrap: anywhere; }}
 .line2 {{ display: block; margin-top: 0.2rem; color: var(--muted); font-size: 0.8125rem; }}
 .proc {{ font-size: 1.0625rem; font-weight: 600; }}
 .pill {{ border-radius: 999px; background: var(--pill-bg); color: var(--muted); {_PILL} }}
+.pill.deleted {{ background: var(--ok-bg); color: var(--ok-fg); }}
+.pill.retired {{ background: var(--warn-bg); color: var(--warn-fg); }}
 .chip {{ border-radius: 6px; background: var(--accent-bg); color: var(--accent-fg); {_PILL} }}
 .chip.warn {{ background: var(--warn-bg); color: var(--warn-fg); }}
 .summary {{ color: var(--muted); }}

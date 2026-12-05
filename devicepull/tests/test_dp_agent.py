@@ -8,6 +8,7 @@ here reaches the real launchd or the real home folder.
 from __future__ import annotations
 
 import dataclasses
+import json
 import plistlib
 import unittest
 from pathlib import Path
@@ -19,6 +20,8 @@ import dp_config
 import launchd_agent
 
 HOME = Path("/nonexistent-home")
+# The tray this agent belongs to, found from this file and read as text, never imported.
+APP_LAYOUT = Path(__file__).resolve().parents[2] / "menubar" / "layout.json"
 _BASE = dp_agent.AgentSpec(
     home=HOME,
     python="/opt/py/bin/python3",
@@ -40,6 +43,14 @@ def _spec(**changes: Any) -> dp_agent.AgentSpec:
 class PlistTest(unittest.TestCase):
     """render_plist, script_args and plist_path."""
 
+    def test_the_app_bundle_id_is_the_apps_layouts(self) -> None:
+        layout = json.loads(APP_LAYOUT.read_text(encoding="utf-8"))
+        self.assertEqual(dp_agent.APP_BUNDLE_ID, layout["bundle_id"])
+
+    def test_the_agent_names_its_app(self) -> None:
+        plist = plistlib.loads(dp_agent.render_plist(_spec()))
+        self.assertEqual(plist["AssociatedBundleIdentifiers"], [dp_agent.APP_BUNDLE_ID])
+
     def test_the_direct_form_runs_daily_and_at_load(self) -> None:
         expected = {
             "Label": "local.devicepull",
@@ -58,6 +69,7 @@ class PlistTest(unittest.TestCase):
             "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
             "StandardOutPath": "/state/agent.log",
             "StandardErrorPath": "/state/agent.log",
+            "AssociatedBundleIdentifiers": [dp_agent.APP_BUNDLE_ID],
         }
         self.assertEqual(dp_agent.render_plist(_spec()), plistlib.dumps(expected))
 

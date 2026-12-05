@@ -7,6 +7,8 @@ a sweep with no rules file and no claims must still print them byte for byte.
 from __future__ import annotations
 
 import json
+import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,7 +61,15 @@ class _ArchiveCase(unittest.TestCase):
 
     def masked(self, text: str) -> str:
         """`text` with the temporary root spelled `<root>`, as the goldens hold it."""
-        return text.replace(str(self.root), "<root>")
+        text = text.replace(json.dumps(str(self.root))[1:-1], "<root>")
+        text = text.replace(str(self.root), "<root>")
+        if os.sep != "/":
+            text = re.sub(
+                r"<root>[^\s\"]*",
+                lambda m: m.group(0).replace("\\\\", "/").replace("\\", "/"),
+                text,
+            )
+        return text
 
     def signature_of(self, result: cs_sweep.Sweep, name: str) -> str:
         """The signature ID of the report file `name`."""

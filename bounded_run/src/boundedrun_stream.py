@@ -210,7 +210,7 @@ class BoundedStream:
     def _start_watchers(self, proc: subprocess.Popen[bytes]) -> None:
         """Start the memory watchdog, if bounded, then the stderr drain and the deadline."""
         self._deadline = time.monotonic() + self._timeout
-        if self._memory is not None:
+        if self._memory is not None:  # pragma: only-on posix
             watchdog = boundedrun_memory.MemoryWatchdog(
                 proc.pid,
                 self._memory.limit,
@@ -268,7 +268,7 @@ class BoundedStream:
 
     def _stop_watchdog(self) -> None:
         """Stop the memory watchdog, if bounded, so no kill of its begins after this returns."""
-        if self._watchdog is not None:
+        if self._watchdog is not None:  # pragma: only-on posix
             self._watchdog.stop()
 
     def _kill(self, proc: subprocess.Popen[bytes]) -> None:
@@ -354,20 +354,19 @@ class BoundedStream:
         as the reap frees the pid (``MemoryWatchdog``).
         """
         watchdog = self._watchdog
-        if watchdog is None:
-            try:
-                proc.wait(timeout=self._remaining())
-            except subprocess.TimeoutExpired:
-                pass  # the leader outlived the deadline; the caller's check kills it
-            return
-        while True:
-            with watchdog.kills_held():
-                if proc.poll() is not None:
+        if watchdog is not None:  # pragma: only-on posix
+            while True:
+                with watchdog.kills_held():
+                    if proc.poll() is not None:
+                        return
+                remaining = self._remaining()
+                if remaining <= 0:
                     return
-            remaining = self._remaining()
-            if remaining <= 0:
-                return
-            time.sleep(min(EXIT_POLL_SECONDS, remaining))
+                time.sleep(min(EXIT_POLL_SECONDS, remaining))
+        try:
+            proc.wait(timeout=self._remaining())
+        except subprocess.TimeoutExpired:
+            pass  # the leader outlived the deadline; the caller's check kills it
 
     def _tree_may_live(self, proc: subprocess.Popen[bytes]) -> bool:
         """Whether a kill could still reach a process: an unreaped leader, or a pipe holder.
@@ -410,7 +409,9 @@ class BoundedStream:
         A tree kill that raised on an early leave is raised itself: it killed the child alone,
         so a descendant may have survived it, and the caller must know.
         """
-        if self._watchdog is not None and self._memory is not None:
+        if (
+            self._watchdog is not None and self._memory is not None
+        ):  # pragma: only-on posix
             outcome = boundedrun_memory.verdict(
                 self._watchdog, self._argv, self._memory.limit, None, self.stderr
             )

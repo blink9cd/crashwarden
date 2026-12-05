@@ -11,6 +11,7 @@ Every file is invented, in a temporary folder.
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -151,9 +152,34 @@ class ReadHeadTests(_FolderCase):
     def test_a_folder_is_no_head(self) -> None:
         self.assertIsNone(cs_read.read_head(self.root, 4))
 
+    def test_a_folder_refused_with_permission_error_is_no_head(self) -> None:
+        # Windows raises PermissionError on os.open(dir) rather than opening the folder.
+        with mock.patch("os.open", side_effect=PermissionError("denied")):
+            self.assertIsNone(cs_read.read_head(self.root, 4))
+
+    def test_a_regular_file_refused_with_permission_error_raises(self) -> None:
+        path = write_report(self.root, "locked.txt", b"x")
+        with (
+            mock.patch("os.open", side_effect=PermissionError("denied")),
+            self.assertRaises(PermissionError),
+        ):
+            cs_read.read_head(path, 4)
+
     def test_a_missing_file_raises(self) -> None:
         with self.assertRaises(OSError):
             cs_read.read_head(self.root / "missing", 4)
+
+    def test_a_non_regular_fd_is_no_head(self) -> None:
+        path = write_report(self.root, "a.txt", b"abcd")
+        fake_stat = os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(cs_read.os, "fstat", return_value=fake_stat):
+            self.assertIsNone(cs_read.read_head(path, 4))
+
+    def test_hang_row_refuses_a_folder(self) -> None:
+        folder = self.root / "dir.hang"
+        folder.mkdir()
+        with self.assertRaisesRegex(OSError, "not a regular file"):
+            cs_row.hang_row(folder)
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite is run by unittest discovery

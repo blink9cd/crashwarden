@@ -3,18 +3,20 @@
 # the ones on your machine. Rules are tried top down and the first whose every key matches
 # names the report's bucket; a report no rule matches is `wild`, on the headline.
 
+# Reproducers and harnesses named with the lab prefix. It comes before the fuzzer's rule
+# because a harness the fuzzer's runner launches carries the fuzzer's producer, and the lab
+# name must win.
+[[rule]]
+bucket = "lab"
+display = "quiet"
+process = "lab_*"
+
 # Sanitizer reports a fuzzer wrote, by its sidecar's `producer`. A list keeps one rule
 # matching across a rename: reports archived before it keep the old name.
 [[rule]]
 bucket = "fuzz"
 display = "headline"
 producer = ["samplefuzzer", "oldfuzzer"]
-
-# Reproducers and harnesses named with the lab prefix.
-[[rule]]
-bucket = "lab"
-display = "quiet"
-process = "lab_*"
 
 # Throwaway programs a build system compiles to probe the compiler.
 [[rule]]

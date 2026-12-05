@@ -94,7 +94,7 @@ class AlertModeTest(PageStubbedCase):
         config = self.xdg / "crashkeep" / "config.toml"
         config.parent.mkdir(parents=True)
         config.write_text(
-            f'archive = "{self.reports}"\n', encoding="utf-8", newline="\n"
+            f'archive = "{self.reports.as_posix()}"\n', encoding="utf-8", newline="\n"
         )
         self.assertEqual(self.main("--mode", "alert", "--store", str(self.store)), 0)
         self.assertEqual(len(self.notifier.shown), 1)
@@ -118,7 +118,9 @@ class AlertModeTest(PageStubbedCase):
 
     def test_alert_with_its_lock_held_steps_aside(self) -> None:
         write_store(self.store)
-        lock = run_lock.acquire(self.state / cs_alert_record.LOCK_NAME, private=True)
+        lock = run_lock.acquire(
+            self.state / cs_alert_record.LOCK_NAME, private=cs_alert_record.PRIVATE_LOCK
+        )
         assert lock is not None
         with lock:
             self.assertEqual(self.alert(), 0)

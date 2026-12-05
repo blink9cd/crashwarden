@@ -1,0 +1,8 @@
+==7373==ERROR: AddressSanitizer: heap-use-after-free on address 0x603000000040 at pc 0x000100003e2c bp 0x00016fdff1d0 sp 0x00016fdff1c8
+READ of size 8 at 0x603000000040 thread T0
+    #0 0x100003e2c in abortTransaction /<build>/src/txn.c:61:14
+    #1 0x100003d10 in commit_log /<build>/src/log.c:203:5
+    #2 0x100003a20 in main /<build>/src/main.c:15:3
+
+SUMMARY: AddressSanitizer: heap-use-after-free /<build>/src/txn.c:61:14 in abortTransaction
+==7373==ABORTING

@@ -393,7 +393,7 @@ class InstallTimeTest(CliCase):
         archive = self.xdg / "crashkeep" / "config.toml"
         archive.parent.mkdir(parents=True)
         archive.write_text(
-            f'archive = "{self.reports}"\n', encoding="utf-8", newline="\n"
+            f'archive = "{self.reports.as_posix()}"\n', encoding="utf-8", newline="\n"
         )
         record = self.state_home / "crashkeep" / "last.json"
         record.parent.mkdir(parents=True)

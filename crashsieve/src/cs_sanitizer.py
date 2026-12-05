@@ -84,6 +84,7 @@ def _row(path: Path, parsed: Parsed, sidecar: Sidecar, modified: float) -> Row:
         producer=sidecar.producer,
         target=sidecar.target,
         link=sidecar.link,
+        reason="",
     )
 
 

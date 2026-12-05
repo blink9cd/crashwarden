@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import os
 import re
 import time
 import unittest
@@ -276,7 +277,7 @@ class InjectedHomeTests(test_signing._SignCase):
         self.codesign = FakeTool([("--force", 1, "", f"error: in {keychain}")])
         self.opts = dataclasses.replace(self.opts, home=self.home)
         result = self.gate(self.runner(), Configured(IDENTITY))
-        self.assertIn("error: in ~/Library/login.keychain-db", result.detail)
+        self.assertIn(f"error: in ~/Library{os.sep}login.keychain-db", result.detail)
         self.assertNotIn(str(self.home), result.detail)
 
     def test_the_setting_messages_use_the_injected_home(self) -> None:

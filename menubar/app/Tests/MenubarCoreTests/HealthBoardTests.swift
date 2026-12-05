@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import Testing
 
 @testable import MenubarCore
@@ -126,4 +127,12 @@ import Testing
   let output = Sample.status("devicepull", exit: 1, summary: "no copy for 7 days")
   board.record(HealthJudge.row(for: .devicepull, outcome: .exited(code: 1, output: output)))
   #expect(board.pullsDevices)
+}
+
+@Test func eachLightDrawsAsTheKitsSharedLight() {
+  // Pending has no kit light of its own: it draws as the shared gray dot, and the row's
+  // own detail still says it is checking.
+  let lights: [MenubarCore.Light] = [.good, .attention, .unknown, .pending, .off]
+  let kit: [MenubarKitCore.Light] = [.good, .attention, .unknown, .unknown, .off]
+  #expect(lights.map(\.kitLight) == kit)
 }

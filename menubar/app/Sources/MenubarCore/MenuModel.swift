@@ -1,7 +1,12 @@
 import Foundation
+import MenubarKitCore
 
 /// One waiting signature's row in the menu.
 public struct WaitingLine: Equatable, Sendable {
+  /// Every waiting row's dot: a waiting signature is a finding, blue, in the FINDINGS
+  /// section.
+  public static let light: MenubarKitCore.Light = .finding
+
   /// The signature, so a click can name it.
   public let signature: String
   /// The crashing process's name, drawn verbatim.
@@ -14,11 +19,27 @@ public struct WaitingLine: Equatable, Sendable {
 
 /// What the waiting section shows.
 public enum WaitingSection: Equatable, Sendable {
-  /// The newest rows, then the line counting the rest when any are not shown.
-  case rows([WaitingLine], more: String?)
+  /// The newest rows, and how many more only the crash report page shows: the menu counts
+  /// them in the kit's `MoreOnPage` note while `cut` is above 0.
+  case rows([WaitingLine], cut: Int)
   /// One line in place of rows: nothing waits, the file cannot be judged, or the app is not
   /// set up.
   case message(String)
+
+  /// Whether the section has no rows: a message stands in their place. Rows, or only the
+  /// note counting the rest, fill it.
+  public var isEmpty: Bool {
+    if case .message = self { return true }
+    return false
+  }
+
+  /// What the section shows with no rows: its message, which the kit draws as a
+  /// `MessageLine` under the heading. With rows it is never read, and names
+  /// `MenuText.nothingWaiting`, the line the section shows when nothing waits.
+  public var whenEmpty: WhenEmpty {
+    guard case .message(let text) = self else { return .message(MenuText.nothingWaiting) }
+    return .message(text)
+  }
 }
 
 /// One agent's health row in the menu.
@@ -58,15 +79,25 @@ public enum MenuAction: CaseIterable, Sendable {
   /// The SF Symbol drawn before the title. Decorative: VoiceOver reads the title alone.
   public var symbol: String {
     switch self {
-    case .openSweepPage: "arrow.up.right.square"
+    case .openSweepPage: "doc.text.magnifyingglass"
     case .check: "arrow.clockwise"
     case .settings: "gearshape"
     case .quit: "power"
     }
   }
 
-  /// Whether a divider sits above the row, setting Settings and Quit apart from the two
-  /// actions above them.
+  /// The Command-key equivalent for the action.
+  public var shortcut: Character {
+    switch self {
+    case .openSweepPage: "o"
+    case .check: "r"
+    case .settings: ","
+    case .quit: "q"
+    }
+  }
+
+  /// Whether a divider sits above the row, setting Settings apart from the actions above it
+  /// and Quit apart from Settings (whether collapsed or expanded).
   public var dividerAbove: Bool {
     self == .settings || self == .quit
   }
@@ -76,6 +107,12 @@ public enum MenuAction: CaseIterable, Sendable {
 public struct MenuModel: Equatable, Sendable {
   /// The most waiting rows the menu lists, so its height stays steady.
   public static let waitingRowLimit = 5
+  /// STATUS with no rows is left out: it is empty only when none of its rows has a value,
+  /// and FINDINGS and HEALTH already show why, or in the unconfigured menu.
+  public static let statusWhenEmpty = WhenEmpty.hide
+  /// HEALTH with no rows is left out: it is empty only in the unconfigured menu, whose
+  /// one line under FINDINGS says why.
+  public static let healthWhenEmpty = WhenEmpty.hide
 
   /// The title row's name.
   public let title: String
@@ -101,12 +138,41 @@ public struct MenuModel: Equatable, Sendable {
   public private(set) var disabledActions: Set<MenuAction>
   /// The Settings section's switches.
   public let settings: SettingsSection
+  /// The crash report (sweep) page the page action and each waiting row open; nil while
+  /// none is configured or its file is not yet written, when the page action shows
+  /// disabled with "no page yet".
+  public private(set) var page: String?
+  /// Whether a check is running, so its row shows `MenuText.checkingTrailing`.
+  public private(set) var checkRunning = false
 
-  /// The menu of a configured app at `version`, from `waiting`, `board`, and `settings`,
-  /// its status times worded at `time`.
+  /// The actions in their groups, each drawn under a divider of its own: a new group
+  /// starts at each action with `dividerAbove`.
+  public var actionGroups: [[MenuAction]] {
+    var groups: [[MenuAction]] = []
+    for action in actions {
+      if action.dividerAbove || groups.isEmpty {
+        groups.append([action])
+      } else {
+        groups[groups.count - 1].append(action)
+      }
+    }
+    return groups
+  }
+
+  /// The italic word shown at the right of `action`'s row: "Checking…" on the Check row
+  /// while a check runs, else none. The page action's "no page yet" is the kit's
+  /// `PageAction`, from `page`.
+  public func trailingText(for action: MenuAction) -> String? {
+    action == .check && checkRunning ? MenuText.checkingTrailing : nil
+  }
+
+  /// The menu of a configured app at `version`, from `waiting`, `board`, `settings`, and
+  /// `loginOn` (launchd's override for Start at login), its status times worded at `time`.
+  /// Its page is the settings' page file, which `pageWritten` clears while that file is not
+  /// there to open.
   public static func build(
     version: String, waiting: WaitingRead, board: HealthBoard, settings: MenubarSettings,
-    at time: WallTime
+    loginOn: Bool = true, at time: WallTime
   ) -> MenuModel {
     MenuModel(
       title: Layout.displayName, version: version, waitingHeader: header(waiting),
@@ -114,19 +180,37 @@ public struct MenuModel: Equatable, Sendable {
       status: StatusSection.lines(waiting: waiting, board: board, at: time),
       healthHeader: MenuText.healthHeader, health: board.rows.map(line(for:)),
       actions: MenuAction.allCases, disabledActions: board.alertsOff ? [.check] : [],
-      settings: SettingsSection.build(board: board, settings: settings))
+      settings: SettingsSection.build(board: board, settings: settings, loginOn: loginOn),
+      page: settings.pageFile)
   }
 
-  /// This menu, with the Check action disabled too while `checkRunning`, so a second click cannot
-  /// start a second check.
-  public func checking(_ checkRunning: Bool) -> MenuModel {
+  /// This menu with its page only when `written`: a configured page whose file is not yet
+  /// written has nothing to open, so the action shows "no page yet".
+  public func pageWritten(_ written: Bool) -> MenuModel {
     var menu = self
-    if checkRunning { menu.disabledActions.insert(.check) }
+    if !written {
+      menu.page = nil
+    }
     return menu
   }
 
-  /// The menu of an app without usable settings: one explaining row, and Quit.
-  public static func unconfigured(_ problem: SettingsProblem, version: String) -> MenuModel {
+  /// This menu while `checkRunning`: the Check action disabled too, so a second click cannot
+  /// start a second check, and showing "Checking…".
+  public func checking(_ checkRunning: Bool) -> MenuModel {
+    var menu = self
+    if checkRunning {
+      menu.disabledActions.insert(.check)
+      menu.checkRunning = true
+    }
+    return menu
+  }
+
+  /// The menu of an app without usable settings: one explaining row, the page action
+  /// disabled with no page to open (never hidden), Settings (with switches disabled),
+  /// and Quit.
+  public static func unconfigured(
+    _ problem: SettingsProblem, version: String, loginOn: Bool = true
+  ) -> MenuModel {
     let text: String
     switch problem {
     case .missing: text = MenuText.noSettings
@@ -135,8 +219,8 @@ public struct MenuModel: Equatable, Sendable {
     return MenuModel(
       title: Layout.displayName, version: version, waitingHeader: MenuText.waitingHeader,
       waiting: .message(text), statusHeader: MenuText.statusHeader, status: [],
-      healthHeader: MenuText.healthHeader, health: [], actions: [.quit], disabledActions: [],
-      settings: .empty)
+      healthHeader: MenuText.healthHeader, health: [], actions: [.openSweepPage, .settings, .quit],
+      disabledActions: [], settings: .unconfigured(loginOn: loginOn), page: nil)
   }
 
   /// The waiting header, with the group's count when the file reads.
@@ -146,8 +230,8 @@ public struct MenuModel: Equatable, Sendable {
   }
 
   /// The waiting section for `waiting`: the reason when it cannot be judged,
-  /// `MenuText.nothingWaiting` ("None") when none waits, else the first rows and a count
-  /// of the rest. A file only stale while the alerts are switched off says that instead,
+  /// `MenuText.nothingWaiting` ("None") when none waits, else the first rows and how many
+  /// of the rest only the page shows. A file only stale while the alerts are switched off says that instead,
   /// `MenuText.alertsSwitchedOff`.
   private static func section(_ waiting: WaitingRead, alertsOff: Bool) -> WaitingSection {
     switch waiting {
@@ -162,8 +246,9 @@ public struct MenuModel: Equatable, Sendable {
         return .message(MenuText.nothingWaiting)
       }
       let shown = snapshot.rows.prefix(waitingRowLimit).map(line(for:))
-      let rest = snapshot.waitingTotal - shown.count
-      return .rows(shown, more: rest > 0 ? MenuText.andMore(rest) : nil)
+      // The file guarantees the total is at least the rows it lists, so the cut is never
+      // below 0.
+      return .rows(shown, cut: snapshot.waitingTotal - shown.count)
     }
   }
 

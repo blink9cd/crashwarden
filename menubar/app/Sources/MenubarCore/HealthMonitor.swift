@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// Keeps the health board fresh: every tool is asked at start, every interval after, and
 /// whenever the menu opens. An answer that would light the dot on a row not already lit is

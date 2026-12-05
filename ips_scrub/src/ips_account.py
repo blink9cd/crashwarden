@@ -43,15 +43,15 @@ def account_names(
 
 def passwd_entry() -> tuple[str, str] | None:
     """This process's ``(login name, full name)`` from the account database, if any."""
-    if sys.platform == "win32":  # pragma: no cover - no account database module there
-        return None
-    import pwd  # POSIX only, so imported past the platform check
+    if sys.platform != "win32":  # pragma: only-on posix
+        import pwd
 
-    try:
-        record = pwd.getpwuid(os.getuid())
-    except KeyError:
-        return None
-    return record.pw_name, record.pw_gecos
+        try:
+            record = pwd.getpwuid(os.getuid())
+        except KeyError:
+            return None
+        return record.pw_name, record.pw_gecos
+    return None
 
 
 def current_account_names() -> tuple[str, ...]:

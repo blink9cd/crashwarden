@@ -69,6 +69,7 @@ def _is_complete(row: Row) -> bool:
         row.thread,
         row.build,
         row.os_version,
+        row.reason,
     )
     tuples = row.frames + row.abort + row.symbols
     return all(isinstance(v, str) for v in texts + tuples) and len(row.symbols) == len(
@@ -94,6 +95,7 @@ _BODY_KEYS = st.sampled_from(
         "faultingThread",
         "asi",
         "termination",
+        "exceptionReason",
     ]
 )
 

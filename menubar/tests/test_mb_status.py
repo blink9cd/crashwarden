@@ -7,21 +7,18 @@ launchd or reads the real ~/Library.
 
 from __future__ import annotations
 
-import dataclasses
 import json
-import subprocess
 import sys
 import types
 import unittest
-from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mb_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
-import cw_status  # noqa: E402 - on sys.path once _mb_fixtures is imported
 import mb_status  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_status  # noqa: E402 - on sys.path once _mb_fixtures is imported
 
 
 class StatusCase(unittest.TestCase):
@@ -30,7 +27,7 @@ class StatusCase(unittest.TestCase):
     def setUp(self) -> None:
         self.kit = fx.make_kit(self)
 
-    def gather(self) -> cw_status.StatusReport:
+    def gather(self) -> mk_status.StatusReport:
         """The report for the kit."""
         return mb_status.gather_status(self.kit.host, self.kit.layout)
 
@@ -72,129 +69,22 @@ class HealthyTest(StatusCase):
         self.assertEqual(rows["settings"], "ok")
 
 
-class AgentTest(StatusCase):
-    """The agent's state: absent needs attention, an odd answer cannot be judged."""
-
-    def test_an_unloaded_agent_needs_attention(self) -> None:
-        self.kit.install_app()
-        self.kit.launchd.loaded.clear()
-        self.assertEqual(self.rows()["agent"], "absent")
-        self.assertIn(
-            "needs attention: the agent is absent, not loaded", self.reasons()
-        )
-        self.assertNotIn("process", self.rows())
-
-    def test_an_unexpected_answer_cannot_be_judged(self) -> None:
-        self.kit.install_app()
-        self.kit.launchd.unknown.add(self.kit.layout.launchd_label)
-        report = self.gather()
-        self.assertEqual(report.exit_code, 2)
-        self.assertEqual(dict(report.rows)["agent"], "unknown")
-
-
-class ProcessTest(StatusCase):
-    """Each `launchctl print` answer: a failed or crashed app needs attention."""
-
-    def judge(self, text: str) -> tuple[str, list[str]]:
-        """The process row and the reasons, with launchctl printing `text`."""
-        self.kit.install_app()
-        self.kit.print_text = text
-        report = self.gather()
-        return dict(report.rows)["process"], [r.text for r in report.reasons]
-
-    def test_a_running_app_is_healthy(self) -> None:
-        self.assertEqual(self.judge(fx.PRINT_RUNNING), ("running", []))
-
-    def test_a_quit_app_stays_healthy(self) -> None:
-        # Quit exits 0, and the app stays closed until the next login.
-        self.assertEqual(self.judge(fx.PRINT_QUIT), ("not running", []))
-
-    def test_an_app_not_yet_started_is_healthy(self) -> None:
-        self.assertEqual(self.judge(fx.PRINT_NOT_STARTED), ("not running", []))
-
-    def test_a_failed_exit_needs_attention(self) -> None:
-        self.assertEqual(
-            self.judge(fx.PRINT_FAILED), ("not running", ["the app last exited 1"])
-        )
-
-    def test_a_crash_needs_attention(self) -> None:
-        self.assertEqual(
-            self.judge(fx.PRINT_CRASHED),
-            ("not running", ["the app was last ended by a signal: Trace/BPT trap: 5"]),
-        )
-
-    def test_another_state_is_shown_as_launchd_says_it(self) -> None:
-        text = "\tstate = spawn scheduled\n\tlast exit code = 0\n"
-        self.assertEqual(self.judge(text), ("spawn scheduled", []))
-
-    def test_a_print_it_cannot_read_says_unknown(self) -> None:
-        # launchctl print's format is undocumented: unread text adds no reason.
-        self.assertEqual(self.judge("an unfamiliar format\n"), ("unknown", []))
-
-
-class LaunchConstraintTest(StatusCase):
-    """The launch constraint launchd keys the agent on is shown, never a reason."""
-
-    def test_each_constraint_is_named(self) -> None:
-        for text, shown in (
-            (fx.PRINT_CDHASH, "cdhash"),
-            (fx.PRINT_IDENTITY, "signing-identity"),
-        ):
-            with self.subTest(shown=shown):
-                self.kit.install_app()
-                self.kit.print_text = text
-                report = self.gather()
-                self.assertEqual(dict(report.rows)["launch constraint"], shown)
-                self.assertEqual(report.reasons, ())
-
-
 class AppTest(StatusCase):
-    """The installed app: missing or failing its signature needs attention."""
+    """The installed app, judged by the kit against the signer install recorded."""
 
-    def test_a_missing_app_needs_attention(self) -> None:
+    def test_the_app_is_checked_by_the_kit_against_the_pinned_signer(self) -> None:
         self.kit.install_app()
-        self.kit.executable().unlink()
-        self.assertEqual(self.rows()["app"], "missing")
-        self.assertTrue(any("the app is missing" in r for r in self.reasons()))
-
-    def test_a_failing_signature_needs_attention(self) -> None:
-        self.kit.install_app()
-        self.kit.tools.verify_rc = 1
-        self.assertEqual(self.rows()["app"], "signature fails")
-        self.assertTrue(any("codesign --verify" in r for r in self.reasons()))
-
-    def test_codesign_that_cannot_run_cannot_be_judged(self) -> None:
-        self.kit.install_app()
-        self.kit.tools.missing.add("codesign")
-        report = self.gather()
-        self.assertEqual(report.exit_code, 2)
-        self.assertEqual(dict(report.rows)["app"], "unchecked")
-        self.assertEqual(
-            self.reasons(), ["cannot judge: codesign could not run: codesign"]
+        with mock.patch.object(
+            mb_status.mk_status, "check_app", wraps=mk_status.check_app
+        ) as check_app:
+            self.gather()
+        check_app.assert_called_once_with(
+            self.kit.host,
+            self.kit.paths.app_bundle,
+            executable=self.kit.layout.executable,
+            requirement=fx.FAKE_REQUIREMENT,
+            unpinned=mb_status.UNPINNED,
         )
-
-    def test_codesign_that_times_out_cannot_be_judged(self) -> None:
-        self.kit.install_app()
-
-        def timing_out(
-            argv: Sequence[str], *, cwd: Path, timeout: float
-        ) -> subprocess.CompletedProcess[str]:
-            raise subprocess.TimeoutExpired(list(argv), timeout)
-
-        host = dataclasses.replace(self.kit.host, run=timing_out)
-        report = mb_status.gather_status(host, self.kit.layout)
-        self.assertEqual(dict(report.rows)["app"], "unchecked")
-        self.assertIn(
-            "cannot judge: codesign did not finish within 10 s",
-            [f"{r.kind}: {r.text}" for r in report.reasons],
-        )
-
-    def test_the_verify_is_strict_on_the_installed_app(self) -> None:
-        self.kit.install_app()
-        self.gather()
-        verify = self.kit.tools.calls[-1]
-        self.assertEqual(verify[:3], ["codesign", "--verify", "--strict"])
-        self.assertEqual(Path(verify[-1]), self.kit.paths.app_bundle)
 
     def test_the_verify_demands_the_requirement_install_recorded(self) -> None:
         self.kit.install_app()
@@ -262,6 +152,7 @@ class SettingsTest(StatusCase):
             self.reasons(),
         )
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file ownership")
     def test_settings_another_user_owns_are_refused(self) -> None:
         # As the app refuses them (OwnedFile.refusal), whatever they say: the uid the
         # check compares against is moved, since a test cannot chown a file away.
@@ -274,6 +165,7 @@ class SettingsTest(StatusCase):
                 self.reasons(),
             )
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX file modes")
     def test_settings_the_group_or_others_can_write_are_refused(self) -> None:
         self.kit.install_app()
         for mode in (0o664, 0o646):
@@ -352,7 +244,7 @@ class OffTest(StatusCase):
         """The report is the off report: verdict off, exit 0, no reasons."""
         report = self.gather()
         self.assertTrue(report.off)
-        self.assertEqual(report.verdict, cw_status.OFF_VERDICT)
+        self.assertEqual(report.verdict, mk_status.OFF_VERDICT)
         self.assertEqual(report.exit_code, 0)
         self.assertEqual(report.reasons, ())
         self.assertEqual(report.rows, (("agent", "switched off"),))
@@ -414,7 +306,7 @@ class OffTest(StatusCase):
 
     def test_the_json_form_says_off(self) -> None:
         self.switch_off()
-        document = json.loads(cw_status.report_json(self.gather()))
+        document = json.loads(mk_status.report_json(self.gather()))
         self.assertEqual(document["verdict"], "off")
         self.assertEqual(document["summary"], "off (switched off)")
         self.assertEqual(document["exit_code"], 0)
@@ -433,10 +325,16 @@ class FormsTest(StatusCase):
         lines = mb_status.format_lines(self.gather())
         self.assertEqual(lines[1], "- cannot judge: not installed; run --mode install")
 
+    def test_the_text_carries_the_stem(self) -> None:
+        lines = mb_status.format_lines(
+            mk_status.off_report(mb_status.TOOL, (mb_status.OFF_ROW,))
+        )
+        self.assertTrue(lines[0].startswith("crashwarden menubar: "))
+
     def test_the_json_names_this_tool(self) -> None:
         self.kit.install_app()
         self.kit.launchd.loaded.clear()
-        document = json.loads(cw_status.report_json(self.gather()))
+        document = json.loads(mk_status.report_json(self.gather()))
         self.assertEqual(document["format"], 1)
         self.assertEqual(document["tool"], "menubar")
         self.assertEqual(document["exit_code"], 1)

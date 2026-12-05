@@ -291,7 +291,7 @@ agent, which is how to pick up a moved interpreter. A published copy always inst
 direct form; when the tree also holds the stable launcher (the author's source tree does),
 the agent starts through it instead, and a launcher present but not healthy refuses the
 install with `ERROR: <reason>` and writes nothing
-([cw_launcher.md](../cw_launcher/cw_launcher.md) has the details).
+([cw_launcher.md](../cw_launcher/cw_launcher.md) has the details). The plist, in either form, names Crashwarden.app (`local.crashwarden.menubar`) through `AssociatedBundleIdentifiers`, so System Settings' Login Items lists the agent under that app.
 
 Check health:
 

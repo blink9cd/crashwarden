@@ -27,6 +27,7 @@ import sys
 import unittest
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -156,6 +157,9 @@ class LinkedFolderTest(SignableCase):
 class AncestorTest(SignableCase):
     """M1: every folder from the root down is judged, not just the output folder."""
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX directory modes do not exist on Windows"
+    )
     def test_an_ancestor_others_may_write_is_refused(self) -> None:
         shared = self.root / "shared"
         inner = shared / "out"
@@ -179,6 +183,9 @@ class AncestorTest(SignableCase):
             app_bundle.require_signable_folder(inner, self.kit.home), inner
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX ownership does not exist on Windows"
+    )
     def test_a_sticky_ancestor_holding_another_user_s_folder_is_refused(self) -> None:
         sticky = self.root / "sticky"
         inner = sticky / "theirs" / "out"
@@ -206,6 +213,9 @@ class AncestorTest(SignableCase):
             self.out_dir,
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX ownership does not exist on Windows"
+    )
     def test_an_output_folder_of_root_s_is_refused(self) -> None:
         # Root may own a folder above it, but the output folder itself must be yours.
         lstat = _lstat_with(
@@ -283,10 +293,20 @@ class AssembledWhereSignedTest(SignableCase):
 
     def test_a_bundle_that_cannot_be_written_fails(self) -> None:
         (self.out_dir / _APP).rmdir()
-        self.out_dir.chmod(_READ_ONLY_MODE)
-        self.addCleanup(self.out_dir.chmod, _OWN_MODE)
-        with self.assertRaises(app_bundle.BuildFailed) as caught:
-            self.assemble_into(self.out_dir)
+        if sys.platform == "win32":
+            # Windows ignores POSIX 0555 directory bits for the file's owner; inject the OSError.
+            with (
+                mock.patch.object(
+                    app_bundle.shutil, "copy2", side_effect=PermissionError("denied")
+                ),
+                self.assertRaises(app_bundle.BuildFailed) as caught,
+            ):
+                self.assemble_into(self.out_dir)
+        else:
+            self.out_dir.chmod(_READ_ONLY_MODE)
+            self.addCleanup(self.out_dir.chmod, _OWN_MODE)
+            with self.assertRaises(app_bundle.BuildFailed) as caught:
+                self.assemble_into(self.out_dir)
         self.assertIn("could not assemble", str(caught.exception))
 
 

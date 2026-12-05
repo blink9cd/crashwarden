@@ -63,7 +63,7 @@ class InstallTest(CliCase):
         config = self.xdg / "crashkeep" / "config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(
-            f'archive = "{self.reports}"\n', encoding="utf-8", newline="\n"
+            f'archive = "{self.reports.as_posix()}"\n', encoding="utf-8", newline="\n"
         )
         if ran:
             record = self.state_home / "crashkeep" / "last.json"
@@ -135,9 +135,8 @@ class InstallTest(CliCase):
     def test_an_unsafe_path_is_a_usage_error(self) -> None:
         write_store(self.store)
         self.write_crashkeep_config()
-        bad_store = self.root / "a\nb.toml"
-        write_store(bad_store)
-        code, install = self.install("--store", str(bad_store))
+        self.host = dataclasses.replace(self.host, python=str(self.root / "py\n3"))
+        code, install = self.install("--store", str(self.store))
         self.assertEqual(code, 2)
         self.assertIn("control character", self.err.getvalue())
         install.assert_not_called()

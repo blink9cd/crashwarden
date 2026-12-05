@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The agents the Settings section can switch, in its order: the three health rows' agents,
 /// then the menu-bar app itself.
@@ -11,6 +12,15 @@ public enum AgentSwitch: String, CaseIterable, Sendable {
   case devicepull
   /// The menu-bar app's own agent.
   case menubar
+
+  /// The agent switch corresponding to a health-row `tool`.
+  init(tool: Tool) {
+    switch tool {
+    case .crashkeep: self = .crashkeep
+    case .crashsieve: self = .crashsieve
+    case .devicepull: self = .devicepull
+    }
+  }
 }
 
 /// What one switch turns on and off.
@@ -31,16 +41,25 @@ public struct SwitchRow: Equatable, Sendable {
   public let isOn: Bool
 }
 
-/// The Settings section's two groups, read from the tools' latest status answers, never
-/// from a copy the app keeps, so a switch always shows what somebody read.
+/// The Settings section's groups, read from the tools' latest status answers and launchd's
+/// per-user override table, never from a copy the app keeps, so a switch always shows what
+/// somebody read.
 public struct SettingsSection: Equatable, Sendable {
-  /// The agent switches, in `AgentSwitch` order.
+  /// The health-row agent switches, in `Tool` order.
   public let agents: [SwitchRow]
   /// devicepull's device switches, in the order its answer lists them.
   public let devices: [SwitchRow]
+  /// The menu-bar app's own Start at login switch, in the CRASHWARDEN group; nil when a
+  /// configured settings file predates the `menubar` key.
+  public let login: SwitchRow?
 
-  /// No switches: the section of an app without usable settings.
-  public static let empty = SettingsSection(agents: [], devices: [])
+  /// The section of an app without usable settings: only Start at login, drawn disabled.
+  public static func unconfigured(loginOn: Bool = true) -> SettingsSection {
+    SettingsSection(
+      agents: [], devices: [],
+      login: SwitchRow(
+        id: .agent(.menubar), title: MenuText.switchName(.menubar), isOn: loginOn))
+  }
 
   /// The label prefix of a devicepull row that describes a device.
   static let devicePrefix = "device "
@@ -51,29 +70,30 @@ public struct SettingsSection: Equatable, Sendable {
   /// The most characters a device's label shows, devicepull's own cap.
   static let labelCap = 40
 
-  /// The section for `board` and `settings`. An agent with an answer is on unless its
-  /// verdict is "off"; one without an answer is left out until the next refresh, since a
-  /// row lights green only with an answer. The app's own row shows, on, whenever the
-  /// settings name its script: the app is running. The devices come from devicepull's
-  /// answer, when the settings name devicepull.
-  public static func build(board: HealthBoard, settings: MenubarSettings) -> SettingsSection {
+  /// The section for `board`, `settings`, and `loginOn` (from launchd's overrides). An agent
+  /// with an answer is on unless its verdict is "off"; one without an answer is left out
+  /// until the next refresh, since a row lights green only with an answer. Start at login
+  /// shows whenever the settings name `menubar`, driven by `loginOn`. The devices come from
+  /// devicepull's answer, when the settings name devicepull.
+  public static func build(
+    board: HealthBoard, settings: MenubarSettings, loginOn: Bool = true
+  ) -> SettingsSection {
     SettingsSection(
-      agents: AgentSwitch.allCases.compactMap { agentRow($0, board: board, settings: settings) },
+      agents: Tool.allCases.compactMap { agentRow($0, board: board) },
       devices: settings.tools[.devicepull] == nil
-        ? [] : (answer(of: .devicepull, on: board)?.rows ?? []).compactMap(deviceRow))
+        ? [] : (answer(of: .devicepull, on: board)?.rows ?? []).compactMap(deviceRow),
+      login: settings.menubar.map { _ in
+        SwitchRow(id: .agent(.menubar), title: MenuText.switchName(.menubar), isOn: loginOn)
+      })
   }
 
-  /// The switch for `agent`, or nil when there is nothing read to show for it.
-  private static func agentRow(_ agent: AgentSwitch, board: HealthBoard, settings: MenubarSettings)
-    -> SwitchRow?
-  {
-    let title = MenuText.switchName(agent)
-    guard let tool = Tool(rawValue: agent.rawValue) else {
-      // The menu-bar app has no health row: the switch shows whenever it can be used.
-      return settings.menubar.map { _ in SwitchRow(id: .agent(agent), title: title, isOn: true) }
-    }
+  /// The switch for `tool`, or nil when there is nothing read to show for it.
+  private static func agentRow(_ tool: Tool, board: HealthBoard) -> SwitchRow? {
+    let agent = AgentSwitch(tool: tool)
     return answer(of: tool, on: board).map {
-      SwitchRow(id: .agent(agent), title: title, isOn: $0.verdict != HealthReport.offVerdict)
+      SwitchRow(
+        id: .agent(agent), title: MenuText.switchName(agent),
+        isOn: $0.verdict != HealthReport.offVerdict)
     }
   }
 
@@ -127,28 +147,33 @@ public enum SettingsCommands {
   /// more covers the interpreter's start and each poll's last sleep.
   public static let timeoutSeconds: Double = 150
 
-  /// The command switching `id` on when `isOn`, else off: `<script> --mode enable|disable`
-  /// for an agent, and devicepull's `--mode set-device --id <id> --enabled true|false` for
-  /// a device. Nil when the settings name no script for it.
+  /// The command switching `id` on when `isOn`, else off: `LoginToggle.command` for Start at
+  /// login, `<script> --mode enable|disable` for an agent, and devicepull's
+  /// `--mode set-device --id <id> --enabled true|false` for a device. Nil when the settings
+  /// name no script for it.
   public static func toggle(_ id: SwitchID, to isOn: Bool, settings: MenubarSettings) -> Command? {
-    let script: String?
-    let arguments: [String]
     switch id {
     case .agent(let agent):
-      // The menu-bar app is the one agent that is not a health row's tool.
-      if let tool = Tool(rawValue: agent.rawValue) {
-        script = settings.tools[tool]
-      } else {
-        script = settings.menubar
+      guard let tool = Tool(rawValue: agent.rawValue) else {
+        return settings.menubar.map {
+          LoginToggle.command(
+            python: settings.python, menubar: $0, turnOn: isOn, timeoutSeconds: timeoutSeconds)
+        }
       }
-      arguments = ["--mode", isOn ? "enable" : "disable"]
+      return settings.tools[tool].map {
+        Command(
+          executable: settings.python, arguments: [$0, "--mode", isOn ? "enable" : "disable"],
+          timeoutSeconds: timeoutSeconds)
+      }
     case .device(let device):
-      script = settings.tools[.devicepull]
-      arguments = ["--mode", "set-device", "--id", device, "--enabled", isOn ? "true" : "false"]
-    }
-    return script.map {
-      Command(
-        executable: settings.python, arguments: [$0] + arguments, timeoutSeconds: timeoutSeconds)
+      return settings.tools[.devicepull].map {
+        Command(
+          executable: settings.python,
+          arguments: [
+            $0, "--mode", "set-device", "--id", device, "--enabled", isOn ? "true" : "false",
+          ],
+          timeoutSeconds: timeoutSeconds)
+      }
     }
   }
 
@@ -157,9 +182,9 @@ public enum SettingsCommands {
   /// exit code.
   public static func failure(for outcome: CommandOutcome) -> String? {
     switch outcome {
-    case .exited(code: 0, _):
+    case .exited(code: 0, _, _):
       return nil
-    case .exited(let code, let output):
+    case .exited(let code, let output, _):
       return MenuText.switchFailed(firstLine(of: output) ?? MenuText.commandExited(code))
     case .timedOut:
       return MenuText.switchFailed(MenuText.commandTimedOut)

@@ -363,7 +363,7 @@ def sign_argv(
     ]
 
 
-def _running_uid() -> int | None:
+def _running_uid() -> int | None:  # pragma: only-on posix
     """The running user's id, or None on Windows, which has no POSIX owner."""
     if sys.platform == "win32":  # pragma: only-on win32
         return None
@@ -391,6 +391,22 @@ def _secure_levels(canonical: Path) -> list[Path]:
     return [*reversed(canonical.parents), canonical]
 
 
+def _judge_posix_owner_and_mode(
+    where: str, status: os.stat_result, *, final: bool
+) -> None:  # pragma: only-on posix
+    """Refused unless `status` is owned and moded safely under POSIX rules."""
+    uid = _running_uid()
+    owners = (uid,) if final else (uid, _ROOT_UID)
+    if status.st_uid not in owners:
+        raise Refused(f"{where} belongs to another user; refusing to sign there")
+    mode = stat.S_IMODE(status.st_mode)
+    if mode & _SHARED_WRITE and (final or not mode & stat.S_ISVTX):
+        raise Refused(
+            f"{where} has mode {mode:04o}, which lets group or others write it: run "
+            "chmod go-w on it, or choose another output folder"
+        )
+
+
 def _judge_level(
     level: Path, status: os.stat_result, *, final: bool, home: Path, shown: str
 ) -> None:
@@ -399,7 +415,8 @@ def _judge_level(
     The output folder itself (`final`) must be the user's own and not group or other
     writable at all. A folder above it may be root's too, and may be writable by others
     only when sticky: then no one but an entry's owner (the user or root, as every level
-    below is held to) can move or replace that entry.
+    below is held to) can move or replace that entry. On Windows, which has no POSIX
+    owners or directory mode bits, only the real-folder check applies.
     """
     where = (
         f"the output folder {shown}"
@@ -409,15 +426,9 @@ def _judge_level(
     )
     if not stat.S_ISDIR(status.st_mode):
         raise Refused(f"{where} is not a folder (a link?); refusing to sign there")
-    owners = (_running_uid(),) if final else (_running_uid(), _ROOT_UID)
-    if status.st_uid not in owners:
-        raise Refused(f"{where} belongs to another user; refusing to sign there")
-    mode = stat.S_IMODE(status.st_mode)
-    if mode & _SHARED_WRITE and (final or not mode & stat.S_ISVTX):
-        raise Refused(
-            f"{where} has mode {mode:04o}, which lets group or others write it: run "
-            "chmod go-w on it, or choose another output folder"
-        )
+    if sys.platform == "win32":  # pragma: only-on win32
+        return
+    _judge_posix_owner_and_mode(where, status, final=final)  # pragma: only-on posix
 
 
 def require_signable_folder(

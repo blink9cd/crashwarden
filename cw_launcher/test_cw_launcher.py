@@ -17,8 +17,6 @@ reaches the subject beside this file, never the working directory.
 
 from __future__ import annotations
 
-import importlib
-import json
 import os
 import shutil
 import stat
@@ -48,8 +46,6 @@ CLIENT_DIR = Path("utilities", "stable_launcher", "src")
 #: The launcher profile crashwarden's agents start through, and its two files' folder.
 PROFILE = "crashwarden"
 PROFILE_DIR = Path("utilities", "stable_launcher", "profiles", PROFILE)
-#: The tile the profile's app icon is drawn from, relative to the checkout's root.
-TILE = "projects/crashwarden/crashsieve/icon/tile.svg"
 #: The three commands crashwarden's profile may start, and the one its launch check runs.
 PROFILE_SCRIPTS = [
     "projects/crashwarden/crashkeep/crashkeep.py",
@@ -126,13 +122,61 @@ class CheckoutCase(unittest.TestCase):
         self.root = Path(box.name) / "checkout"
         (self.root / ".git").mkdir(parents=True)
         self.location = self.root.joinpath(*cw_launcher._LAYOUT)
+        self._extra_modes: dict[tuple[int, int], int] = {}
         for name, value in (("_LOCATION", self.location), ("_PLATFORM", "darwin")):
             patcher = mock.patch.object(cw_launcher, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        if sys.platform == "win32":
+            self._install_posix_stat_seams()
         imports = fresh_imports()
         imports.__enter__()
         self.addCleanup(imports.__exit__, None, None, None)
+
+    def _install_posix_stat_seams(self) -> None:
+        """Stand in for POSIX uid and mode bits when simulating darwin on Windows."""
+        real_lstat = os.lstat
+        real_fstat = os.fstat
+
+        def normalize(info: os.stat_result) -> os.stat_result:
+            fields = list(info)
+            mode = (info.st_mode & ~cw_launcher._WRITABLE_BY_OTHERS) | (
+                self._extra_modes.get((info.st_dev, info.st_ino), 0)
+            )
+            fields[stat.ST_MODE] = mode
+            return os.stat_result(fields)
+
+        for name, value in (
+            ("_uid", lambda: 0),
+            ("_lstat", lambda path: normalize(real_lstat(path))),
+            ("_fstat", lambda fd: normalize(real_fstat(fd))),
+        ):
+            patcher = mock.patch.object(cw_launcher, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @contextmanager
+    def writable_by(self, path: Path, bits: int) -> Iterator[None]:
+        """Mark *path* writable by group or others, portably across POSIX and Windows."""
+        if sys.platform == "win32":
+            info = os.lstat(path)
+            key = (info.st_dev, info.st_ino)
+            previous = self._extra_modes.get(key)
+            self._extra_modes[key] = bits
+            try:
+                yield
+            finally:
+                if previous is None:
+                    self._extra_modes.pop(key, None)
+                else:
+                    self._extra_modes[key] = previous
+            return
+        mode = path.stat().st_mode
+        path.chmod(mode | bits)
+        try:
+            yield
+        finally:
+            path.chmod(mode)
 
     def plant(self, source: str = STUB_SOURCE) -> Path:
         """Write a client holding *source* into the checkout; return its folder."""
@@ -164,6 +208,10 @@ class LayoutTest(unittest.TestCase):
             ("projects", "crashwarden", "cw_launcher", "cw_launcher.py"),
         )
         self.assertEqual(cw_launcher._LAYOUT[-1], Path(cw_launcher.__file__).name)
+
+    def test_windows_has_no_user_id(self) -> None:
+        with mock.patch.object(sys, "platform", "win32"):
+            self.assertIsNone(cw_launcher._uid())
 
 
 class LoaderTest(CheckoutCase):
@@ -258,8 +306,8 @@ class TrustTest(CheckoutCase):
 
     def test_a_root_writable_by_others_is_refused(self) -> None:
         self.plant(TRAP_SOURCE)
-        self.root.chmod(self.root.stat().st_mode | OTHER_WRITE)
-        self.assert_refused()
+        with self.writable_by(self.root, OTHER_WRITE):
+            self.assert_refused()
 
     def test_each_folder_down_to_the_client_writable_by_the_group_is_refused(
         self,
@@ -267,19 +315,14 @@ class TrustTest(CheckoutCase):
         folder = self.plant(TRAP_SOURCE)
         for depth in range(len(CLIENT_DIR.parts)):
             place = self.root.joinpath(*CLIENT_DIR.parts[: depth + 1])
-            with self.subTest(place=place.name):
-                mode = place.stat().st_mode
-                place.chmod(mode | GROUP_WRITE)
-                try:
-                    self.assert_refused()
-                finally:
-                    place.chmod(mode)
+            with self.subTest(place=place.name), self.writable_by(place, GROUP_WRITE):
+                self.assert_refused()
         self.assertTrue((folder / f"{CLIENT}.py").is_file())
 
     def test_a_client_file_writable_by_others_is_refused(self) -> None:
         client = self.plant(TRAP_SOURCE) / f"{CLIENT}.py"
-        client.chmod(client.stat().st_mode | OTHER_WRITE)
-        self.assert_refused()
+        with self.writable_by(client, OTHER_WRITE):
+            self.assert_refused()
 
     def test_a_foreign_owned_client_file_is_refused(self) -> None:
         client = self.plant(TRAP_SOURCE) / f"{CLIENT}.py"
@@ -307,10 +350,6 @@ class TrustTest(CheckoutCase):
         self.plant(TRAP_SOURCE)
         with mock.patch.object(cw_launcher, "_uid", lambda: None):
             self.assert_refused()
-
-    def test_windows_has_no_user_id(self) -> None:
-        with mock.patch.object(sys, "platform", "win32"):
-            self.assertIsNone(cw_launcher._uid())
 
     def test_a_symlinked_folder_is_refused(self) -> None:
         # The attacker's folder, linked into place: lstat sees the link, not its target.
@@ -431,54 +470,6 @@ class RealClientTest(CheckoutCase):
         run = FakeRun(0, LAUNCHER)
         self.assertIsNone(self.program(run))
         self.assertEqual(run.calls, [])
-
-
-class RealProfileTest(unittest.TestCase):
-    """The tree's own crashwarden profile loads, and names a tile and probe it holds."""
-
-    def setUp(self) -> None:
-        """Find the tree's root and its layout loader, or skip in a published copy."""
-        root = cw_launcher._launcher_root(Path(cw_launcher.__file__).resolve())
-        loader = None if root is None else root / CLIENT_DIR / "launcher_layout.py"
-        if root is None or loader is None or not loader.is_file():
-            self.skipTest("this tree holds no stable_launcher (a published copy)")
-        self.root = root
-        self.folder = root / PROFILE_DIR
-        imports = fresh_imports()
-        imports.__enter__()
-        self.addCleanup(imports.__exit__, None, None, None)
-        sys.modules.pop("launcher_layout", None)
-        sys.path.insert(0, str(root / CLIENT_DIR))
-        self.layout = importlib.import_module("launcher_layout").load_layout(
-            self.folder / "layout.json"
-        )
-
-    def test_the_identity_is_crashwarden_launcher_s(self) -> None:
-        names = ("bundle_id", "check_label", "display_name", "app_name", "data_dir")
-        self.assertEqual(
-            {name: getattr(self.layout, name) for name in names},
-            {
-                "bundle_id": "local.crashwarden.launcher",
-                "check_label": "local.crashwarden.launcher.check",
-                "display_name": "Crashwarden Launcher",
-                "app_name": "Crashwarden Launcher.app",
-                "data_dir": "Library/Application Support/crashwarden/launcher",
-            },
-        )
-
-    def test_the_icon_is_the_tile_in_this_tree(self) -> None:
-        self.assertEqual(self.layout.icon, TILE)
-        self.assertTrue((self.root / TILE).is_file())
-
-    def test_the_allowlist_holds_the_three_commands_and_the_probe(self) -> None:
-        text = (self.folder / "allowlist.json").read_text(encoding="utf-8")
-        scripts = json.loads(text)["scripts"]
-        self.assertEqual(scripts, PROFILE_SCRIPTS)
-        self.assertEqual(self.layout.probe, PROBE)
-        self.assertIn(PROBE, [Path(script).name for script in scripts])
-        for script in scripts:
-            with self.subTest(script=script):
-                self.assertTrue((self.root / script).is_file())
 
 
 def load_tests(

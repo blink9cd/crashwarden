@@ -17,7 +17,8 @@ import plistlib
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 import os_schedule_gen as sa
 from _fixtures import FAKE_PATH, FAKE_PYTHON, FAKE_SCRIPT
@@ -239,6 +240,24 @@ class LaunchdKeywordTests(unittest.TestCase):
             plist["StandardOutPath"], "/var/tmp/state/logs/launchd.out.log"
         )
 
+    def test_state_dir_logs_always_render_as_posix_paths(self) -> None:
+        # Generating a macOS launchd plist on Windows passes a WindowsPath state_dir;
+        # the rendered log paths must still use POSIX forward slashes.
+        with mock.patch.object(
+            sa, "logs_dir", return_value=PureWindowsPath("/var/tmp/state/logs")
+        ):
+            plist = plistlib.loads(
+                sa.build_launchd_plist(
+                    _WEEKLY, FAKE_PYTHON, FAKE_SCRIPT, Path("/var/tmp/state"), FAKE_PATH
+                )
+            )
+        self.assertEqual(
+            plist["StandardOutPath"], "/var/tmp/state/logs/launchd.out.log"
+        )
+        self.assertEqual(
+            plist["StandardErrorPath"], "/var/tmp/state/logs/launchd.err.log"
+        )
+
     def test_a_launchd_label_outside_the_safe_set_is_refused(self) -> None:
         # The label names the plist file, so a separator in it would place the file
         # outside LaunchAgents: the same set a unit name is held to.
@@ -343,6 +362,47 @@ class LaunchdEnvironmentTests(unittest.TestCase):
         default = signature.parameters["environment"].default
         with self.assertRaises(TypeError):
             default["TMPDIR"] = "/var/tmp/leak/"
+
+
+class AssociatedAppsTests(unittest.TestCase):
+    """`apps` names the app an agent belongs to; none writes no key at all."""
+
+    def _plist(self, **keywords: object) -> dict[str, object]:
+        data = sa.build_launchd_plist(
+            sa.DailySchedule(hour=6, minute=0),
+            "/usr/bin/python3",
+            "/opt/tool/tool.py",
+            None,
+            "/usr/bin:/bin",
+            **keywords,  # type: ignore[arg-type] # each test passes a valid keyword
+        )
+        result: dict[str, object] = plistlib.loads(data)
+        return result
+
+    def test_no_apps_writes_no_key(self) -> None:
+        self.assertNotIn(sa.ASSOCIATED_KEY, self._plist())
+
+    def test_apps_are_written_in_order(self) -> None:
+        plist = self._plist(apps=("local.example.app", "local.example.other"))
+        self.assertEqual(
+            plist[sa.ASSOCIATED_KEY], ["local.example.app", "local.example.other"]
+        )
+
+    def test_the_entry_helper(self) -> None:
+        self.assertEqual(sa.associated_entry(()), {})
+        self.assertEqual(
+            sa.associated_entry(("local.example.app",)),
+            {"AssociatedBundleIdentifiers": ["local.example.app"]},
+        )
+
+    def test_an_empty_id_is_refused(self) -> None:
+        for bad in ("", " "):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sa.associated_entry((bad,))
+
+    def test_a_non_string_id_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            sa.associated_entry((7,))  # type: ignore[arg-type] # the wrong type is the test
 
 
 class CronKeywordTests(unittest.TestCase):

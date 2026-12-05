@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
@@ -49,6 +50,13 @@ from cs_page_views import PageModel as PageModel
 from cs_page_views import ReportView as ReportView
 from cs_page_views import SignatureView as SignatureView
 from cs_page_views import SimulatedView as SimulatedView
+from cs_presence import (
+    DELETED,
+    RETIRED,
+    Presence,
+    archive_counts,
+    classify_file,
+)
 from cs_row import Row, capture_time
 from cs_size import size_of
 from cs_store import Entry, Store
@@ -144,7 +152,9 @@ def _newest_first(timed: Sequence[_Timed], untimed: Sequence[Row]) -> list[Row]:
     return [row for _, row in ordered] + list(untimed)
 
 
-def _reports(rows: Sequence[Row], cap: int) -> tuple[ReportView, ...]:
+def _reports(
+    rows: Sequence[Row], cap: int, states: Sequence[str]
+) -> tuple[ReportView, ...]:
     """The first `cap` of already-ordered rows as report views."""
     return tuple(
         ReportView(
@@ -156,8 +166,9 @@ def _reports(rows: Sequence[Row], cap: int) -> tuple[ReportView, ...]:
             r.target,
             r.link,
             source_label(r),
+            state,
         )
-        for r in rows[:cap]
+        for r, state in zip(rows[:cap], states[:cap], strict=True)
     )
 
 
@@ -169,6 +180,7 @@ def _view(
     grown_from: int | None,
     store_path: str,
     bucket: Bucket = WILD,
+    presence: Presence | None = None,
 ) -> Keyed:
     """The signature's view, keyed by its last-seen instant; a wild bucket is not named.
 
@@ -179,7 +191,8 @@ def _view(
     ordered = _newest_first(timed, untimed)
     newest = ordered[0]
     first, last = _seen(timed)
-    reports = _reports(ordered, cap)
+    states = [classify_file(Path(r.file), presence) for r in ordered]
+    reports = _reports(ordered, cap, states)
     view = SignatureView(
         signature=sig,
         process=newest.process,
@@ -204,6 +217,8 @@ def _view(
         sources=tuple(dict.fromkeys(source_label(r) for r in ordered)),
         bucket="" if bucket.name == WILD.name else bucket.name,
         bucket_link=bucket.link,
+        deleted_count=states.count(DELETED),
+        retired_count=states.count(RETIRED),
     )
     return last, view
 
@@ -338,6 +353,7 @@ def build_model(
     group_rows: int = GROUP_ROWS,
     entry_signatures: int = ENTRY_SIGNATURES,
     store_path: str = "",
+    presence: Presence | None = None,
 ) -> PageModel:
     """The page model for `result`, triaged by `store` and `record`, built at `built`.
 
@@ -356,6 +372,7 @@ def build_model(
             grown.get(sig),
             store_path,
             buckets[sig],
+            presence,
         )
         for sig, rows in signatures.items()
     ]
@@ -373,4 +390,9 @@ def build_model(
         _unreadable(result),
         _simulated(result),
     )
-    return PageModel(built.strftime(DISPLAY_FORMAT), tuple(archive), groups)
+    return PageModel(
+        built.strftime(DISPLAY_FORMAT),
+        tuple(archive),
+        groups,
+        archive_counts(result.rows, archive, presence),
+    )

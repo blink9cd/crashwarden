@@ -8,6 +8,7 @@ reaches the real launchd or the real home folder.
 from __future__ import annotations
 
 import dataclasses
+import json
 import plistlib
 import tempfile
 import unittest
@@ -20,6 +21,8 @@ import ck_config
 import launchd_agent
 
 HOME = Path("/nonexistent-home")
+# The tray this agent belongs to, found from this file and read as text, never imported.
+APP_LAYOUT = Path(__file__).resolve().parents[2] / "menubar" / "layout.json"
 _BASE = ck_agent.AgentSpec(
     home=HOME,
     python="/opt/py/bin/python3",
@@ -41,6 +44,14 @@ def _spec(**changes: Any) -> ck_agent.AgentSpec:
 
 class PlistTest(unittest.TestCase):
     """render_plist, plist_path and watched_sources."""
+
+    def test_the_app_bundle_id_is_the_apps_layouts(self) -> None:
+        layout = json.loads(APP_LAYOUT.read_text(encoding="utf-8"))
+        self.assertEqual(ck_agent.APP_BUNDLE_ID, layout["bundle_id"])
+
+    def test_the_agent_names_its_app(self) -> None:
+        plist = plistlib.loads(ck_agent.render_plist(_spec()))
+        self.assertEqual(plist["AssociatedBundleIdentifiers"], [ck_agent.APP_BUNDLE_ID])
 
     def test_the_plist_runs_the_tool_on_change_at_load_and_daily(self) -> None:
         plist = plistlib.loads(ck_agent.render_plist(_spec()))
@@ -68,7 +79,7 @@ class PlistTest(unittest.TestCase):
         # Unrouted, the job inherits launchd's own environment unchanged.
         self.assertNotIn("EnvironmentVariables", plist)
 
-    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher(
+    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher_plus_its_app(
         self,
     ) -> None:
         # Pinned whole, so a launcher change cannot move a key in the direct form.
@@ -86,6 +97,7 @@ class PlistTest(unittest.TestCase):
             "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
             "StandardOutPath": "/state/" + ck_agent.LOG_NAME,
             "StandardErrorPath": "/state/" + ck_agent.LOG_NAME,
+            "AssociatedBundleIdentifiers": [ck_agent.APP_BUNDLE_ID],
         }
         self.assertEqual(ck_agent.render_plist(_spec()), plistlib.dumps(expected))
 

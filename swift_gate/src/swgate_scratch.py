@@ -15,6 +15,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -86,13 +87,33 @@ def prepare_scratch(scratch: Path, base: Path, *, given: bool = False) -> None:
         raise ValueError("the scratch dir must be a child of the scratch base")
     if sys.platform == "win32":  # pragma: only-on win32
         # swift_gate runs on macOS only; this lets a win32 type-check pass.
-        scratch.mkdir(parents=True, exist_ok=True)
+        if base.is_symlink():
+            raise ScratchError("secure", OSError(errno.ELOOP, "symbolic link"))
+        try:
+            scratch.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ScratchError("create", exc) from exc
         return
-    descriptor = secure_given_base(base) if given else make_base_private(base)
-    try:
-        _secure_package_dir(descriptor, scratch.name)
-    finally:
-        os.close(descriptor)
+    else:  # pragma: only-on posix
+        descriptor = secure_given_base(base) if given else make_base_private(base)
+        try:
+            _secure_package_dir(descriptor, scratch.name)
+        finally:
+            os.close(descriptor)
+
+
+def cleanup_unused_scratch(scratch: Path, base: Path, *, remove_base: bool) -> None:
+    """Remove a newly created *scratch* dir after an early failure, and *base* if empty.
+
+    Called only when *scratch* did not exist before this run and the manifest stage
+    failed before any build ran (for example, inside a sandbox where ``swiftc`` cannot
+    open its module cache and ``TMPDIR`` fell back to the system temp folder). Best
+    effort: ignores OS errors so the original failure is never masked.
+    """
+    shutil.rmtree(scratch, ignore_errors=True)
+    if remove_base:
+        with contextlib.suppress(OSError):
+            base.rmdir()
 
 
 def canonical_base(base: Path) -> Path:
@@ -112,7 +133,7 @@ def canonical_base(base: Path) -> Path:
         return absolute
 
 
-def make_base_private(base: Path) -> int:
+def make_base_private(base: Path) -> int:  # pragma: only-on posix
     """Create *base*, or take the existing one, as the user's alone: mode 0700.
 
     The default base sits in the system temp dir, which falls back to the shared
@@ -135,7 +156,7 @@ def make_base_private(base: Path) -> int:
     return descriptor
 
 
-def secure_given_base(base: Path) -> int:
+def secure_given_base(base: Path) -> int:  # pragma: only-on posix
     """Take a ``--scratch-path`` base as found, or create it mode 0700; never chmod it.
 
     The folder is the user's own choice, so its mode is the user's to set: an existing
@@ -154,7 +175,7 @@ def secure_given_base(base: Path) -> int:
     return descriptor
 
 
-def _open_judged_base(base: Path) -> int:
+def _open_judged_base(base: Path) -> int:  # pragma: only-on posix
     """*base*, made in a trusted parent if absent, opened no-follow and the user's own.
 
     Every step goes through the parent's descriptor, so the base judged is the base
@@ -173,7 +194,7 @@ def _open_judged_base(base: Path) -> int:
     return descriptor
 
 
-def _open_trusted_parent(base: Path) -> int:
+def _open_trusted_parent(base: Path) -> int:  # pragma: only-on posix
     """*base*'s parent, created if absent, opened and judged by :func:`_require_trusted_parent`.
 
     Its links are followed: :func:`canonical_base` resolved them, and the trust is placed
@@ -195,12 +216,12 @@ def _open_trusted_parent(base: Path) -> int:
     return descriptor
 
 
-def _levels_above_parent(base: Path) -> list[Path]:
+def _levels_above_parent(base: Path) -> list[Path]:  # pragma: only-on posix
     """Every folder above *base*'s parent, the root first and the grandparent last."""
     return list(reversed(base.parent.parents))
 
 
-def _require_trusted_ancestors(base: Path) -> None:
+def _require_trusted_ancestors(base: Path) -> None:  # pragma: only-on posix
     """``secure`` unless every folder above *base*'s parent is safe on the way to it.
 
     The build names the base by path, so whoever could rename any folder on that path
@@ -216,7 +237,9 @@ def _require_trusted_ancestors(base: Path) -> None:
         _require_trusted_ancestor(status)
 
 
-def _require_trusted_ancestor(status: os.stat_result) -> None:
+def _require_trusted_ancestor(
+    status: os.stat_result,
+) -> None:  # pragma: only-on posix
     """``secure`` unless a folder above the parent is a real folder, safe as a parent is.
 
     A link there is not a folder: :func:`canonical_base` resolved them all, so one now
@@ -243,7 +266,7 @@ def _require_trusted_ancestor(status: os.stat_result) -> None:
         )
 
 
-def _open_child_dir(parent: int, name: str) -> int:
+def _open_child_dir(parent: int, name: str) -> int:  # pragma: only-on posix
     """Folder *name* in *parent*, made mode 0700 if absent, opened without following a link.
 
     A link there is ``secure``; anything else that stops the make or the open (a file
@@ -263,7 +286,7 @@ def _open_child_dir(parent: int, name: str) -> int:
         ) from exc
 
 
-def _is_link_at(parent: int, name: str) -> bool:
+def _is_link_at(parent: int, name: str) -> bool:  # pragma: only-on posix
     """True when *name* in *parent* is a link; False when it cannot be read at all.
 
     Used only to name a failure already raised, so an unreadable entry is not a link.
@@ -274,7 +297,7 @@ def _is_link_at(parent: int, name: str) -> bool:
         return False
 
 
-def _secure_package_dir(base: int, name: str) -> None:
+def _secure_package_dir(base: int, name: str) -> None:  # pragma: only-on posix
     """Make or take the package's folder *name* in the judged *base*, and judge it.
 
     Its name is predictable (a hash of the package path), so while the base was open to
@@ -294,7 +317,9 @@ def _secure_package_dir(base: int, name: str) -> None:
         )
 
 
-def _no_posix_folders() -> ScratchError:  # pragma: only-on win32
+def _no_posix_folders() -> (
+    ScratchError
+):  # pragma: no cover - mypy win32 helper; prepare_scratch returns first
     """Unreached: :func:`prepare_scratch` returns first on win32.
 
     Named so a win32 type-check does not read the POSIX calls after it as missing.
@@ -309,12 +334,12 @@ def _as_os_error(error: OSError | RuntimeError) -> OSError:
     return OSError(errno.ELOOP, "a link loop in the package path")
 
 
-def _refusal(reason: str) -> ScratchError:
+def _refusal(reason: str) -> ScratchError:  # pragma: only-on posix
     """A ``secure`` failure whose OS reason is *reason*, which names no path."""
     return ScratchError("secure", PermissionError(errno.EPERM, reason))
 
 
-def _require_own(status: os.stat_result) -> None:
+def _require_own(status: os.stat_result) -> None:  # pragma: only-on posix
     """``secure`` unless the folder *status* describes is the running user's."""
     if sys.platform == "win32":  # pragma: only-on win32
         return  # no POSIX owner to compare; swift_gate runs on macOS only
@@ -322,7 +347,9 @@ def _require_own(status: os.stat_result) -> None:
         raise _refusal("it belongs to another user")
 
 
-def _require_no_shared_write(status: os.stat_result) -> None:
+def _require_no_shared_write(
+    status: os.stat_result,
+) -> None:  # pragma: only-on posix
     """``secure`` when group or others may write the base, naming its mode and the fix."""
     mode = stat.S_IMODE(status.st_mode)
     if mode & _SHARED_WRITE:
@@ -332,7 +359,9 @@ def _require_no_shared_write(status: os.stat_result) -> None:
         )
 
 
-def _require_trusted_parent(status: os.stat_result) -> None:
+def _require_trusted_parent(
+    status: os.stat_result,
+) -> None:  # pragma: only-on posix
     """``secure`` unless the base's parent is the user's or root's, and closed or sticky.
 
     Whoever owns the parent can rename its entries even under the sticky bit, and

@@ -22,6 +22,7 @@ import _mb_fixtures  # noqa: E402, F401 - puts the tool's modules on sys.path
 import _mb_fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import atomic_write  # noqa: E402 - on sys.path once _mb_fixtures is imported
 import mb_layout  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_layout  # noqa: E402 - on sys.path once _mb_fixtures is imported
 
 #: Every key the layout file holds, restated so a dropped key fails a test.
 _KEYS = frozenset(
@@ -41,7 +42,8 @@ _KEYS = frozenset(
     }
 )
 #: An invented home; nothing is ever made under it.
-_HOME = Path("/invented/home")
+_ABS = Path("/").resolve()
+_HOME = _ABS / "invented" / "home"
 #: The settings keys that hold a path, each of which must be absolute.
 _PATH_KEYS = (
     "python",
@@ -53,7 +55,8 @@ _PATH_KEYS = (
     "menubar",
 )
 #: The menu-bar tool's own entry script, invented.
-_MENUBAR = Path("/opt/sample/menubar.py")
+_SAMPLE = _ABS / "opt" / "sample"
+_MENUBAR = _SAMPLE / "menubar.py"
 #: An invented designated requirement, as install records it.
 _REQUIREMENT = 'identifier "local.sample.app" and cdhash H"00000000"'
 #: The settings vectors the app's suite reads too.
@@ -72,8 +75,17 @@ class LayoutFileTest(unittest.TestCase):
     """The committed file holds the app's values, which the loader reads."""
 
     def test_the_layout_keys_are_the_files(self) -> None:
-        self.assertEqual(mb_layout.layout_keys(), _KEYS)
+        self.assertEqual(mk_layout.BASE_KEYS | mb_layout.NAME_KEYS, _KEYS)
         self.assertEqual(frozenset(_real_document()), _KEYS)
+
+    def test_the_name_keys_are_the_trays(self) -> None:
+        self.assertEqual(
+            mb_layout.NAME_KEYS, frozenset({"alert_label", "devicepull_label"})
+        )
+
+    def test_the_extras_hold_the_two_labels(self) -> None:
+        layout = mb_layout.load_layout()
+        self.assertEqual(set(layout.extras), {"alert_label", "devicepull_label"})
 
     def test_the_version_is_the_projects(self) -> None:
         # The app ships with crashwarden, so its version is the project's, read from the
@@ -89,8 +101,8 @@ class LayoutFileTest(unittest.TestCase):
         self.assertEqual(layout.launchd_label, "local.crashwarden.menubar")
         self.assertEqual(layout.display_name, "Crashwarden")
         self.assertEqual(layout.executable, "crashwarden-menubar")
-        self.assertEqual(layout.alert_label, "local.crashsieve.alert")
-        self.assertEqual(layout.devicepull_label, "local.devicepull")
+        self.assertEqual(layout.extras["alert_label"], "local.crashsieve.alert")
+        self.assertEqual(layout.extras["devicepull_label"], "local.devicepull")
 
     def test_every_path_is_under_the_home(self) -> None:
         paths = mb_layout.load_layout().paths(_HOME)
@@ -114,7 +126,7 @@ class LayoutFileTest(unittest.TestCase):
 class LayoutRefusalTest(unittest.TestCase):
     """A layout file the loader cannot trust is a LayoutError, never a partial layout."""
 
-    def load(self, content: str) -> mb_layout.Layout:
+    def load(self, content: str) -> mk_layout.Layout:
         """Load `content` written to a temporary layout file."""
         with TemporaryDirectory() as folder:
             path = Path(folder) / "layout.json"
@@ -127,45 +139,9 @@ class LayoutRefusalTest(unittest.TestCase):
             self.load(json.dumps(document))
         return str(caught.exception)
 
-    def test_an_unreadable_file(self) -> None:
-        with self.assertRaises(mb_layout.LayoutError) as caught:
-            mb_layout.load_layout(Path("/invented/missing/layout.json"))
-        self.assertIn("cannot read", str(caught.exception))
-
-    def test_not_json(self) -> None:
-        with self.assertRaises(mb_layout.LayoutError) as caught:
-            self.load("{")
-        self.assertIn("not JSON", str(caught.exception))
-
-    def test_not_an_object(self) -> None:
-        self.assertIn("one JSON object", self.refused([]))
-
-    def test_a_missing_key(self) -> None:
-        document = _real_document()
-        del document["version"]
-        self.assertIn("missing key(s): version", self.refused(document))
-
     def test_an_unknown_key(self) -> None:
         document = {**_real_document(), "invented": "x"}
         self.assertIn("unknown key(s): invented", self.refused(document))
-
-    def test_a_value_that_is_not_a_string(self) -> None:
-        self.assertIn(
-            "must be a string", self.refused({**_real_document(), "version": 1})
-        )
-
-    def test_an_empty_value(self) -> None:
-        self.assertIn("is empty", self.refused({**_real_document(), "version": ""}))
-
-    def test_an_absolute_or_tilde_path(self) -> None:
-        for value in ("/etc/invented", "~/invented"):
-            with self.subTest(value=value):
-                text = self.refused({**_real_document(), "data_dir": value})
-                self.assertIn("relative to the home folder", text)
-
-    def test_a_dot_dot_path(self) -> None:
-        text = self.refused({**_real_document(), "settings_file": "a/../../b"})
-        self.assertIn("must not hold a .. part", text)
 
     def test_a_name_that_is_not_one_part(self) -> None:
         for key in ("app_name", "alert_label", "devicepull_label"):
@@ -180,12 +156,12 @@ def _sample_named(
 ) -> mb_layout.NamedFiles:
     """Invented named files, with or without devicepull and the tool's own script."""
     return mb_layout.NamedFiles(
-        python=Path("/opt/sample/bin/python3"),
-        crashkeep=Path("/opt/sample/crashkeep.py"),
-        crashsieve=Path("/opt/sample/crashsieve.py"),
+        python=_SAMPLE / "bin" / "python3",
+        crashkeep=_SAMPLE / "crashkeep.py",
+        crashsieve=_SAMPLE / "crashsieve.py",
         devicepull=devicepull,
-        waiting_file=Path("/opt/sample/state/waiting.json"),
-        page_file=Path("/opt/sample/state/sweep.html"),
+        waiting_file=_SAMPLE / "state" / "waiting.json",
+        page_file=_SAMPLE / "state" / "sweep.html",
         menubar=menubar,
     )
 
@@ -194,20 +170,19 @@ class SettingsDocumentTest(unittest.TestCase):
     """install's settings hold exactly the keys the app decodes."""
 
     def test_the_document_names_each_path(self) -> None:
-        document = mb_layout.settings_document(
-            _sample_named(Path("/opt/sample/devicepull.py"))
-        )
+        devicepull = _SAMPLE / "devicepull.py"
+        document = mb_layout.settings_document(_sample_named(devicepull))
         self.assertEqual(
             document,
             {
                 "format": 1,
-                "python": "/opt/sample/bin/python3",
-                "crashkeep": "/opt/sample/crashkeep.py",
-                "crashsieve": "/opt/sample/crashsieve.py",
-                "devicepull": "/opt/sample/devicepull.py",
-                "waiting_file": "/opt/sample/state/waiting.json",
-                "page_file": "/opt/sample/state/sweep.html",
-                "menubar": "/opt/sample/menubar.py",
+                "python": str(_SAMPLE / "bin" / "python3"),
+                "crashkeep": str(_SAMPLE / "crashkeep.py"),
+                "crashsieve": str(_SAMPLE / "crashsieve.py"),
+                "devicepull": str(devicepull),
+                "waiting_file": str(_SAMPLE / "state" / "waiting.json"),
+                "page_file": str(_SAMPLE / "state" / "sweep.html"),
+                "menubar": str(_MENUBAR),
             },
         )
 
@@ -221,7 +196,7 @@ class SettingsDocumentTest(unittest.TestCase):
         self.assertNotIn("menubar", document)
 
     def test_the_document_reads_back_as_written(self) -> None:
-        for optional in (None, Path("/opt/sample/optional.py")):
+        for optional in (None, _SAMPLE / "optional.py"):
             with self.subTest(optional=optional):
                 named = _sample_named(optional, menubar=optional)
                 data = json.dumps(mb_layout.settings_document(named)).encode()
@@ -231,7 +206,7 @@ class SettingsDocumentTest(unittest.TestCase):
         st.lists(
             # Install's paths come from the file system, which holds no NUL in a name.
             st.text(min_size=1, max_size=20).filter(
-                lambda part: "/" not in part and "\x00" not in part
+                lambda part: "/" not in part and "\\" not in part and "\x00" not in part
             ),
             min_size=7,
             max_size=7,
@@ -243,7 +218,7 @@ class SettingsDocumentTest(unittest.TestCase):
         self, parts: list[str], with_devicepull: bool, with_menubar: bool
     ) -> None:
         # Any absolute paths install names read back unchanged, as the app reads them.
-        paths = [Path("/opt/sample") / part for part in parts]
+        paths = [_SAMPLE / part for part in parts]
         named = mb_layout.NamedFiles(
             python=paths[0],
             crashkeep=paths[1],
@@ -263,9 +238,7 @@ class ParseSettingsTest(unittest.TestCase):
     def good(self, **changed: object) -> bytes:
         """A valid settings file's bytes, with `changed` keys replaced."""
         document = {
-            **mb_layout.settings_document(
-                _sample_named(Path("/opt/sample/devicepull.py"))
-            ),
+            **mb_layout.settings_document(_sample_named(_SAMPLE / "devicepull.py")),
             **changed,
         }
         return json.dumps(document).encode()
@@ -278,9 +251,9 @@ class ParseSettingsTest(unittest.TestCase):
 
     def test_a_good_file_is_read(self) -> None:
         read = mb_layout.parse_settings(self.good())
-        self.assertEqual(read.python, Path("/opt/sample/bin/python3"))
-        self.assertEqual(read.devicepull, Path("/opt/sample/devicepull.py"))
-        self.assertEqual(read.page_file, Path("/opt/sample/state/sweep.html"))
+        self.assertEqual(read.python, _SAMPLE / "bin" / "python3")
+        self.assertEqual(read.devicepull, _SAMPLE / "devicepull.py")
+        self.assertEqual(read.page_file, _SAMPLE / "state" / "sweep.html")
         self.assertEqual(read.menubar, _MENUBAR)
 
     def test_not_json_or_not_utf8(self) -> None:

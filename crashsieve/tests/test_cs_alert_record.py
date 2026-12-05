@@ -7,6 +7,7 @@ outside any home folder, and each file lives in a temporary folder.
 from __future__ import annotations
 
 import json
+import os
 import stat
 import tempfile
 import unittest
@@ -213,8 +214,9 @@ class FileTest(unittest.TestCase):
         read = cs_alert_record.read_alert_record(self.state)
         self.assertEqual((read.record, read.fresh), (FULL, False))
         path = self.state / cs_alert_record.RECORD_NAME
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
 
     def test_a_record_past_the_read_bound_is_never_written(self) -> None:
         # One it could not read back would reset every later run to a fresh start.

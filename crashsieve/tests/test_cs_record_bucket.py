@@ -49,7 +49,7 @@ class RecordBucketTest(CliCase):
         self.wild = signature_of(time=NEW)
         self.write_store()
         self.config = self.write_config(
-            f'store = "{self.store}"\nbuckets = "buckets.toml"\n'
+            f'store = "{self.store.as_posix()}"\nbuckets = "buckets.toml"\n'
         )
         rules = self.config.parent / "buckets.toml"
         rules.write_text(RULES_TEXT, encoding="utf-8", newline="\n")
@@ -185,7 +185,7 @@ class RecordBucketTest(CliCase):
         self.assertEqual(self.store.read_bytes(), before)
 
     def test_wild_without_a_rules_file_takes_every_new_signature(self) -> None:
-        self.write_config(f'store = "{self.store}"\n')
+        self.write_config(f'store = "{self.store.as_posix()}"\n')
         self.assertEqual(
             self.batch("--bucket", "wild", *self.new_entry()), 0, self.err.getvalue()
         )

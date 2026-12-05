@@ -1,0 +1,22 @@
+INFO: Seed: 1618033988
+rec_fuzz: /<build>/src/rec.c:57: read_field: Assertion `width <= remaining' failed.
+==5432== ERROR: libFuzzer: deadly signal
+    #0 0x55d1c0a1b2c1 in __sanitizer_print_stack_trace /<build>/compiler-rt/lib/asan/asan_stack.cpp:87:3
+    #1 0x55d1c09f3e48 in fuzzer::PrintStackTrace() /<build>/compiler-rt/lib/fuzzer/FuzzerUtil.cpp:210:5
+    #2 0x55d1c09d8f73 in fuzzer::Fuzzer::CrashCallback() /<build>/compiler-rt/lib/fuzzer/FuzzerLoop.cpp:231:3
+    #3 0x7f8a2fa4251f  (/lib/x86_64-linux-gnu/libc.so.6+0x4251f)
+    #4 0x7f8a2fa969fb in __pthread_kill_implementation /<build>/glibc/nptl/pthread_kill.c:44:76
+    #5 0x7f8a2fa969fb in __pthread_kill_internal /<build>/glibc/nptl/pthread_kill.c:78:10
+    #6 0x7f8a2fa969fb in __GI___pthread_kill /<build>/glibc/nptl/pthread_kill.c:89:10
+    #7 0x7f8a2fa42475 in __GI_raise /<build>/glibc/signal/../sysdeps/posix/raise.c:26:13
+    #8 0x7f8a2fa287f2 in __GI_abort /<build>/glibc/stdlib/abort.c:79:7
+    #9 0x7f8a2fa2871a in __assert_fail_base /<build>/glibc/assert/assert.c:92:3
+    #10 0x7f8a2fa39e95 in __assert_fail /<build>/glibc/assert/assert.c:101:3
+    #11 0x55d1c0a4c210 in read_field /<build>/src/rec.c:57:5
+    #12 0x55d1c0a4c120 in parse_record /<build>/src/rec.c:131:12
+    #13 0x55d1c0a4c030 in LLVMFuzzerTestOneInput /<build>/src/fuzz_rec.c:14:3
+    #14 0x55d1c09da541 in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) /<build>/compiler-rt/lib/fuzzer/FuzzerLoop.cpp:614:13
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal

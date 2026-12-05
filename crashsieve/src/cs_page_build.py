@@ -32,6 +32,7 @@ from cs_page_model import build_model
 from cs_page_text import STATUS_CAP, clip
 from cs_page_cap import render_page
 from cs_page_write import check_default, default_page, write_page
+from cs_presence import Presence, load_presence
 from cs_store import Store
 from cs_sweep import Sweep
 from cs_waiting import (
@@ -91,6 +92,7 @@ def build_page(
     archive: Sequence[str],
     config: SieveConfig,
     store_path: Path | None,
+    presence: Presence | None = None,
 ) -> BuiltPage:
     """The page and waiting list for `result`, triaged by `store` and `read`, at now.
 
@@ -99,6 +101,7 @@ def build_page(
     command names it, so it works with no config naming a store.
     """
     built = host.now()
+    loaded = load_presence(host.env, host.home) if presence is None else presence
     model = build_model(
         result,
         store,
@@ -106,6 +109,7 @@ def build_page(
         built=built,
         archive=archive,
         store_path=NO_STORE if store_path is None else str(store_path),
+        presence=loaded,
     )
     return BuiltPage(
         render_page(model, page_health(host, here, read, config)),

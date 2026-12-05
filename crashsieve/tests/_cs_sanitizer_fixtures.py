@@ -23,7 +23,7 @@ _CELL = re.compile(r"\s*\|\s*")
 _SPAN = re.compile(r"`(.*)`", re.DOTALL)
 _REFUSED = "refused:"
 #: The case count the vectors table states; a test asserts every row is read.
-CASE_COUNT = 45
+CASE_COUNT = 50
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,19 @@
+INFO: Seed: 2718281828
+tok_fuzz: /<build>/src/tok.c:88: next_token: Assertion `len < cap' failed.
+==4321== ERROR: libFuzzer: deadly signal
+    #0 0x4b1a50 in __sanitizer_print_stack_trace /<build>/compiler-rt/lib/asan/asan_stack.cpp:87:3
+    #1 0x45c1d8 in fuzzer::PrintStackTrace() /<build>/compiler-rt/lib/fuzzer/FuzzerUtil.cpp:210:5
+    #2 0x441a33 in fuzzer::Fuzzer::CrashCallback() /<build>/compiler-rt/lib/fuzzer/FuzzerLoop.cpp:233:3
+    #3 0x7f3c9f84208f  (/lib/x86_64-linux-gnu/libc.so.6+0x4208f)
+    #4 0x7f3c9f84200a in __GI_raise /<build>/glibc/signal/../sysdeps/unix/sysv/linux/raise.c:50:1
+    #5 0x7f3c9f821858 in __GI_abort /<build>/glibc/stdlib/abort.c:79:7
+    #6 0x7f3c9f821728 in __assert_fail_base /<build>/glibc/assert/assert.c:92:3
+    #7 0x7f3c9f832fd5 in __assert_fail /<build>/glibc/assert/assert.c:101:3
+    #8 0x4e2c10 in next_token /<build>/src/tok.c:88:5
+    #9 0x4e2b20 in parse_expr /<build>/src/parse.c:140:9
+    #10 0x4e2a30 in LLVMFuzzerTestOneInput /<build>/src/fuzz_tok.c:12:3
+    #11 0x443b21 in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) /<build>/compiler-rt/lib/fuzzer/FuzzerLoop.cpp:611:15
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal

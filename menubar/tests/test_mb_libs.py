@@ -1,4 +1,4 @@
-"""mb_libs: each shared library and signed_app found by a bounded upward search.
+"""mb_libs: menubar_kit found by a bounded upward search, then the libraries through it.
 
 The real tree is searched only read-only; every other tree is an invented one in a
 temporary folder, and `sys.path` is restored after each test that changes it.
@@ -6,6 +6,7 @@ temporary folder, and `sys.path` is restored after each test that changes it.
 
 from __future__ import annotations
 
+import importlib
 import sys
 import tempfile
 import unittest
@@ -16,7 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mb_fixtures as fx  # noqa: E402 - puts the tool's modules on sys.path
 import mb_libs  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_libs  # noqa: E402 - on sys.path once _mb_fixtures is imported
 
+#: The module each library folder is imported by, where it is not the folder's name.
+_MODULE = {"menubar_kit": "mk_status"}
+#: The real mb_libs, the start of every search through the real tree.
 _SRC = Path(mb_libs.__file__).resolve()
 
 
@@ -27,86 +32,71 @@ class TreeCase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        # Where mb_libs sits in this layout: two folders below the root.
-        self.start = self.root / "menubar/src/mb_libs.py"
 
-    def library(self, relative: str) -> Path:
-        """Make a library folder at `relative`, holding its own module; return it."""
-        folder = self.root / relative
-        fx.touch(folder / f"{folder.name}.py")
-        return folder
+    def make_tree(self, kit_file: str, depth: int = 2) -> Path:
+        """Make `kit_file` under the root; return a start `depth` folders below the root.
 
-
-class LibraryDirsTest(TreeCase):
-    """A library is found flat at the root, and nowhere else."""
-
-    def test_a_library_under_a_utilities_folder_is_not_found(self) -> None:
-        self.library("utilities/cw_status")
-        with self.assertRaises(ImportError) as caught:
-            mb_libs.library_dirs(self.start, ("cw_status",))
-        self.assertIn("cw_status", str(caught.exception))
-
-    def test_the_layout_at_the_root(self) -> None:
-        found = self.library("cw_status")
-        self.assertEqual(mb_libs.library_dirs(self.start, ("cw_status",)), [found])
-
-    def test_a_library_past_the_bound_is_not_found(self) -> None:
-        start = self.root / "a/menubar/src/mb_libs.py"
-        self.library("signed_app")
-        with self.assertRaises(ImportError) as caught:
-            mb_libs.library_dirs(start, ("signed_app",))
-        self.assertIn("signed_app", str(caught.exception))
-
-    def test_signed_app_folder_finds_the_real_one(self) -> None:
-        folder = mb_libs.signed_app_folder(_SRC)
-        self.assertTrue((folder / "signed_app.py").is_file())
+        The default depth is the real layout's: `<root>/menubar/src`.
+        """
+        fx.touch(self.root / kit_file)
+        return self.root.joinpath(*(["below"] * depth)) / "mb_libs.py"
 
 
-class InstallTest(TreeCase):
-    """install puts each folder on sys.path once, right after the tool's own src/."""
+class KitSearchTest(TreeCase):
+    """The kit's source folder is found flat at the root, and nowhere else."""
 
-    def test_folders_go_after_the_own_src_entry(self) -> None:
-        first = self.library("one")
-        second = self.library("two")
-        own = str(self.start.parent)
-        with mock.patch.object(sys, "path", ["x", own, "y"]):
-            mb_libs.install(self.start, ("one", "two"))
-            self.assertEqual(sys.path, ["x", own, str(first), str(second), "y"])
+    def test_a_kit_under_a_container_folder_is_not_found(self) -> None:
+        start = self.make_tree("lib/menubar_kit/src/mk_libs.py")
+        with self.assertRaisesRegex(
+            ImportError, "crashwarden menubar: menubar_kit not found"
+        ):
+            mb_libs.kit_src(start)
 
-    def test_without_an_own_src_entry_they_go_first(self) -> None:
-        first = self.library("one")
+    def test_the_export_shape_at_an_ancestor(self) -> None:
+        start = self.make_tree("menubar_kit/src/mk_libs.py")
+        self.assertEqual(mb_libs.kit_src(start), self.root / "menubar_kit/src")
+
+    def test_a_kit_past_the_bound_is_not_found(self) -> None:
+        start = self.make_tree("menubar_kit/src/mk_libs.py", depth=3)
+        with self.assertRaisesRegex(
+            ImportError, "crashwarden menubar: menubar_kit not found"
+        ):
+            mb_libs.kit_src(start)
+
+
+class InstallTest(unittest.TestCase):
+    """install puts the kit first, then each library after the own src/, once each."""
+
+    def test_the_kit_and_every_library_go_on_the_path(self) -> None:
+        own = str(_SRC.parent)
+        with mock.patch.object(sys, "path", [own, "x"]):
+            mb_libs.install()
+            self.assertEqual(sys.path[0], str(mb_libs.kit_src(_SRC)))
+            self.assertEqual(sys.path[-1], "x")
+            for folder in mk_libs.library_dirs(_SRC, mb_libs.LIBRARIES):
+                with self.subTest(folder=folder.name):
+                    self.assertIn(str(folder), sys.path)
+
+    def test_a_second_install_adds_nothing(self) -> None:
         with mock.patch.object(sys, "path", ["x"]):
-            mb_libs.install(self.start, ("one",))
-            self.assertEqual(sys.path, [str(first), "x"])
-
-    def test_a_folder_already_on_the_path_stays_where_it_is(self) -> None:
-        first = self.library("one")
-        with mock.patch.object(sys, "path", ["x", str(first)]):
-            mb_libs.install(self.start, ("one",))
-            self.assertEqual(sys.path, ["x", str(first)])
-
-    def test_a_missing_library_changes_nothing(self) -> None:
-        self.library("one")
-        with mock.patch.object(sys, "path", ["x"]):
-            with self.assertRaises(ImportError):
-                mb_libs.install(self.start, ("one", "absent"))
-            self.assertEqual(sys.path, ["x"])
+            mb_libs.install(_SRC)
+            before = list(sys.path)
+            mb_libs.install(_SRC)
+            self.assertEqual(sys.path, before)
 
 
 class BootstrapTest(unittest.TestCase):
-    """Importing the tool puts every library it imports on sys.path."""
+    """The real tree: every library imports, and the list is the tray's."""
 
     def test_the_libraries_import(self) -> None:
-        import app_bundle  # noqa: F401 - the import is the assertion
-        import atomic_write  # noqa: F401 - the import is the assertion
-        import cw_status  # noqa: F401 - the import is the assertion
-        import launchd_agent  # noqa: F401 - the import is the assertion
-        import swgate_signing  # noqa: F401 - the import is the assertion
-
-    def test_the_list_names_signed_app_launchd_agent_and_cw_status(self) -> None:
-        for name in ("signed_app", "launchd_agent", "cw_status"):
+        for name in mb_libs.LIBRARIES:
             with self.subTest(name=name):
-                self.assertIn(name, mb_libs.LIBRARIES)
+                importlib.import_module(_MODULE.get(name, name))
+
+    def test_the_list_names_the_kit_and_not_cw_status(self) -> None:
+        self.assertIn("menubar_kit", mb_libs.LIBRARIES)
+        self.assertIn("signed_app", mb_libs.LIBRARIES)
+        self.assertNotIn("cw_status", mb_libs.LIBRARIES)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct entry

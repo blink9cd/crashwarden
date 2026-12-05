@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mb_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import mb_agent  # noqa: E402 - on sys.path once _mb_fixtures is imported
-import mb_bundle  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_agent  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_bundle  # noqa: E402 - on sys.path once _mb_fixtures is imported
 
 #: The page path an earlier install wrote, an invented one.
 _OLD_PAGE = "/opt/sample/old/sweep.html"
@@ -43,6 +44,7 @@ class SettingsCase(unittest.TestCase):
         return document
 
 
+@unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class SettingsKeysTest(SettingsCase):
     """The keys the app's `MenubarSettings` reads, each an absolute path."""
 
@@ -66,7 +68,7 @@ class SettingsKeysTest(SettingsCase):
 
     def test_a_requirement_codesign_cannot_give_fails_before_the_swap(self) -> None:
         self.kit.tools.display_rc = 1
-        with self.assertRaises(mb_bundle.BuildFailed) as caught:
+        with self.assertRaises(mk_bundle.BuildFailed) as caught:
             self.install()
         self.assertIn("designated requirement", str(caught.exception))
         self.assertFalse(self.kit.paths.settings_file.exists())
@@ -97,6 +99,7 @@ class SettingsKeysTest(SettingsCase):
         )
 
 
+@unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class DevicepullTest(SettingsCase):
     """devicepull is named only when its script and its config both exist."""
 
@@ -118,22 +121,24 @@ class DevicepullTest(SettingsCase):
         self.assertEqual(self.settings()["devicepull"], str(self.kit.devicepull))
 
 
+@unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class SettingsWriteTest(SettingsCase):
     """The file is private, replaced atomically, and written after the swap."""
 
     def test_the_settings_file_and_its_folder_are_private(self) -> None:
         self.install()
-        mode = stat.S_IMODE(self.kit.paths.settings_file.stat().st_mode)
-        self.assertEqual(mode, 0o600)
-        folder = stat.S_IMODE(self.kit.paths.data_dir.stat().st_mode)
-        self.assertEqual(folder, 0o700)
+        if sys.platform != "win32":
+            mode = stat.S_IMODE(self.kit.paths.settings_file.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+            folder = stat.S_IMODE(self.kit.paths.data_dir.stat().st_mode)
+            self.assertEqual(folder, 0o700)
 
     def test_the_settings_are_replaced_atomically(self) -> None:
         self.kit.write_settings(page_file=_OLD_PAGE)
         with mock.patch.object(
-            mb_agent.atomic_write,
+            mk_agent.atomic_write,
             "replace_bytes",
-            wraps=mb_agent.atomic_write.replace_bytes,
+            wraps=mk_agent.atomic_write.replace_bytes,
         ) as replace:
             self.install()
         settings_calls = [
@@ -156,7 +161,7 @@ class SettingsWriteTest(SettingsCase):
     def test_a_failed_build_leaves_the_old_settings_alone(self) -> None:
         self.kit.write_settings(page_file=_OLD_PAGE)
         self.kit.tools.build_rc = 1
-        with self.assertRaises(mb_bundle.BuildFailed):
+        with self.assertRaises(mk_bundle.BuildFailed):
             self.install()
         self.assertEqual(self.settings()["page_file"], _OLD_PAGE)
 
@@ -167,21 +172,21 @@ class SettingsWriteTest(SettingsCase):
         def failing(_staged: Path, _final: Path) -> None:
             raise OSError("invented")
 
-        with mock.patch.object(mb_agent, "swap_in", failing):
-            with self.assertRaises(mb_bundle.BuildFailed):
+        with mock.patch.object(mk_agent, "swap_in", failing):
+            with self.assertRaises(mk_bundle.BuildFailed):
                 self.install()
         self.assertEqual(self.settings()["page_file"], _OLD_PAGE)
 
     def test_the_settings_are_written_once_the_new_app_is_in_place(self) -> None:
         self.kit.write_settings(page_file=_OLD_PAGE)
         seen: list[object] = []
-        real_swap = mb_agent.swap_in
+        real_swap = mk_agent.swap_in
 
         def watched_swap(staged: Path, final: Path) -> None:
             seen.append(self.settings()["page_file"])
             real_swap(staged, final)
 
-        with mock.patch.object(mb_agent, "swap_in", watched_swap):
+        with mock.patch.object(mk_agent, "swap_in", watched_swap):
             self.assertEqual(self.install(), 0)
         self.assertEqual(seen, [_OLD_PAGE])
         self.assertNotEqual(self.settings()["page_file"], _OLD_PAGE)

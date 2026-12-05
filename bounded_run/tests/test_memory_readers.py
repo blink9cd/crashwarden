@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -287,6 +288,27 @@ class MemoryReaderTests(unittest.TestCase):
         else:
             assert bound is not None
             self.assertIsInstance(bound.reader, boundedrun_memread.LibprocReader)
+
+    def test_bind_libproc_applies_signatures_to_loaded_library(self) -> None:
+        """Every host exercises bind_libproc's signature binding loop via a fake CDLL."""
+
+        class _FakeFn:
+            restype: object = None
+            argtypes: object = None
+
+        class _FakeLib:
+            def __init__(self) -> None:
+                for name, _, _ in boundedrun_memread.LIBPROC_SIGNATURES:
+                    setattr(self, name, _FakeFn())
+
+        fake = _FakeLib()
+        with mock.patch.object(ctypes, "CDLL", return_value=fake):
+            loaded = boundedrun_memread.bind_libproc()
+        self.assertIs(loaded, fake)
+        for name, restype, argtypes in boundedrun_memread.LIBPROC_SIGNATURES:
+            fn = getattr(fake, name)
+            self.assertEqual(fn.restype, restype)
+            self.assertEqual(fn.argtypes, argtypes)
 
 
 if __name__ == "__main__":

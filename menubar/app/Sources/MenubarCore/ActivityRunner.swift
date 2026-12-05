@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// A command runner that holds an activity while any of its commands runs: `begin` when the
 /// first starts, `end` after the last reports. The live layer passes the system's

@@ -164,24 +164,29 @@ def read_setting_text(path: Path) -> str:
     and any other ``OSError`` or ``UnicodeDecodeError`` as itself.
     """
     if sys.platform == "win32":  # pragma: only-on win32
+        if path.is_dir():
+            raise SettingRefused("is not a regular file")
         return path.read_text(
             encoding="utf-8"
         )  # no POSIX owner, mode or no-follow open
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise SettingRefused("is a symbolic link; name the file itself") from exc
-        raise
-    try:
-        _require_safe_setting(os.fstat(descriptor))
-        data = _read_capped(descriptor)
-    finally:
-        os.close(descriptor)
-    return data.decode("utf-8")
+    else:  # pragma: only-on posix
+        try:
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise SettingRefused(
+                    "is a symbolic link; name the file itself"
+                ) from exc
+            raise
+        try:
+            _require_safe_setting(os.fstat(descriptor))
+            data = _read_capped(descriptor)
+        finally:
+            os.close(descriptor)
+        return data.decode("utf-8")
 
 
-def _require_safe_setting(status: os.stat_result) -> None:
+def _require_safe_setting(status: os.stat_result) -> None:  # pragma: only-on posix
     """:class:`SettingRefused` unless *status* is a small regular file only its user writes."""
     if sys.platform == "win32":  # pragma: only-on win32
         return  # no POSIX owner to compare; read_setting_text never calls this there
@@ -199,7 +204,7 @@ def _require_safe_setting(status: os.stat_result) -> None:
         raise SettingRefused(f"is larger than {SETTING_MAX_BYTES} bytes")
 
 
-def _read_capped(descriptor: int) -> bytes:
+def _read_capped(descriptor: int) -> bytes:  # pragma: only-on posix
     """Up to one byte past the cap from *descriptor*; a file that grew past it is refused."""
     chunks: list[bytes] = []
     remaining = SETTING_MAX_BYTES + 1
@@ -237,7 +242,10 @@ def render_path(path: Path, home: Path) -> str:
 def _tilde_text(text: str, home: Path) -> str:
     """*text* with every path under *home* shown from ``~``, as :func:`render_path` does."""
     for base in _home_spellings(home):
-        text = text.replace(f"{base}{os.sep}", f"{_HOME}/")
+        raw = str(base)
+        escaped = raw.replace("\\", "\\\\")
+        for prefix in dict.fromkeys((f"{raw}{os.sep}", f"{raw}/", f"{escaped}\\\\")):
+            text = text.replace(prefix, f"{_HOME}/")
     return text
 
 

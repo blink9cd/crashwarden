@@ -1,6 +1,10 @@
 import Foundation
 import Testing
 
+import enum MenubarKitCore.MenuWords
+import enum MenubarKitCore.SectionFill
+import enum MenubarKitCore.WhenEmpty
+
 @testable import MenubarCore
 
 /// A waiting row for `process` with `reports` reports, grown from `grewFrom` when given.
@@ -30,7 +34,7 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
 @Test func nothingWaitingSaysSo() {
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(0, []), board: HealthBoard(), settings: Sample.settings())
-  #expect(menu.waitingHeader == "NEEDS TRIAGE  (0)")
+  #expect(menu.waitingHeader == "FINDINGS  (0)")
   #expect(menu.waiting == .message("None"))
 }
 
@@ -39,7 +43,7 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
     version: "0.1.0",
     waiting: ready(2, [row("SampleApp", reports: 4, grewFrom: 2), row("sampletool", reports: 1)]),
     board: HealthBoard(), settings: Sample.settings())
-  #expect(menu.waitingHeader == "NEEDS TRIAGE  (2)")
+  #expect(menu.waitingHeader == "FINDINGS  (2)")
   #expect(
     menu.waiting
       == .rows(
@@ -48,34 +52,70 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
             signature: "0123456789ab", process: "SampleApp", reports: "4 crashes", grew: true),
           WaitingLine(
             signature: "0123456789ab", process: "sampletool", reports: "1 crash", grew: false),
-        ], more: nil))
+        ], cut: 0))
 }
 
 @Test func atMostFiveRowsShowThenTheRestAreCounted() {
   let rows = (1...20).map { row("SampleApp\($0)") }
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(18, rows), board: HealthBoard(), settings: Sample.settings())
-  guard case .rows(let lines, let more) = menu.waiting else {
+  guard case .rows(let lines, let cut) = menu.waiting else {
     Issue.record("no rows")
     return
   }
   #expect(MenuModel.waitingRowLimit == 5)
   #expect(lines.map(\.process) == (1...5).map { "SampleApp\($0)" })
-  #expect(more == "+13 more")
+  // The kit's note words the rest, the rows only the crash report page shows.
+  #expect(cut == 13)
+  #expect(MenuWords.moreOnPage(cut) == "13 more on the page")
 }
 
 @Test func waitingCountedButNoneListedShowsOnlyTheMoreLine() {
   // Untriaged bursts are counted in the group but never listed.
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(3, []), board: HealthBoard(), settings: Sample.settings())
-  #expect(menu.waiting == .rows([], more: "+3 more"))
+  #expect(menu.waiting == .rows([], cut: 3))
+}
+
+@Test func theMenuCarriesTheCrashReportPageOnceItIsWritten() {
+  let menu = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: HealthBoard(), settings: Sample.settings())
+  #expect(menu.pageWritten(true).page == Sample.settings().pageFile)
+}
+
+@Test func aConfiguredPageNotYetWrittenIsNoPageYet() {
+  // The action shows disabled with "no page yet" until the page file exists.
+  let menu = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: HealthBoard(), settings: Sample.settings())
+  #expect(menu.pageWritten(false).page == nil)
+  #expect(menu.pageWritten(false).actions == menu.actions)
+}
+
+@Test func theCheckShowsCheckingWhileItRuns() {
+  let menu = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: Sample.board(), settings: Sample.settings())
+  #expect(MenuAction.allCases.compactMap(menu.trailingText(for:)).isEmpty)
+  let running = menu.checking(true)
+  #expect(running.trailingText(for: .check) == "Checking…")
+  #expect(running.trailingText(for: .settings) == nil)
+  #expect(running.trailingText(for: .openSweepPage) == nil)
+}
+
+@Test func theActionsFallIntoThreeGroupsSplitAboveSettingsAndQuit() {
+  let menu = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: Sample.board(), settings: Sample.settings())
+  #expect(menu.actionGroups == [[.openSweepPage, .check], [.settings], [.quit]])
+  #expect(
+    MenuModel.unconfigured(.missing, version: "0.1.0").actionGroups == [
+      [.openSweepPage], [.settings], [.quit],
+    ])
 }
 
 @Test func aFileThatCannotBeJudgedShowsTheReasonInPlaceOfRows() {
   let menu = MenuModel.build(
     version: "0.1.0", waiting: .unjudged("waiting.json is missing"), board: HealthBoard(),
     settings: Sample.settings())
-  #expect(menu.waitingHeader == "NEEDS TRIAGE")
+  #expect(menu.waitingHeader == "FINDINGS")
   #expect(menu.waiting == .message("waiting.json is missing"))
 }
 
@@ -83,7 +123,7 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
   let menu = MenuModel.build(
     version: "0.1.0", waiting: .stale(built: Sample.built), board: Sample.board(),
     settings: Sample.settings())
-  #expect(menu.waitingHeader == "NEEDS TRIAGE")
+  #expect(menu.waitingHeader == "FINDINGS")
   #expect(menu.waiting == .message("waiting.json is more than 26 hours old"))
   #expect(menu.disabledActions.isEmpty)
 }
@@ -118,14 +158,15 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
   #expect(menu.checking(false) == menu)
 }
 
-@Test func eachActionHasItsSymbol() {
+@Test func eachActionHasItsSymbolAndShortcut() {
   #expect(
     MenuAction.allCases.map(\.symbol) == [
-      "arrow.up.right.square", "arrow.clockwise", "gearshape", "power",
+      "doc.text.magnifyingglass", "arrow.clockwise", "gearshape", "power",
     ])
+  #expect(MenuAction.allCases.map(\.shortcut) == ["o", "r", ",", "q"])
 }
 
-@Test func aDividerSitsAboveSettingsAndAboveQuit() {
+@Test func aDividerSitsAboveSettingsAndQuit() {
   #expect(MenuAction.allCases.filter(\.dividerAbove) == [.settings, .quit])
 }
 
@@ -170,11 +211,60 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
       + "run python menubar/menubar.py --mode install again."
   ),
 ])
-func withoutSettingsTheMenuExplainsAndOffersQuit(problem: SettingsProblem, text: String) {
+func withoutSettingsTheMenuExplainsAndOffersSettingsAndQuit(
+  problem: SettingsProblem, text: String
+) {
   let menu = MenuModel.unconfigured(problem, version: "0.1.0")
   #expect(menu.title == "Crashwarden")
   #expect(menu.version == "0.1.0")
   #expect(menu.waiting == .message(text))
   #expect(menu.health.isEmpty)
-  #expect(menu.actions == [.quit])
+  // The page action stays, shown disabled with "no page yet", never hidden, and
+  // Settings stays visible with its switches disabled.
+  #expect(menu.actions == [.openSweepPage, .settings, .quit])
+  #expect(menu.page == nil)
+  #expect(
+    menu.settings.login == SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: true))
+  let offMenu = MenuModel.unconfigured(problem, version: "0.1.0", loginOn: false)
+  #expect(offMenu.settings.login?.isOn == false)
+}
+
+/// FINDINGS: a message in place of rows is the section's empty state, drawn by the kit as
+/// its `MessageLine` under the heading, so the heading never stands over nothing.
+@Test(arguments: [
+  ("None", ready(0, [])), ("waiting.json is missing", .unjudged("waiting.json is missing")),
+])
+func aMessageIsTheFindingsSectionsEmptyLine(text: String, read: WaitingRead) {
+  let menu = MenuModel.build(
+    version: "0.1.0", waiting: read, board: HealthBoard(), settings: Sample.settings())
+  #expect(menu.waiting.isEmpty)
+  #expect(
+    SectionFill.decide(isEmpty: menu.waiting.isEmpty, whenEmpty: menu.waiting.whenEmpty)
+      == .message(text))
+}
+
+@Test func rowsOrTheMoreLineFillTheFindingsSection() {
+  let listed = MenuModel.build(
+    version: "0.1.0", waiting: ready(1, [row("SampleApp")]), board: HealthBoard(),
+    settings: Sample.settings())
+  let onlyCounted = MenuModel.build(
+    version: "0.1.0", waiting: ready(3, []), board: HealthBoard(), settings: Sample.settings())
+  for menu in [listed, onlyCounted] {
+    #expect(!menu.waiting.isEmpty)
+    #expect(
+      SectionFill.decide(isEmpty: menu.waiting.isEmpty, whenEmpty: menu.waiting.whenEmpty)
+        == .content)
+  }
+}
+
+@Test func aWaitingRowIsLitAsAFinding() {
+  // A waiting signature is a finding, lit blue.
+  #expect(WaitingLine.light == .finding)
+}
+
+@Test func statusAndHealthAreLeftOutWhenEmpty() {
+  // STATUS is empty only when none of its rows has a value, whose reasons FINDINGS and
+  // HEALTH already show; HEALTH only in the unconfigured menu, whose one line says why.
+  #expect(MenuModel.statusWhenEmpty == WhenEmpty.hide)
+  #expect(MenuModel.healthWhenEmpty == WhenEmpty.hide)
 }

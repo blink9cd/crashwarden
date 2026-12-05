@@ -64,6 +64,7 @@ def build_keepalive_plist(
     keep_alive: KeepAlivePolicy = KEEP_ALIVE_ALWAYS,
     process_type: str = PROCESS_TYPE_BACKGROUND,
     environment: Mapping[str, str] = os_schedule_gen.NO_ENVIRONMENT,
+    apps: Sequence[str] = os_schedule_gen.NO_APPS,
 ) -> bytes:
     """The plist of an agent launchd starts at load and restarts as *keep_alive* says.
 
@@ -76,6 +77,8 @@ def build_keepalive_plist(
     server other programs wait on, and `PROCESS_TYPE_INTERACTIVE` an app a person clicks.
     *environment* holds further variables, written beside PATH; both are merged by
     ``os_schedule_gen.launchd_environment``, as that tool's own launchd plist merges them.
+    *apps* names the app the agent belongs to, written as ``AssociatedBundleIdentifiers``;
+    none, the default, writes no key and changes no byte.
     Raises ValueError for a label os_schedule_gen would refuse as a plist file name, for a
     *process_type* outside `PROCESS_TYPES`, and for an *environment* naming PATH, which
     *path_value* alone sets.
@@ -102,5 +105,6 @@ def build_keepalive_plist(
             "StandardOutPath": stdout_path,
             "StandardErrorPath": stderr_path,
             "EnvironmentVariables": variables,
+            **os_schedule_gen.associated_entry(apps),
         }
     )

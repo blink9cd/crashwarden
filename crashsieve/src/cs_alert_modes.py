@@ -115,6 +115,8 @@ def _do_alert(
         # Read inside the run, so a refused rules file is recorded and notified as a
         # refused store is, never an exit 2 that leaves status nothing to read.
         buckets=config.buckets,
+        # Read inside the run too, so a refused leads file is recorded, never an exit 2.
+        leads=config.leads,
     )
     # crashsieve's folder is the Host script's, as `--mode page` finds it.
     page = alert_page_writer(
@@ -143,7 +145,8 @@ def _do_alert(
             host.out,
         )
     if outcome.problem:
-        say(f"alerting needs attention: {outcome.problem}", host.err)
+        for problem in (outcome.problem, *outcome.also):
+            say(f"alerting needs attention: {problem}", host.err)
         return EXIT_ATTENTION
     if not outcome.message:
         say("nothing new to announce", host.out)

@@ -8,6 +8,7 @@ nothing here reaches the real launchd or the real home folder.
 from __future__ import annotations
 
 import dataclasses
+import json
 import plistlib
 import tempfile
 import unittest
@@ -24,14 +25,17 @@ import cs_agent  # noqa: E402 - needs the library path installed above
 import cs_config  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 
-HOME = Path("/nonexistent-home")
+_ABS = Path("/").resolve()
+HOME = _ABS / "nonexistent-home"
+# The tray this agent belongs to, found from this file and read as text, never imported.
+APP_LAYOUT = Path(__file__).resolve().parents[2] / "menubar" / "layout.json"
 _BASE = cs_agent.AgentSpec(
     home=HOME,
-    python="/opt/py/bin/python3",
-    script=Path("/opt/cw/crashsieve.py"),
-    store=Path("/opt/checkout/signatures.toml"),
-    state_dir=Path("/state/crashwarden"),
-    watch=Path("/state/crashkeep/last.json"),
+    python=str(_ABS / "opt" / "py" / "bin" / "python3"),
+    script=_ABS / "opt" / "cw" / "crashsieve.py",
+    store=_ABS / "opt" / "checkout" / "signatures.toml",
+    state_dir=_ABS / "state" / "crashwarden",
+    watch=_ABS / "state" / "crashkeep" / "last.json",
 )
 
 
@@ -47,66 +51,84 @@ def _spec(**changes: Any) -> cs_agent.AgentSpec:
 class PlistTest(unittest.TestCase):
     """render_plist and plist_path."""
 
+    def test_the_app_bundle_id_is_the_apps_layouts(self) -> None:
+        layout = json.loads(APP_LAYOUT.read_text(encoding="utf-8"))
+        self.assertEqual(cs_agent.APP_BUNDLE_ID, layout["bundle_id"])
+
+    def test_the_agent_names_its_app(self) -> None:
+        plist = plistlib.loads(cs_agent.render_plist(_spec()))
+        self.assertEqual(plist["AssociatedBundleIdentifiers"], [cs_agent.APP_BUNDLE_ID])
+
     def test_the_plist_runs_alert_on_crashkeeps_record_at_load_and_daily(self) -> None:
         plist = plistlib.loads(cs_agent.render_plist(_spec()))
         self.assertEqual(plist["Label"], "local.crashsieve.alert")
         self.assertEqual(
             plist["ProgramArguments"],
             [
-                "/opt/py/bin/python3",
-                "/opt/cw/crashsieve.py",
+                _BASE.python,
+                str(_BASE.script),
                 "--mode",
                 "alert",
                 "--store",
-                "/opt/checkout/signatures.toml",
+                str(_BASE.store),
                 "--state",
-                "/state/crashwarden",
+                str(_BASE.state_dir),
             ],
         )
-        self.assertEqual(plist["WatchPaths"], ["/state/crashkeep/last.json"])
+        self.assertEqual(plist["WatchPaths"], [str(_BASE.watch)])
         self.assertIs(plist["RunAtLoad"], True)
         self.assertEqual(plist["StartCalendarInterval"], {"Hour": 12, "Minute": 15})
         self.assertEqual(plist["ThrottleInterval"], cs_agent.THROTTLE_S)
         self.assertEqual(plist["ProcessType"], "Background")
-        log = "/state/crashwarden/" + cs_agent.LOG_NAME
+        log = str(_BASE.state_dir / cs_agent.LOG_NAME)
         self.assertEqual(
             (plist["StandardOutPath"], plist["StandardErrorPath"]), (log, log)
         )
         self.assertNotIn("EnvironmentVariables", plist)
 
-    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher(
+    def test_the_direct_form_is_byte_for_byte_the_plist_before_the_launcher_plus_its_app(
         self,
     ) -> None:
         # Pinned whole, so a launcher change cannot move a key in the direct form.
-        log = "/state/crashwarden/" + cs_agent.LOG_NAME
+        log = str(_BASE.state_dir / cs_agent.LOG_NAME)
+        state_home = _ABS / "st"
         expected = {
             "Label": cs_agent.LABEL,
             "ProgramArguments": [
-                "/opt/py/bin/python3",
-                "/opt/cw/crashsieve.py",
+                _BASE.python,
+                str(_BASE.script),
                 *cs_agent.script_args(_BASE.store, _BASE.state_dir),
             ],
-            "WatchPaths": ["/state/crashkeep/last.json"],
+            "WatchPaths": [str(_BASE.watch)],
             "RunAtLoad": True,
             "StartCalendarInterval": dict(cs_agent.DAILY_AT),
             "ThrottleInterval": cs_agent.THROTTLE_S,
             "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
             "StandardOutPath": log,
             "StandardErrorPath": log,
-            "EnvironmentVariables": {"XDG_STATE_HOME": "/st"},
+            "EnvironmentVariables": {"XDG_STATE_HOME": str(state_home)},
+            "AssociatedBundleIdentifiers": [cs_agent.APP_BUNDLE_ID],
         }
-        rendered = cs_agent.render_plist(_spec(state_home=Path("/st")))
+        rendered = cs_agent.render_plist(_spec(state_home=state_home))
         self.assertEqual(rendered, plistlib.dumps(expected))
 
     def test_the_script_args_run_alert_on_the_store_and_state(self) -> None:
+        store = _ABS / "s.toml"
+        state = _ABS / "state"
         self.assertEqual(
-            cs_agent.script_args(Path("/s.toml"), Path("/state")),
-            ["--mode", "alert", "--store", "/s.toml", "--state", "/state"],
+            cs_agent.script_args(store, state),
+            ["--mode", "alert", "--store", str(store), "--state", str(state)],
         )
 
     def test_a_given_program_replaces_only_the_program_arguments(self) -> None:
-        program = ("/opt/launcher", "--python", "/opt/py/bin/python", "--", "--mode")
-        spec = _spec(config_home=Path("/cfg"))
+        program = (
+            str(_ABS / "opt" / "launcher"),
+            "--python",
+            str(_ABS / "opt" / "py" / "bin" / "python"),
+            "--",
+            "--mode",
+        )
+        spec = _spec(config_home=_ABS / "cfg")
         direct = plistlib.loads(cs_agent.render_plist(spec))
         through = plistlib.loads(
             cs_agent.render_plist(dataclasses.replace(spec, program=program))
@@ -117,29 +139,31 @@ class PlistTest(unittest.TestCase):
         self.assertEqual(through, direct)
 
     def test_the_install_time_xdg_homes_are_baked_into_the_environment(self) -> None:
+        cfg = _ABS / "cfg"
+        st = _ABS / "st"
         plist = plistlib.loads(
-            cs_agent.render_plist(
-                _spec(config_home=Path("/cfg"), state_home=Path("/st"))
-            )
+            cs_agent.render_plist(_spec(config_home=cfg, state_home=st))
         )
         self.assertEqual(
             plist["EnvironmentVariables"],
-            {"XDG_CONFIG_HOME": "/cfg", "XDG_STATE_HOME": "/st"},
+            {"XDG_CONFIG_HOME": str(cfg), "XDG_STATE_HOME": str(st)},
         )
 
     def test_one_xdg_home_alone_is_baked_alone(self) -> None:
-        plist = plistlib.loads(cs_agent.render_plist(_spec(state_home=Path("/st"))))
-        self.assertEqual(plist["EnvironmentVariables"], {"XDG_STATE_HOME": "/st"})
+        st = _ABS / "st"
+        plist = plistlib.loads(cs_agent.render_plist(_spec(state_home=st)))
+        self.assertEqual(plist["EnvironmentVariables"], {"XDG_STATE_HOME": str(st)})
 
     def test_the_scratch_environment_joins_the_xdg_homes(self) -> None:
-        scratch = {"TMPDIR": "/opt/fake/scratch/tmp"}
+        scratch = {"TMPDIR": str(_ABS / "opt" / "fake" / "scratch" / "tmp")}
+        st = _ABS / "st"
         alone = plistlib.loads(cs_agent.render_plist(_spec(scratch=scratch)))
         self.assertEqual(alone["EnvironmentVariables"], scratch)
         both = plistlib.loads(
-            cs_agent.render_plist(_spec(state_home=Path("/st"), scratch=scratch))
+            cs_agent.render_plist(_spec(state_home=st, scratch=scratch))
         )
         self.assertEqual(
-            both["EnvironmentVariables"], {"XDG_STATE_HOME": "/st", **scratch}
+            both["EnvironmentVariables"], {"XDG_STATE_HOME": str(st), **scratch}
         )
 
     def test_the_plist_runs_daily_at_the_specs_time(self) -> None:
@@ -165,16 +189,16 @@ class PlistTest(unittest.TestCase):
             {"store": Path("signatures.toml")},
             {"state_dir": Path("state")},
             {"watch": Path("last.json")},
-            {"store": Path("/a\nb")},
-            {"store": Path("/a\x1fb")},
-            {"store": Path("/a\x7fb")},
+            {"store": _ABS / "a\nb"},
+            {"store": _ABS / "a\x1fb"},
+            {"store": _ABS / "a\x7fb"},
             {"config_home": Path("cfg")},
-            {"state_home": Path("/a\nb")},
+            {"state_home": _ABS / "a\nb"},
             {"scratch": {"TMPDIR": "tmp"}},
-            {"scratch": {"TMPDIR": "/a\nb"}},
+            {"scratch": {"TMPDIR": str(_ABS / "a\nb")}},
             {"program": ()},
             {"program": ("launcher", "--python")},
-            {"program": ("/a\nb", "--python")},
+            {"program": (str(_ABS / "a\nb"), "--python")},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 cs_agent.render_plist(_spec(**change))
@@ -268,7 +292,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(target, cs_agent.plist_path(HOME))
 
     def test_install_writes_to_an_explicit_plist_path(self) -> None:
-        at = Path("/nonexistent-plists/agent.plist")
+        at = _ABS / "nonexistent-plists" / "agent.plist"
         with mock.patch.object(launchd_agent, "install_agent") as install:
             self.assertEqual(
                 cs_agent.install(_spec(), mock.sentinel.ctl, plist_at=at), at

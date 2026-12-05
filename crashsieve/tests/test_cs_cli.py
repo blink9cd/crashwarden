@@ -65,7 +65,9 @@ class SweepModeTest(CliCase):
     def test_sweep_reads_crashkeeps_archive(self) -> None:
         config = self.xdg / "crashkeep" / "config.toml"
         write_report(
-            config.parent, config.name, f'archive = "{self.reports}"\n'.encode()
+            config.parent,
+            config.name,
+            f'archive = "{self.reports.as_posix()}"\n'.encode(),
         )
         self.assertEqual(self.main("--mode", "sweep"), 0)
         self.assertTrue(self.out.getvalue().startswith("3 report(s)"))
@@ -83,7 +85,7 @@ class SweepModeTest(CliCase):
 
     def test_the_configs_store_is_used_without_store(self) -> None:
         self.write_store((self.first,))
-        self.write_config(f'store = "{self.store}"\n')
+        self.write_config(f'store = "{self.store.as_posix()}"\n')
         self.assertEqual(self.main("--mode", "sweep", "--path", str(self.reports)), 0)
         self.assertIn("1 new, 1 known", self.out.getvalue())
 
@@ -203,7 +205,7 @@ class SweepModeTest(CliCase):
             "--mode sweep, capture, alert, session-check, and page read", help_text
         )
 
-    def test_help_says_what_exit_1_and_the_icon_mean(self) -> None:
+    def test_help_says_what_exit_1_means_and_names_no_icon(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()) as stdout:
             with self.assertRaises(SystemExit):
                 self.main("--help")
@@ -213,11 +215,8 @@ class SweepModeTest(CliCase):
             "line on stderr says why)",
             help_text,
         )
-        self.assertIn(
-            "--mode icon writes crashsieve's icon (the mark on a rounded teal square), "
-            "one SVG file, to --out",
-            help_text,
-        )
+        self.assertNotIn("--mode icon", help_text)
+        self.assertNotIn("--out", help_text)
 
 
 class EntryPointTest(unittest.TestCase):

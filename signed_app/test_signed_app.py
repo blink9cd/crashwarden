@@ -7,6 +7,8 @@ run; without it the modules in src/ would be measured with no tests at all.
 
 from __future__ import annotations
 
+import errno
+import importlib.util
 import sys
 import unittest
 from pathlib import Path
@@ -37,7 +39,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
 }
 #: This module's own tests, exactly: counted apart from the grouped floors, so no growth
 #: there can pay for a deleted test here.
-_OWN_TESTS = 7
+_OWN_TESTS = 9
 
 
 def _grouped_suite() -> unittest.TestSuite:
@@ -98,7 +100,8 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertTrue(
                     any(
-                        entry.endswith(folder) and Path(entry, f"{module}.py").is_file()
+                        Path(entry).as_posix().endswith(folder)
+                        and Path(entry, f"{module}.py").is_file()
                         for entry in sys.path
                     )
                 )
@@ -126,12 +129,38 @@ class HostTest(unittest.TestCase):
         # One definition of git's rules for both libraries, so they cannot drift apart.
         self.assertIs(app_host.tool_environment, swgate_signing.git_environment)
 
+    @unittest.skipIf(sys.platform == "win32", "real_host uses POSIX uid")
     def test_the_real_host_carries_the_fstab_its_app_names(self) -> None:
         # Construction only, with launchctl's handle faked: nothing is installed or read.
         fstab = Path("/opt/fixture/fstab")
         with mock.patch.object(launchd_agent, "real_launchctl"):
             host = app_host.real_host(Path(__file__), fstab=fstab)
         self.assertEqual(host.fstab, fstab)
+
+    def test_app_host_imports_cleanly_on_win32(self) -> None:
+        # Re-execute app_host under a patched win32 platform to prove it does not
+        # fail at import time off macOS.
+        probe = "_app_host_win32_probe"
+        spec = importlib.util.spec_from_file_location(
+            probe, _LIBRARY_ROOT / "src" / "app_host.py"
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[probe] = module
+        try:
+            with mock.patch.object(sys, "platform", "win32"):
+                spec.loader.exec_module(module)
+        finally:
+            sys.modules.pop(probe, None)
+        self.assertTrue(hasattr(module, "Host"))
+
+    def test_real_host_refuses_win32(self) -> None:
+        with (
+            mock.patch.object(app_host.sys, "platform", "win32"),
+            self.assertRaises(OSError) as caught,
+        ):
+            app_host.real_host(Path(__file__), fstab=None)
+        self.assertEqual(caught.exception.errno, errno.ENOSYS)
 
 
 def load_tests(

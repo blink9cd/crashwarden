@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -35,6 +35,8 @@ import ck_libs
 
 ck_libs.install(Path(__file__).resolve())
 
+import ck_state  # noqa: E402 - kept beside the import that needs ck_libs
+import cw_status  # noqa: E402 - findable only after ck_libs.install
 from ck_state import (  # noqa: E402 - kept beside the import that needs ck_libs
     APP_SUPPORT_NAME,
     RunRecord,
@@ -118,6 +120,40 @@ def _mb_rounded_up(size: int) -> float:
     return math.ceil(size * _TENTHS / _MB) / _TENTHS
 
 
+def saved_summary(record: RunRecord | None) -> str | None:
+    """Concise summary of retired and deleted archived reports, or None when unavailable."""
+    if record is None or not record.archive_total:
+        return None
+    retired = record.archive_retired or 0
+    if record.archive_deleted is not None:
+        return (
+            f"{record.archive_deleted} deleted, {retired} retired "
+            f"of {record.archive_total}"
+        )
+    return f"{retired} retired of {record.archive_total}"
+
+
+def saved_rows(state: Path) -> tuple[tuple[str, str], ...]:
+    """Best-effort `("saved", summary)` row read from `last.json` without writing."""
+    try:
+        read = ck_state.read_last_run(state)
+    except OSError:
+        return ()
+    summary = saved_summary(read.record)
+    return () if summary is None else (("saved", summary),)
+
+
+def status_json(tool: str, judged: Verdict | None, state: Path) -> str:
+    """Render `judged` (or a switched-off status when None) as one JSON line with `saved`."""
+    extra = saved_rows(state)
+    if judged is None:
+        return cw_status.report_json(cw_status.off_report(tool, extra))
+    base = cw_status.report_from_lines(
+        tool, judged.code, judged.lines, notes=judged.notes
+    )
+    return cw_status.report_json(replace(base, rows=base.rows + extra))
+
+
 def _healthy_line(record: RunRecord, archive_bytes: int) -> str:
     """The one healthy line; files gone before read or still waiting are named, not judged.
 
@@ -125,9 +161,11 @@ def _healthy_line(record: RunRecord, archive_bytes: int) -> str:
     """
     pruned = f", {record.pruned} gone before read" if record.pruned else ""
     waiting = f", {record.waiting} waiting in the inbox" if record.waiting else ""
+    summary = saved_summary(record)
+    saved = f" ({summary})" if summary is not None else ""
     return (
         f"healthy: last run {record.finished} kept {record.copied} new{pruned}"
-        f"{waiting}, archive {archive_bytes / _MB:.1f} MB"
+        f"{waiting}, archive {archive_bytes / _MB:.1f} MB{saved}"
     )
 
 

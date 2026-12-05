@@ -134,6 +134,12 @@ launchd's own stands rather than a blanked one. The merge is
 `os_schedule_gen.launchd_environment`, the one that tool's own launchd plists use, so the two
 cannot disagree.
 
+Its `apps` argument names the app the agent belongs to, written as
+`AssociatedBundleIdentifiers` so Login Items lists the agent under that app's row. It is
+empty by default, which writes no key, so every caller written before the option keeps its
+plist. `ASSOCIATED_KEY`, `NO_APPS` and `associated_entry` are re-exported from
+`os_schedule_gen`, whose own plist builder takes the same `apps`.
+
 Its `process_type` argument is the plist's `ProcessType`, `PROCESS_TYPE_BACKGROUND` by
 default, so every caller written before the option keeps its plist. launchd may throttle a
 `Background` job's CPU and I/O, which suits work nobody waits on, such as a nightly job.

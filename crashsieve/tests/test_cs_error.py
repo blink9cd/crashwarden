@@ -142,6 +142,23 @@ class ErrorLineTest(unittest.TestCase):
         )
         self.assertEqual(cs_error.error_detail(row), "KERN_INVALID_ADDRESS at 0x10")
 
+    def test_the_exception_reason_beats_the_generic_abort_message(self) -> None:
+        row = replace(
+            BLANK,
+            reason="SampleException: bad selector",
+            abort=("libsystem_c.dylib: abort() called",),
+        )
+        self.assertEqual(cs_error.error_detail(row), "SampleException: bad selector")
+
+    def test_the_subtype_and_a_stack_sanitizer_beat_the_reason(self) -> None:
+        with_subtype = replace(BLANK, reason="X: y", subtype="KERN_INVALID_ADDRESS")
+        self.assertEqual(cs_error.error_detail(with_subtype), "KERN_INVALID_ADDRESS")
+        sanitized = replace(BLANK, reason="X: y", frames=UBSAN_FRAMES)
+        self.assertEqual(
+            cs_error.error_detail(sanitized),
+            "UndefinedBehaviorSanitizer stopped the process",
+        )
+
     def test_then_the_first_abort_message(self) -> None:
         row = replace(BLANK, abort=("libsample.dylib: one", "libsample.dylib: two"))
         self.assertEqual(cs_error.error_detail(row), "libsample.dylib: one")

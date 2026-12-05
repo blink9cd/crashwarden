@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// A health row's dot.
 public enum Light: Sendable {
@@ -14,6 +15,20 @@ public enum Light: Sendable {
   /// The agent answered verdict "off": switched off on purpose, so its row shows a hollow
   /// gray ring and its name only, and it never lights the menu-bar dot.
   case off
+}
+
+extension Light {
+  /// The kit's light this row's dot draws as: the same light, but `pending`, which the kit
+  /// has no light for, draws as the shared gray `unknown` dot. The row's own detail still
+  /// says it is checking.
+  public var kitLight: MenubarKitCore.Light {
+    switch self {
+    case .good: .good
+    case .attention: .attention
+    case .unknown, .pending: .unknown
+    case .off: .off
+    }
+  }
 }
 
 /// One tool's row: its dot, its one-line detail, and the answer behind them.
@@ -53,7 +68,7 @@ public enum HealthJudge {
       return cannotJudge(tool, MenuText.statusTimedOut)
     case .couldNotStart(let reason):
       return cannotJudge(tool, MenuText.statusCouldNotStart(reason))
-    case .exited(let code, let output):
+    case .exited(let code, let output, _):
       return answered(tool, code: Int(code), output: output)
     }
   }

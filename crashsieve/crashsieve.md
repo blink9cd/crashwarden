@@ -73,6 +73,7 @@ its suffix. crashsieve never modifies or deletes a report.
 | `subtype` | The exception subtype |
 | `termination` | The termination indicator; without one (an iOS kill), the namespace, the code in hex, and the first reason, such as `RUNNINGBOARD 0xdead10cc` |
 | `abort` | Each malloc or abort message in the report's `asi`, as `image: message` |
+| `reason` | The report's uncaught-exception reason, `name: composed_message` (an Objective-C or C++ abort's own words), or whichever half is text; empty when absent, and cut at `MAX_REASON_CHARS` (`src/cs_row.py`), with a trailing ellipsis. Shown and never signed |
 | `thread` | The crashed thread's name |
 | `frames` | The crashed thread's top frames as `image:symbol`; an unknown half is `?` |
 | `build` | The main binary's build ID |
@@ -93,8 +94,8 @@ the main executable, and `path` its full path; `exception` is the Mach exception
 in hex; `subtype` is the exception flags, `code 0x<flags>`; and `frames` is one frame, the
 crashing program counter as `module:+0x<offset>` into the module holding it, or `?` when no
 module does. `symbols` holds one empty entry. `parent`, `responsible`, `signal`,
-`termination`, `abort`, `thread`, `build`, and `os_version` stay empty: a minidump's
-streams that would give them are not read.
+`termination`, `abort`, `reason`, `thread`, `build`, and `os_version` stay empty: a
+minidump's streams that would give them are not read.
 
 ## Signatures and bursts
 
@@ -152,7 +153,7 @@ the module and offset `lldb` gives for the crashing thread's program counter.
 A `.sanitizer` file is one report as AddressSanitizer, UndefinedBehaviorSanitizer,
 LeakSanitizer or libFuzzer printed it, from any program, with an optional sidecar,
 `<report>.json`. The format, the signing rule and every refusal are the contract,
-[`sanitizer-reports.md`](sanitizer-reports.md) (rule version 2), with its test vectors in
+[`sanitizer-reports.md`](sanitizer-reports.md) (rule version 3), with its test vectors in
 `samples/sanitizer/`; the reader (`src/cs_sanitizer.py`, with `cs_sanitizer_text.py` and
 `cs_sidecar.py`) is held to every vector. A report over 4 MiB, or one the contract refuses,
 is listed as unreadable with the contract's reason.
@@ -357,7 +358,6 @@ in `.claim.json` (`sanitizer-reports.md`).
 | `alert` | Sweep the archive (or `--path`) against the store, compare with the alert record, notify about anything newly worth it, and update the record; reads the store, never writes it. See *Alerts* |
 | `session-check` | Print one line naming every signature the store does not know and every open lead grown since its store entry last changed, or nothing; always exits 0, and prints one `could not run` line when it cannot run. See *Alerts* |
 | `page` | Sweep the archive (or `--path`) against the store and the alert record, and write the sweep page, one static HTML file, to `--to` or `sweep.html` in the state folder, and `waiting.json` beside it. See *Sweep page* |
-| `icon` | Write the mark's tile, the mark in white on a rounded teal (`#008080`) square, as one standalone SVG file, to `--out`, through a staging file and one rename, mode 0644. Refused (exit 2) without `--out`, or when its folder does not exist. Its output is committed as `icon/tile.svg`, and a test fails when that file is not a fresh render |
 | `install` | Load the alert agent `local.crashsieve.alert`, which runs `alert` with `--store` resolved now. Needs a store that exists and loads, and crashkeep configured and run once with its default state folder. Run it from a copy of crashsieve that stays where it is. See *The agent* |
 | `uninstall` | Remove the agent; keep the alert record |
 | `status` | Judge the agent: exit 0 healthy or switched off, 1 needs attention (each reason on its own line), 2 not installed or never run. `--format json` prints the same verdict as one JSON object instead (*Status as JSON*) |
@@ -370,7 +370,7 @@ Every option is named. A mode ignores the options it does not use.
 
 | Option | Modes | Default | Meaning |
 | --- | --- | --- | --- |
-| `--mode` | all | required | `sweep`, `record`, `ledger`, `capture`, `alert`, `session-check`, `page`, `icon`, `install`, `uninstall`, `status`, `enable`, or `disable` |
+| `--mode` | all | required | `sweep`, `record`, `ledger`, `capture`, `alert`, `session-check`, `page`, `install`, `uninstall`, `status`, `enable`, or `disable` |
 | `--path` | sweep, capture, alert, session-check, page | crashkeep's archive | A report file or folder; repeatable |
 | `--since` | sweep, capture, record --bucket | unset | `YYYY-MM-DD`; drop reports captured before that day (undated reports are kept) |
 | `--window-minutes` | sweep, capture, alert, session-check, page, record | 10 | The burst window, a positive integer |
@@ -387,7 +387,6 @@ Every option is named. A mode ignores the options it does not use.
 | `--summary` | record | unset | A new entry's one-line summary |
 | `--link` | record | unset | A new entry's reference link |
 | `--to` | capture, page | capture: `<evidence_root>/<entry>/evidence/crash-reports`; page: `sweep.html` in the state folder | capture: the destination folder. page: the page file, with `waiting.json` written beside it; both are checked as *Sweep page* says |
-| `--out` | icon | unset | The SVG file to write; its folder must exist |
 | `--state` | alert, session-check, page, record, install, status | `$XDG_STATE_HOME/crashwarden`, else `~/.local/state/crashwarden` | crashsieve's state folder: the alert record, its lock, and the default page with its `waiting.json`; `record` rebuilds the page there |
 
 `record` re-checks the whole store it is about to write against every rule above, and
@@ -406,13 +405,18 @@ the sweep has, is a usage error (`no reports for <id>`).
   process, the report count, and `KNOWN <slug> (<verdict>)` from the store or `NEW`; for a
   burst it is the burst's line from the full table.
 - One block per report follows, after a blank line: each field of the row on its own labeled
-  line (a sanitizer report's `producer`, `target`, and `link` among them), every abort
-  message on its own `abort` line, and each kept frame as `frame 0`,
+  line (a sanitizer report's `producer`, `target`, and `link` among them), the
+  `reason` line when the report has an exception reason, every abort message on its own
+  `abort` line after it, and each kept frame as `frame 0`,
   `frame 1`, and so on, top first. A field the report lacks is left out rather than printed
   blank.
+- With a `leads` key in the config, a signature's header is followed by one `MAY MATCH` line
+  per sourcewarden lead it may match, with the command that would confirm it (*Sourcewarden
+  leads*). A leads file that cannot be read is one `crashsieve:` line on stderr, and the
+  view is still shown, exit 0.
 - `--format json` prints the usual document cut down to the chosen reports: their rows,
   their signatures counted afresh, the bursts holding any of them, and no unreadable files
-  or simulated dumps.
+  or simulated dumps. It names no sourcewarden lead.
 
 ### Capture never overwrites
 
@@ -462,8 +466,48 @@ record, then announces, in one macOS notification:
 
 Several findings fold into one notification: the first three, a count of the rest, and the
 command to look (`crashsieve.py --mode sweep --signature <id>` for one finding). The text holds
-process names, exception types, and IDs only, never a file path. Each run drops from the
-record every signature the store now knows, so a verdict later removed is announced again.
+process names, exception types, and IDs, and, for a new signature that may match a
+sourcewarden lead, that lead's function name (*Sourcewarden leads*); never a file path. Each
+run drops from the record every signature the store now knows, so a verdict later removed is
+announced again.
+
+### Sourcewarden leads
+
+sourcewarden files leads per function, and lists its open ones (`waiting` or `believed`) in
+its leads file, `leads.json` in its store ("Leads output" in sourcewarden's companion doc).
+When crashsieve's config names that file under `leads`, each alert run compares every new
+signature with it, and the notification adds `may match sourcewarden lead <function>` to
+that signature's phrase (the function cut to 60 characters, inside the message's 240). The
+full command appears only in `sweep --signature <id>`:
+
+```text
+MAY MATCH  sourcewarden lead <lead-id> in <function>; if it is the same bug, run: sourcewarden.py --mode confirm --lead <lead-id> --crash-id <id>
+```
+
+crashsieve never runs that command and never confirms anything: a crash in the same
+function can be a different bug, so a match is only ever "may match". These are
+sourcewarden's leads, not the store's own `open-lead` verdict, which *Alerts* above calls an
+open lead.
+
+- **The match** is on the function name only: a crash may match a lead when any of the top
+  five frame symbols of any of its reports equals the lead's `function`, once both are
+  normalized. Normalizing drops an ABI tag such as `[abi:cxx11]`, a trailing C++ parameter
+  list, and the qualifiers after it (`const`, `volatile`, `noexcept`, `&`, `&&`), so
+  `lean::buffer::back() const` matches `lean::buffer::back`. An operator keeps its own
+  token, so `S::operator()(int) const` matches `S::operator()` and `X::operator&&(bool)`
+  matches `X::operator&&`. A function template keeps its template arguments, and any
+  return type its symbol carries, so the lead must name it the same way: `int f<int>(int)`
+  matches `int f<int>`, never `f`. Target and process are not compared. A signature
+  matching several leads names the one at the topmost frame first, then the file's order.
+- **The file is untrusted input.** It is read never through a link and never past 16 MiB;
+  a `format` other than 2 or a `kind` other than `sourcewarden.leads` refuses the whole
+  file; a lead whose `id` is not 16 lowercase hex digits, whose `function` is not printable
+  text of at most 1024 characters, or whose `state` is neither `waiting` nor `believed` is
+  skipped.
+- **A missing or refused file never stops the alert.** The run announces as usual, naming
+  no sourcewarden lead, and records why (*When alerting cannot work*).
+- **Without a `leads` key** nothing is compared, and every output is as it was before.
+  crashsieve names no default path for the file and imports nothing of sourcewarden's.
 
 ### The alert record
 
@@ -487,6 +531,7 @@ still starts by saying so.
 | Record would pass 1 MiB | As above: the record is never written past the size its reader accepts, so nothing new is announced until recording signatures in the store shrinks it |
 | Lock held | Exit 0 at once, the record untouched; the next trigger runs again |
 | Notification not shown | The record keeps what it held, so the next run announces the same findings; `alert` exits 1 |
+| Sourcewarden leads file missing or refused | The findings are announced and recorded as usual, naming no sourcewarden lead; the record's problem names the file and why, unless the run has a problem of its own, the page was not written, or the record would not fit with it; stderr names it after any other problem; no failure notification; `alert` exits 1 |
 | Page not written | The findings are announced and recorded as usual; the record's problem reads `page not written: <reason>` unless the run has a problem of its own or the record would not fit with it; no failure notification; `alert` exits 1 |
 
 A notification counts as shown when `osascript` accepts it, not when a banner appears: Focus
@@ -538,7 +583,7 @@ always installs that direct form. When the tree also holds the stable launcher (
 author's source tree does; a published copy does not), install starts the agent through the
 launcher instead, with the same environment, and refuses at exit `2`, writing nothing, when
 the launcher is present but not healthy; [cw_launcher.md](../cw_launcher/cw_launcher.md)
-has the details. Its output goes to `alert-agent.log` in the state folder, which install
+has the details. The plist, in either form, names Crashwarden.app (`local.crashwarden.menubar`) through `AssociatedBundleIdentifiers`, so System Settings' Login Items lists the agent under that app. Its output goes to `alert-agent.log` in the state folder, which install
 creates first, private (`0700`), so launchd can open the log. launchd does not pass a
 shell's environment on, so install bakes `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, each when
 set at install, into the agent's environment: every run then reads crashkeep's config and
@@ -618,7 +663,7 @@ its caps, and why it must stay local are in [crashsieve-page.md](crashsieve-page
 | Code | Meaning |
 | --- | --- |
 | 0 | The mode did its work |
-| 1 | capture: one or more files were conflicts and were left as they are; alert: alerting is not working (the store, the archive, the bucket rules, a full record, or the notification) or the sweep page was not written, and one `crashsieve:` line on stderr says why |
+| 1 | capture: one or more files were conflicts and were left as they are; alert: alerting is not working (the store, the archive, the bucket rules, a full record, or the notification), or the sourcewarden leads file or the sweep page could not be used, and one `crashsieve:` line on stderr says why for each (the leads file's last) |
 | 2 | A usage error, or a config, store, ledger, destination, page target, or report that cannot be used; one `crashsieve:` line on stderr says why. At install, also a launcher present but not healthy, said in one `ERROR:` line instead (*The agent*) |
 
 `session-check` always exits 0, once its options parse (`--format json` with it is a usage
@@ -629,7 +674,7 @@ attention, 2 cannot judge. `enable` and `disable` exit 0 done, 2 could not.
 
 Optional: `$XDG_CONFIG_HOME/crashwarden/crashsieve.toml`, else
 `~/.config/crashwarden/crashsieve.toml`, read only when it exists. `--config` names another,
-which must exist. Its keys are all optional: four paths, and the alert agent's daily time:
+which must exist. Its keys are all optional: five paths, and the alert agent's daily time:
 
 ```toml
 store = "<triage-folder>/signatures.toml"
@@ -637,6 +682,7 @@ ledger = "<triage-folder>/crash-log-triage.md"
 evidence_root = "~/<bug-reports-folder>"
 daily_at = "12:15"
 buckets = "<triage-folder>/buckets.toml"
+leads = "<sourcewarden-store>/leads.json"
 ```
 
 `buckets` names the bucket-rules file. Without it, no claim file is read, every report is
@@ -644,6 +690,11 @@ buckets = "<triage-folder>/buckets.toml"
 refused is exit 2 for `sweep` and `page`; `alert` records it and notifies as it does a
 refused store, exit 1 (*When alerting cannot work*); `session-check` names it in its one
 line, and `record`'s page rebuild in its one stderr line.
+
+`leads` names sourcewarden's leads file (*Sourcewarden leads*). Without it, no crash is
+compared with a sourcewarden lead and every output is unchanged. A file that is missing or
+refused never stops `alert`, which records it and exits 1; `sweep --signature` names it in
+one stderr line and still exits 0.
 
 `~/` means the home folder, and any other relative path is relative to the config file's own
 folder. `--store`, `--ledger`, and `--to` override the path keys. `daily_at` is two-digit
@@ -661,6 +712,7 @@ Install bakes it into the agent, so after changing it, install again (*The agent
 | `<state folder>/alert-agent.log` | the agent's output |
 | `<state folder>/sweep.html` | the sweep page, `0600`, rewritten by every alert run that sweeps, by `page` without `--to`, and by `record` on the store the alert agent reads |
 | `<state folder>/waiting.json` | the waiting list, `0600`, written after the page by each of the same runs |
+| `$XDG_STATE_HOME/crashkeep/presence.json`, else `$HOME/.local/state/crashkeep/presence.json` | crashkeep's optional pruned-report snapshot, read only (no-follow, 4 MiB cap) when building `sweep.html` to show the header pruning summary and `deleted`/`retired` pills; missing, symlinked, or invalid files are ignored |
 
 The state folder is `--state`, by default `$XDG_STATE_HOME/crashwarden`, else
 `$HOME/.local/state/crashwarden`. Uninstall removes the agent and its plist only.
@@ -671,6 +723,7 @@ The state folder is `--state`, by default `$XDG_STATE_HOME/crashwarden`, else
 python crashsieve.py --mode sweep --since 2021-03-04
 python crashsieve.py --mode sweep --path "<reports-folder>" --format json
 python crashsieve.py --mode sweep --signature "<id>"
+python crashsieve.py --mode sweep --config "<config-naming-leads>" --signature "<id>"
 python crashsieve.py --mode sweep --bucket lab --since 2021-03-04
 python crashsieve.py --mode record --bucket lab --since 2021-03-04 --entry "<slug>" --verdict ours --label "<label>" --summary "<summary>"
 python crashsieve.py --mode record --store "<store>" --signature "<id>" --entry "<slug>" --verdict candidate --label "<label>" --summary "<summary>"
@@ -687,13 +740,15 @@ python crashsieve.py --mode enable
 
 `samples/` holds invented reports, a store, and a ledger, with the commands to run against
 them and their expected output; in `samples/page` the sweep page's sample inputs and its
-golden pages; `samples/buckets.toml`, a sample rules file; and in `samples/claims` the
-claim contract's vectors.
+golden pages; `samples/buckets.toml`, a sample rules file; `samples/sourcewarden-leads.json`
+and `samples/leads-config.toml`, a sample leads file and the config naming it; and in
+`samples/claims` the claim contract's vectors.
 
 ## Privacy
 
 Rows, tables, and JSON stay on this machine: crashsieve sends nothing anywhere. Alert
-notifications hold process names, exception types, and IDs only, never a file path; the
+notifications hold process names, exception types, IDs, and a matched sourcewarden lead's
+function name only, never a file path; the
 alert record and the agent's log stay in the private state folder. The committed files, the
 store and the generated ledger, hold process names, symbols, and verdicts only, and the
 store refuses any home-folder path. A sanitizer report's row keeps no path field and its

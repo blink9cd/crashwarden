@@ -130,12 +130,14 @@ folded into its run, reuses its checkout for what the client may run beyond its 
 source: a launcher CLI writable by others or symlinked is refused, and a planted `.pyc`,
 first shown to run under an ordinary import, is never run by the loader whatever its cache
 folder's mode, and a client swapped in after it was judged, or whose opened file another
-account owns, is never run either. Nor is one planted beside a module a stand-in CLI imports from `src/`,
-first shown to run when that CLI is started plainly, and then never run when the CLI is
-started through the run seam, whose private cache folder is shown owner-only, empty, and
-removed after the call, even one that times out. In the first file, one class repeats the answers through a copy of the tree's real client, and another loads the
-tree's real `crashwarden` profile through `launcher_layout` (its identity, its tile, and an
-allowlist holding its `crashkeep.py` probe); each skips where the tree holds none.
+account owns, is never run either. Nor is one planted beside a module a stand-in CLI
+imports from `src/`, first shown to run when that CLI is started plainly, and then never
+run when the CLI is started through the run seam, whose private cache folder is shown
+owner-only, empty, and removed after the call, even one that times out. In the first file,
+one class repeats the answers through a copy of the tree's real client;
+`tests/test_cw_launcher_profile.py` loads the tree's real `crashwarden` profile through
+`launcher_layout` (its identity, its icons, and an allowlist holding its `crashkeep.py`
+probe); each skips where the tree holds none.
 
 ```bash
 python cw_launcher/test_cw_launcher.py

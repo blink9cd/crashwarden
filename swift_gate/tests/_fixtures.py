@@ -105,7 +105,9 @@ def dump_package(**changes: object) -> dict[str, object]:
 def export_data(package: Path, scratch: Path) -> dict[str, object]:
     """The captured coverage export with its placeholders pointed at real dirs."""
     text = (FIXTURES / "codecov_export.json").read_text(encoding="utf-8")
-    text = text.replace("<PKG>", str(package)).replace("<SCRATCH>", str(scratch))
+    pkg_json = json.dumps(str(package))[1:-1]
+    scratch_json = json.dumps(str(scratch))[1:-1]
+    text = text.replace("<PKG>", pkg_json).replace("<SCRATCH>", scratch_json)
     data: dict[str, object] = json.loads(text)
     return data
 

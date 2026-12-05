@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// The three agents whose health the menu shows, in the menu's order. devicepull's row
 /// shows only when the settings name its script. A row's name is `MenuText.toolName`.

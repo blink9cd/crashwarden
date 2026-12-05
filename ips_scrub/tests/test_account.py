@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,13 +43,19 @@ class AccountNamesTest(unittest.TestCase):
 class PasswdEntryTest(unittest.TestCase):
     """The account database is read for the process's own user id."""
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX account database")
     def test_reads_this_process_account(self) -> None:
         entry = ips_account.passwd_entry()
         assert entry is not None
         self.assertTrue(entry[0])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX account database")
     def test_an_id_with_no_entry_gives_none(self) -> None:
         with mock.patch("pwd.getpwuid", side_effect=KeyError(0)):
+            self.assertIsNone(ips_account.passwd_entry())
+
+    def test_windows_has_no_passwd_entry(self) -> None:
+        with mock.patch.object(sys, "platform", "win32"):
             self.assertIsNone(ips_account.passwd_entry())
 
     def test_current_names_include_the_account_database_name(self) -> None:

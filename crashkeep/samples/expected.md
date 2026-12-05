@@ -19,7 +19,7 @@ or last touched, so it varies from one checkout to another:
 - `example-run.claim.json`, the inbox's claim, as it is
 
 Each copy is byte-for-byte the same as its source, with mode `0600`. The run also writes
-`last.json` and `run.lock` in the `out/state` folder.
+`last.json`, `presence.json`, and `run.lock` in the `out/state` folder.
 
 A second run copies nothing, prints this, and exits `0`:
 

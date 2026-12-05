@@ -9,7 +9,6 @@ alert never writes, so it takes no lock. Every path is under the harness's tempo
 
 from __future__ import annotations
 
-import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -24,7 +23,7 @@ import cs_page_modes  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 import run_lock  # noqa: E402 - as above
 from _cs_cli_harness import CliCase  # noqa: E402 - as above
-from cs_alert_record import LOCK_NAME  # noqa: E402 - as above
+from cs_alert_record import LOCK_NAME, PRIVATE_LOCK  # noqa: E402 - as above
 from cs_page_render import PAGE_OPENING  # noqa: E402 - as above
 
 #: A wait short enough that a held lock fails the test run quickly.
@@ -36,7 +35,6 @@ def _no_run(argv: object, timeout: float) -> None:
     del argv, timeout
 
 
-@unittest.skipIf(sys.platform == "win32", "the alert's private lock is POSIX-only")
 class PageLockTest(CliCase):
     """`--mode page` on the default target holds `alert.lock` while it writes."""
 
@@ -73,7 +71,7 @@ class PageLockTest(CliCase):
 
     def hold(self) -> None:
         """Hold the alert's lock, as a running alert run does, until the test ends."""
-        lock = run_lock.acquire(self.state / LOCK_NAME, private=True)
+        lock = run_lock.acquire(self.state / LOCK_NAME, private=PRIVATE_LOCK)
         assert lock is not None
         self.addCleanup(lock.release)
 
@@ -82,14 +80,14 @@ class PageLockTest(CliCase):
         real_write = cs_page_modes.write_page
 
         def write_noting_the_lock(path: Path, text: str, *, recheck: bool) -> None:
-            held.append(run_lock.is_held(self.state / LOCK_NAME, private=True))
+            held.append(run_lock.is_held(self.state / LOCK_NAME, private=PRIVATE_LOCK))
             real_write(path, text, recheck=recheck)
 
         with mock.patch.object(cs_page_modes, "write_page", write_noting_the_lock):
             self.assertEqual(self.page(), 0, self.err.getvalue())
         self.assertEqual(held, [True])
         # Let go once written: an alert run can take it again.
-        self.assertFalse(run_lock.is_held(self.state / LOCK_NAME, private=True))
+        self.assertFalse(run_lock.is_held(self.state / LOCK_NAME, private=PRIVATE_LOCK))
 
     def test_a_held_lock_waits_then_exits_2_writing_nothing(self) -> None:
         self.hold()

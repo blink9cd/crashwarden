@@ -72,6 +72,27 @@ class TreeUsageTests(unittest.TestCase):
         usage = boundedrun_memread.tree_usage(10, _TableReader({10: 5}, {}, {}))
         self.assertEqual(usage.processes, 1)
 
+    def test_watchdog_updates_observer_and_holds_kills(self) -> None:
+        observer = bounded_run.TreeObserver()
+        reader = _TableReader({10: 5, 11: 3}, {10: [11]}, {10: 10, 11: 10})
+        done = threading.Event()
+        watchdog = boundedrun_memory.MemoryWatchdog(
+            10,
+            4,
+            reader,
+            lambda _pid: done.set(),
+            interval=0.001,
+            observer=observer,
+        )
+        watchdog.start()
+        try:
+            with watchdog.kills_held():
+                pass
+            self.assertTrue(done.wait(timeout=10))
+        finally:
+            watchdog.stop()
+        self.assertEqual(observer.max_processes, 2)
+
 
 @unittest.skipIf(sys.platform == "win32", "memory_limit= is refused on Windows")
 class LiveObserverTests(unittest.TestCase):

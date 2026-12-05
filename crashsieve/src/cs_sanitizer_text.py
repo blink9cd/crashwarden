@@ -1,4 +1,4 @@
-"""A sanitizer report's text into its tool, kind and signed frames, by rule version 2.
+"""A sanitizer report's text into its tool, kind and signed frames, by rule version 3.
 
 The rule is `sanitizer-reports.md` beside this suite, and every pattern here is its pattern,
 matched with ASCII classes and `.` matching any character. Pure: bytes in, a `Parsed` or a
@@ -36,6 +36,28 @@ RUNTIME_PREFIXES: Final = (
     "wrap_",
     "fuzzer::",
     "_sigtramp",
+)
+#: The abort machinery's frames, dropped from the top with the runtime frames: exact,
+#: case-sensitive names, and the unsymbolized system C library modules normalization gives.
+ABORT_FRAMES: Final = frozenset(
+    {
+        "abort",
+        "__assert_rtn",
+        "pthread_kill",
+        "__pthread_kill",
+        "__pthread_kill_implementation",
+        "__pthread_kill_internal",
+        "__GI___pthread_kill",
+        "raise",
+        "__GI_raise",
+        "__GI_abort",
+        "__assert_fail",
+        "__assert_fail_base",
+        "libsystem_c.dylib",
+        "libsystem_kernel.dylib",
+        "libsystem_pthread.dylib",
+        "libc.so.6",
+    }
 )
 #: The contract's whitespace: `\s` with ASCII classes, and the only characters trimmed.
 WHITESPACE: Final = " \t\n\r\v\f"
@@ -145,10 +167,18 @@ def normalize_frame(text: str) -> str:
     return _base_name(module if module is not None else start)
 
 
+def _is_dropped_on_top(frame: str) -> bool:
+    """Whether `frame`, at the top of the stack, is a runtime frame or an abort frame."""
+    return frame.startswith(RUNTIME_PREFIXES) or frame in ABORT_FRAMES
+
+
 def cut_frames(frames: Sequence[str]) -> tuple[str, ...]:
-    """The signed frames: runtime frames off the top, cut at the harness, the first three."""
+    """The signed frames: runtime and abort frames off the top, the harness cut, three.
+
+    The two kinds drop in one loop, since `_sigtramp` can sit among the abort frames.
+    """
     first = 0
-    while first < len(frames) and frames[first].startswith(RUNTIME_PREFIXES):
+    while first < len(frames) and _is_dropped_on_top(frames[first]):
         first += 1
     signed: list[str] = []
     for frame in frames[first : first + SIGNED_FRAMES]:

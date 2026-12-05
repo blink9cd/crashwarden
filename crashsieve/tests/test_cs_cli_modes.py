@@ -92,7 +92,7 @@ class RecordModeTest(CliCase):
         self.assertEqual(stat.S_IMODE(self.store.stat().st_mode), 0o644)
 
     def test_the_configs_store_is_used_without_store(self) -> None:
-        self.write_config(f'store = "{self.store}"\n')
+        self.write_config(f'store = "{self.store.as_posix()}"\n')
         code = self.main(
             "--mode",
             "record",
@@ -190,7 +190,9 @@ class LedgerModeTest(CliCase):
         self.assertEqual(stat.S_IMODE(self.ledger.stat().st_mode), 0o644)
 
     def test_the_configs_paths_are_used(self) -> None:
-        self.write_config(f'store = "{self.store}"\nledger = "{self.ledger}"\n')
+        self.write_config(
+            f'store = "{self.store.as_posix()}"\nledger = "{self.ledger.as_posix()}"\n'
+        )
         self.assertEqual(self.main("--mode", "ledger"), 0)
         self.assertIn("an invented overflow", self.ledger.read_text(encoding="utf-8"))
 
@@ -321,7 +323,7 @@ class CaptureModeTest(CliCase):
         (row,) = crashsieve.cs_sweep.sweep([dumps], since=None).rows
         root = self.root / "bugs"
         root.mkdir()
-        self.write_config(f'evidence_root = "{root}"\n')
+        self.write_config(f'evidence_root = "{root.as_posix()}"\n')
         code = self.main(
             "--mode",
             "capture",
@@ -348,7 +350,7 @@ class CaptureModeTest(CliCase):
     def test_the_evidence_root_and_entry_name_the_folder(self) -> None:
         root = self.root / "bugs"
         root.mkdir()
-        self.write_config(f'evidence_root = "{root}"\n')
+        self.write_config(f'evidence_root = "{root.as_posix()}"\n')
         code = self.main(
             "--mode",
             "capture",
@@ -401,7 +403,7 @@ class CaptureModeTest(CliCase):
     def test_an_entry_that_would_leave_the_evidence_root_exits_2(self) -> None:
         root = self.root / "bugs"
         root.mkdir()
-        self.write_config(f'evidence_root = "{root}"\n')
+        self.write_config(f'evidence_root = "{root.as_posix()}"\n')
         escape = self.root / "escaped"
         for entry in (str(escape), "../escaped"):
             with self.subTest(entry=entry):

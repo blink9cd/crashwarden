@@ -234,7 +234,7 @@ class FloorConfigTests(unittest.TestCase):
                     swgate_config.read_config(root / "pkg")
                 message = str(ctx.exception)
                 self.assertNotIn(str(root), message)
-                self.assertIn("../pyproject.toml", message)
+                self.assertIn(str(Path("..") / "pyproject.toml"), message)
 
     def test_an_unreadable_config_message_carries_no_absolute_path(self) -> None:
         absolute = Path("/nonexistent/pyproject.toml").resolve()

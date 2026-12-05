@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "kind": "sourcewarden.leads",
+  "generated": "2021-03-05T00:00:00Z",
+  "leads": [
+    {
+      "id": "0123456789abcdef",
+      "target": "lab_sample",
+      "path": "src/sample.c",
+      "function": "sample_unref",
+      "class": "use-after-free",
+      "state": "believed"
+    },
+    {
+      "id": "fedcba9876543210",
+      "target": "lab_sample",
+      "path": "src/sample.c",
+      "function": "sample_parse",
+      "class": "heap-overflow",
+      "state": "waiting"
+    }
+  ]
+}

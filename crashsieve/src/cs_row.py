@@ -29,6 +29,10 @@ TOP_FRAMES = 8
 CAPTURE_FORMAT = "%Y-%m-%d %H:%M:%S.%f %z"
 #: What an unsymbolized frame or an unknown image reads as.
 _UNKNOWN = "?"
+#: The most of an exception reason a row keeps, ellipsis included: the body is untrusted,
+#: and a composed message can hold anything an application put in it.
+MAX_REASON_CHARS = 300
+_ELLIPSIS = "..."
 #: The most of a `.hang` file read for its header; the header is its first few lines.
 HANG_PREFIX_BYTES = 16 * 1024
 #: The `.hang` header keys a row reads.
@@ -75,6 +79,9 @@ class Row:
     #: The process ID the report states, as text; empty when it states none. A claim
     #: matches a report on it, with the process and the time (`cs_claims`).
     pid: str = ""
+    #: The uncaught exception's `name: composed_message` (an Objective-C or C++ abort),
+    #: capped at `MAX_REASON_CHARS`; shown and never signed, empty when the body has none.
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,6 +157,20 @@ def _abort_lines(body: dict[str, object]) -> tuple[str, ...]:
     return tuple(lines)
 
 
+def _reason(body: dict[str, object]) -> str:
+    """The `exceptionReason`'s `name: composed_message`, else whichever half is text.
+
+    Cut to `MAX_REASON_CHARS` with a trailing ellipsis; empty for a missing or mistyped
+    field. It is never part of a signature.
+    """
+    reason = _get(body, "exceptionReason")
+    halves = [_get(reason, key) for key in ("name", "composed_message")]
+    text = ": ".join(h for h in halves if isinstance(h, str) and h)
+    if len(text) <= MAX_REASON_CHARS:
+        return text
+    return text[: MAX_REASON_CHARS - len(_ELLIPSIS)] + _ELLIPSIS
+
+
 def _termination(body: dict[str, object]) -> str:
     """The termination's indicator, else its namespace, code in hex and first reason.
 
@@ -207,6 +228,7 @@ def row_from_body(file: str, body: dict[str, object], header: object = None) -> 
         os_version=_text(header, "os_version"),
         symbols=tuple(_text(f, "symbol") for f in kept),
         pid=_text(body, "pid"),
+        reason=_reason(body),
     )
 
 
@@ -320,6 +342,7 @@ def hang_row(path: Path) -> Row:
         build="",
         os_version=header.get(_HANG_OS, ""),
         symbols=(),
+        reason="",
     )
 
 

@@ -34,20 +34,20 @@ import menubar  # noqa: E402 - the subject
 import _mb_fixtures as fx  # noqa: E402 - the fake host, after the subject
 import atomic_write  # noqa: E402 - on sys.path once menubar is imported
 import launchd_agent  # noqa: E402 - on sys.path once menubar is imported
-import mb_agent  # noqa: E402 - on sys.path once menubar is imported
+import mk_agent  # noqa: E402 - on sys.path once menubar is imported
 
 #: The number of test methods each grouped file under tests/ must yield. Restated rather
 #: than derived: raise an entry whenever a test is added.
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
-    "test_mb_agent.py": 36,
+    "test_mb_agent.py": 16,
     "test_mb_agent_env.py": 4,
-    "test_mb_bundle.py": 12,
-    "test_mb_layout.py": 30,
-    "test_mb_libs.py": 10,
+    "test_mb_bundle.py": 9,
+    "test_mb_layout.py": 26,
+    "test_mb_libs.py": 7,
     "test_mb_named_files.py": 5,
     "test_mb_settings.py": 16,
     "test_mb_siblings.py": 6,
-    "test_mb_status.py": 43,
+    "test_mb_status.py": 31,
 }
 
 
@@ -122,6 +122,7 @@ class EntryPointTest(MainCase):
     def test_the_interpreter_is_this_processs_own(self) -> None:
         self.assertEqual(menubar.INTERPRETER, sys.executable)
 
+    @unittest.skipIf(sys.platform == "win32", "signed_app real_host needs macOS")
     def test_the_real_host_hands_the_seam_no_fstab(self) -> None:
         # Construction only, with launchctl's handle faked: nothing is installed or read.
         with mock.patch.object(launchd_agent, "real_launchctl"):
@@ -149,18 +150,23 @@ class OptionPairingTest(MainCase):
 class BuildAndInstallTest(MainCase):
     """build, install, and uninstall through main, and their exits."""
 
+    @unittest.skipIf(sys.platform == "win32", "menubar build needs POSIX make_private")
     def test_build_assembles_the_bundle(self) -> None:
         out = self.kit.home.parent / "out"
         out.mkdir()
         self.assertEqual(self.run_main("--mode", "build", "--out", str(out)), 0)
         self.assertTrue((out / self.kit.layout.app_name).is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", "menubar build needs POSIX make_private")
     def test_a_failed_build_is_exit_1_and_one_error_line(self) -> None:
         self.kit.tools.build_rc = 1
         out = self.kit.home.parent / "out"
         self.assertEqual(self.run_main("--mode", "build", "--out", str(out)), 1)
         self.assertTrue(self.kit.err.getvalue().startswith("ERROR: swift build failed"))
 
+    @unittest.skipIf(
+        sys.platform == "win32", "menubar install needs POSIX make_private"
+    )
     def test_install_writes_settings_under_this_interpreter(self) -> None:
         self.kit.write_identity()
         with mock.patch.object(menubar, "INTERPRETER", str(self.kit.python)):
@@ -284,7 +290,7 @@ class SwitchTest(MainCase):
         self.assertEqual(
             self.kit.out.getvalue(),
             f"menubar: could not switch on: {self.label}: switched on, but the app "
-            f"was not confirmed running within {mb_agent.RUNNING_DEADLINE_S:g} s\n",
+            f"was not confirmed running within {mk_agent.RUNNING_DEADLINE_S:g} s\n",
         )
 
     def test_an_app_that_never_starts_after_the_kickstart_could_not(self) -> None:
@@ -331,6 +337,7 @@ class SwitchTest(MainCase):
         )
         self.assertEqual(self.kit.switch_calls, [])
 
+    @unittest.skipIf(sys.platform == "win32", "signed_app real_host needs macOS")
     def test_a_launchctl_that_cannot_be_made_could_not_switch(self) -> None:
         # The real host builds launchctl, which can fail before any host exists.
         with (
@@ -343,6 +350,18 @@ class SwitchTest(MainCase):
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(menubar.main(["--mode", "disable"], env={}), 2)
+        self.assertEqual(out.getvalue(), "menubar: could not switch off: invented\n")
+        self.assertEqual(err.getvalue(), "ERROR: invented\n")
+
+    def test_an_unbuilt_host_reports_switch_failure_on_process_streams(self) -> None:
+        def failing_host() -> menubar.app_host.Host:
+            raise launchd_agent.LaunchdError("invented")
+
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(menubar._switch(failing_host, on=False), 2)
         self.assertEqual(out.getvalue(), "menubar: could not switch off: invented\n")
         self.assertEqual(err.getvalue(), "ERROR: invented\n")
 
@@ -378,6 +397,9 @@ class SamplesTest(MainCase):
                     self.kit.out.getvalue(), expected.read_text(encoding="utf-8")
                 )
 
+    @unittest.skipIf(
+        sys.platform == "win32", "sample settings.json carries POSIX paths"
+    )
     def test_the_settings_sample_is_what_install_writes(self) -> None:
         data = (self._SAMPLES / "settings.json").read_bytes()
         named = menubar.mb_layout.parse_settings(data)

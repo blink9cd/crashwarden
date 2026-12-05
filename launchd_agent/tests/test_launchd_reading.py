@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -248,6 +248,7 @@ class BuildKeepalivePlistTest(unittest.TestCase):
         self,
         label: str,
         keep_alive: bool | Mapping[str, bool] = True,
+        apps: Sequence[str] = (),
     ) -> bytes:
         return launchd_agent.build_keepalive_plist(
             label=label,
@@ -261,7 +262,16 @@ class BuildKeepalivePlistTest(unittest.TestCase):
             log_paths=("/opt/tool/logs/out.log", "/opt/tool/logs/err.log"),
             path_value="/usr/bin:/bin",
             keep_alive=keep_alive,
+            apps=apps,
         )
+
+    def test_apps_name_the_agents_app(self) -> None:
+        plist = plistlib.loads(self._build(LABEL, apps=("local.example.app",)))
+        self.assertEqual(plist[launchd_agent.ASSOCIATED_KEY], ["local.example.app"])
+
+    def test_no_apps_writes_no_key(self) -> None:
+        plist = plistlib.loads(self._build(LABEL))
+        self.assertNotIn(launchd_agent.ASSOCIATED_KEY, plist)
 
     def test_round_trips_to_the_exact_dictionary(self) -> None:
         expected = {

@@ -2,8 +2,9 @@
 
 Gate a SwiftPM package: a strict build, its tests, and 100% **region** coverage, at the one
 macOS deployment floor the repository configures and in Swift language mode 6. In this
-repository it gates the menu-bar app's Swift package, `menubar/app`, and its
-signing-setting reader and redaction are what signed_app uses to sign Crashwarden.app.
+repository it gates the menu-bar app's Swift package, `menubar/app`, and the shared kit's,
+`menubar_kit/swift`, and its signing-setting reader and redaction are what signed_app uses
+to sign Crashwarden.app.
 
 Every `Package.swift` under `--path` is one package, gated in turn through five stages: the
 manifest dump, the coverage-marker scan, the build, the tests, and the coverage measurement.
@@ -58,6 +59,11 @@ scratch directory`, rather than as a failed or unlaunchable `swift`. The base is
 first, because `--sign` signs what is built there. Only its parent's links are resolved;
 its final component is kept as given, so a link at the base is refused by a no-follow open
 rather than followed to a target that would then be judged, chmodded and built in.
+
+If the manifest stage fails before any build runs on a newly created scratch dir (for
+example, inside a sandbox where neither the scratch volume nor Swift's module cache is
+writable), `swift_gate` removes that newly created scratch dir and its base if empty, leaving
+nothing behind in the system temp folder.
 
 - **The base's parent, for either base,** must belong to the running user or to root, and
   may not let group or others write unless it has the sticky bit. Whoever owns the parent

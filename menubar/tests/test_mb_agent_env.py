@@ -50,6 +50,7 @@ class EnvironmentCase(unittest.TestCase):
         return fstab
 
 
+@unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class ScratchRoutingTest(EnvironmentCase):
     """No TMPDIR, whether the fstab mounts a volume in home or there is none."""
 
@@ -60,6 +61,7 @@ class ScratchRoutingTest(EnvironmentCase):
                 self.assertEqual(self.environment(fstab), _PATH)
 
 
+@unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class XdgRoutingTest(EnvironmentCase):
     """Each XDG home install read reaches the app, so its status commands agree."""
 
