@@ -2,6 +2,23 @@
 
 Notable changes to crashwarden, newest first.
 
+## 0.5.0 - 2026-12-07
+
+### Added
+
+- `menubar_kit` adds a green `waiting` menu-bar dot (`BarDot.waiting`, rendered with
+  `NSColor.systemGreen` in `BarLabelDrawing`) and its VoiceOver label
+  (`BarSpeech.waiting`, `"something is waiting"`), with corresponding unit tests in
+  `menubar_kit/swift` and `menubar/app`.
+
+### Changed
+
+- Updated `menubar_kit` documentation and vendored library comments (`bounded_run`,
+  `menubar_kit`, `signed_app`, and `swift_gate`) for standalone clarity and to document
+  `BarDot.waiting` and `BarSpeech.waiting`.
+- Bumped `Crashwarden.app` bundle metadata (`menubar/layout.json` and `Layout.version`) to
+  `0.5.0`.
+
 ## 0.4.0 - 2026-12-05
 
 ### Added

@@ -90,7 +90,7 @@ class BuildIcnsTest(IconCase):
         out = app_icon.build_icns(self.svg, self.out, run=self.fake.run)
         tools = [argv[0] for argv in self.fake.calls]
         self.assertEqual("inkscape", Path(tools[0]).name)
-        # By absolute path (L5): never whichever sips or iconutil is first on PATH.
+        # By absolute path: never whichever sips or iconutil is first on PATH.
         self.assertEqual(["/usr/bin/sips"] * 10, tools[1:11])
         self.assertEqual("/usr/bin/iconutil", tools[11])
         self.assertEqual(self.out / "AppIcon.icns", out)

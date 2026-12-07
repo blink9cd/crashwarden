@@ -34,7 +34,7 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.lstat().st_mode)
 
 
-@unittest.skipIf(sys.platform == "win32", "a POSIX mode and owner are under test")
+@unittest.skipIf(sys.platform == "win32", "a POSIX mode and uid are under test")
 class GivenBaseTests(test_cli._CliCase):
     """A user-given base through main(): created 0700, or accepted as found, or refused."""
 
@@ -106,7 +106,7 @@ class GivenBaseTests(test_cli._CliCase):
 
     def test_a_given_base_of_another_user_is_refused(self) -> None:
         # Another user stood in for on the base's inode alone, so its parent (the
-        # user's own temp dir) passes and the base-owner check is the one that refuses.
+        # user's own temp dir) passes and the base-uid check is the one that refuses.
         self.base.mkdir()
         with owned_as(self.base, uid=another_uid()):
             line = self.assert_refused(*self.gate_with(self.base))
@@ -165,7 +165,7 @@ class GivenBaseTests(test_cli._CliCase):
         self.assertEqual(runner.calls, [])
 
 
-@unittest.skipIf(sys.platform == "win32", "a POSIX mode and owner are under test")
+@unittest.skipIf(sys.platform == "win32", "a POSIX mode and uid are under test")
 class DefaultBaseTests(test_cli._CliCase):
     """The default base, with no ``--scratch-path``, is still made the user's alone."""
 

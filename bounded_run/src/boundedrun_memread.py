@@ -406,8 +406,8 @@ class ProcfsReader:
             return None
 
     @staticmethod
-    def _read_owned(path: Path, owner: Path) -> str | None:
-        """*path*'s text; None once *owner* (its process or thread) is gone, else OSError.
+    def _read_owned(path: Path, folder: Path) -> str | None:
+        """*path*'s text; None once *folder* (its process or thread) is gone, else OSError.
 
         A process's files stay readable while its ``/proc`` folder exists, a zombie's
         included, so a read that fails while its process or thread is still listed is a real failure.
@@ -415,7 +415,7 @@ class ProcfsReader:
         try:
             return path.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            if owner.exists():
+            if folder.exists():
                 raise
             return None
 

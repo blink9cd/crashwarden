@@ -10,6 +10,8 @@ public enum BarDot: Sendable, Equatable {
   case unknown
   /// Something was found: blue, shown only when nothing else is wrong.
   case finding
+  /// Something is waiting for review: green, shown only when nothing else is wrong or found.
+  case waiting
 }
 
 /// What the menu-bar item shows: the problem count and the dot, each on its own, so

@@ -44,7 +44,7 @@ from swgate_model import (
     Subject,
 )
 
-# codesign by absolute path (L5): never whichever codesign is first on PATH.
+# codesign by absolute path: never whichever codesign is first on PATH.
 CODESIGN = "/usr/bin/codesign"
 
 TEAM_ID = "ABCDE12345"

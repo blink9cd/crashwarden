@@ -364,7 +364,7 @@ def sign_argv(
 
 
 def _running_uid() -> int | None:  # pragma: only-on posix
-    """The running user's id, or None on Windows, which has no POSIX owner."""
+    """The running user's id, or None on Windows, which has no POSIX uid."""
     if sys.platform == "win32":  # pragma: only-on win32
         return None
     return os.getuid()
@@ -414,7 +414,7 @@ def _judge_level(
 
     The output folder itself (`final`) must be the user's own and not group or other
     writable at all. A folder above it may be root's too, and may be writable by others
-    only when sticky: then no one but an entry's owner (the user or root, as every level
+    only when sticky: then no one but an entry's owning user (the user or root, as every level
     below is held to) can move or replace that entry. On Windows, which has no POSIX
     owners or directory mode bits, only the real-folder check applies.
     """

@@ -243,10 +243,10 @@ def _require_trusted_ancestor(
     """``secure`` unless a folder above the parent is a real folder, safe as a parent is.
 
     A link there is not a folder: :func:`canonical_base` resolved them all, so one now
-    was put there since. Owner and mode follow :func:`_require_trusted_parent`'s rule.
+    was put there since. File uid and mode follow :func:`_require_trusted_parent`'s rule.
     """
     if sys.platform == "win32":  # pragma: only-on win32
-        return  # no POSIX owner to compare; swift_gate runs on macOS only
+        return  # no POSIX uid to compare; swift_gate runs on macOS only
     if not stat.S_ISDIR(status.st_mode):
         raise _refusal(
             "a folder above its parent is not a folder (a link?): choose another "
@@ -342,7 +342,7 @@ def _refusal(reason: str) -> ScratchError:  # pragma: only-on posix
 def _require_own(status: os.stat_result) -> None:  # pragma: only-on posix
     """``secure`` unless the folder *status* describes is the running user's."""
     if sys.platform == "win32":  # pragma: only-on win32
-        return  # no POSIX owner to compare; swift_gate runs on macOS only
+        return  # no POSIX uid to compare; swift_gate runs on macOS only
     if status.st_uid != os.getuid():
         raise _refusal("it belongs to another user")
 
@@ -369,7 +369,7 @@ def _require_trusted_parent(
     for a folder of their own after it is judged, while the build still names its path.
     """
     if sys.platform == "win32":  # pragma: only-on win32
-        return  # no POSIX owner to compare; swift_gate runs on macOS only
+        return  # no POSIX uid to compare; swift_gate runs on macOS only
     if status.st_uid not in (os.getuid(), _ROOT_UID):
         raise _refusal(
             "its parent folder belongs to another user: choose another "

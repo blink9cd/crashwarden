@@ -118,6 +118,11 @@ func theDotIsDrawnOnlyWhenThereIsOneInItsOwnColor(count: String?, dot: BarDot?) 
     #expect(orange.isEmpty)
     #expect(gray.isEmpty)
     #expect(!blue.isEmpty)
+  case .waiting:
+    // Green waiting dot is unused by crashwarden.
+    #expect(orange.isEmpty)
+    #expect(gray.isEmpty)
+    #expect(blue.isEmpty)
   }
   // The dot overlays the glyph, never the count.
   let red = columns(of: .red, in: rep)

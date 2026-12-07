@@ -10,8 +10,8 @@ import SwiftUI
 
 /// Draws a `BarState` beside a tray's glyph: the template glyph alone when there is no count
 /// and no dot; the count beside it when there is one; the dot over the glyph's lower right
-/// corner, red for failed, orange for attention, gray for unknown, blue for finding. The count
-/// and the dot are independent.
+/// corner, red for failed, orange for attention, gray for unknown, blue for finding, green
+/// for waiting. The count and the dot are independent.
 public enum BarLabelDrawing {
   /// The dot's share of the glyph's side.
   public static let dotShare: CGFloat = 0.42
@@ -40,7 +40,7 @@ public enum BarLabelDrawing {
 
   /// Paint what is drawn in `rect` the label color, keeping its opacity, then the `dot` at
   /// the lower right corner of the `glyph`'s own rectangle. A label that draws its own
-  /// content (listensmith's) calls this alone.
+  /// content calls this alone.
   public static func tintAndDot(_ rect: NSRect, glyph: NSRect, dot: BarDot) {
     NSColor.labelColor.set()
     rect.fill(using: .sourceAtop)
@@ -51,13 +51,14 @@ public enum BarLabelDrawing {
   }
 
   /// The dot's color: red for failed, orange for attention, gray for unknown, the system blue
-  /// for finding.
+  /// for finding, the system green for waiting.
   public static func color(of dot: BarDot) -> NSColor {
     switch dot {
     case .failed: .systemRed
     case .attention: .systemOrange
     case .unknown: .systemGray
     case .finding: .systemBlue
+    case .waiting: .systemGreen
     }
   }
 }

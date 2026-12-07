@@ -166,9 +166,7 @@ def read_setting_text(path: Path) -> str:
     if sys.platform == "win32":  # pragma: only-on win32
         if path.is_dir():
             raise SettingRefused("is not a regular file")
-        return path.read_text(
-            encoding="utf-8"
-        )  # no POSIX owner, mode or no-follow open
+        return path.read_text(encoding="utf-8")  # no POSIX uid, mode or no-follow open
     else:  # pragma: only-on posix
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -189,7 +187,7 @@ def read_setting_text(path: Path) -> str:
 def _require_safe_setting(status: os.stat_result) -> None:  # pragma: only-on posix
     """:class:`SettingRefused` unless *status* is a small regular file only its user writes."""
     if sys.platform == "win32":  # pragma: only-on win32
-        return  # no POSIX owner to compare; read_setting_text never calls this there
+        return  # no POSIX uid to compare; read_setting_text never calls this there
     if not stat.S_ISREG(status.st_mode):
         raise SettingRefused("is not a regular file")
     if status.st_uid != os.getuid():

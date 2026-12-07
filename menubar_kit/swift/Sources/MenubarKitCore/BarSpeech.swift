@@ -34,6 +34,8 @@ public enum BarSpeech {
   public static let failed = "something failed"
   /// Read with no count and the finding dot.
   public static let finding = "something was found"
+  /// Read with no count and the waiting dot.
+  public static let waiting = "something is waiting"
 
   /// The bar's spoken label for `app` showing `state`: `<app>: <count> <phrase>` with a
   /// count, the dot never changing it; with none, `<app>: ` and the dot's words.
@@ -43,7 +45,7 @@ public enum BarSpeech {
   }
 
   /// The words for `dot` with no count beside it, without the `<app>:` prefix, for a tray
-  /// that speaks something of its own first (listensmith's song line).
+  /// that speaks something of its own first.
   public static func words(for dot: BarDot?) -> String {
     switch dot {
     case nil: allClear
@@ -51,6 +53,7 @@ public enum BarSpeech {
     case .unknown: unknown
     case .failed: failed
     case .finding: finding
+    case .waiting: waiting
     }
   }
 }

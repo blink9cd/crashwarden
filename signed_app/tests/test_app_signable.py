@@ -50,14 +50,14 @@ _LINK_TYPE = stat.S_IFLNK
 
 
 def _another_uid() -> int:
-    """A user id that is not the running user's; Windows has no POSIX owner to differ."""
+    """A user id that is not the running user's; Windows has no POSIX uid to differ."""
     if sys.platform == "win32":  # pragma: only-on win32
         return 1
     return os.getuid() + 1
 
 
 def _status_as(real: os.stat_result, *, uid: int, mode: int) -> os.stat_result:
-    """`real` with its owner and mode replaced; the other fields are kept."""
+    """`real` with its uid and mode replaced; the other fields are kept."""
     fields = list(real[:10])
     fields[stat.ST_UID] = uid
     fields[stat.ST_MODE] = mode
@@ -254,7 +254,7 @@ class AssembledWhereSignedTest(SignableCase):
         return built
 
     def assemble_into(self, out_dir: Path) -> Path:
-        """The bundle assemble returns for `out_dir`, under the invented spec."""
+        """The bundle assemble returns for `out_dir`, under the invented bundle layout."""
         return app_bundle.assemble(fx.InventedSpec(), out_dir, self.built(), b"")
 
     def test_a_linked_output_folder_is_assembled_at_its_target(self) -> None:
@@ -294,7 +294,7 @@ class AssembledWhereSignedTest(SignableCase):
     def test_a_bundle_that_cannot_be_written_fails(self) -> None:
         (self.out_dir / _APP).rmdir()
         if sys.platform == "win32":
-            # Windows ignores POSIX 0555 directory bits for the file's owner; inject the OSError.
+            # Windows ignores POSIX 0555 directory bits for the file's uid; inject the OSError.
             with (
                 mock.patch.object(
                     app_bundle.shutil, "copy2", side_effect=PermissionError("denied")

@@ -40,7 +40,7 @@ private let side: CGFloat = 16
 
 @Test(arguments: [
   (BarDot.failed, NSColor.systemRed), (.attention, .systemOrange), (.unknown, .systemGray),
-  (.finding, .systemBlue),
+  (.finding, .systemBlue), (.waiting, .systemGreen),
 ])
 func eachDotHasItsColor(dot: BarDot, color: NSColor) {
   #expect(BarLabelDrawing.color(of: dot) == color)

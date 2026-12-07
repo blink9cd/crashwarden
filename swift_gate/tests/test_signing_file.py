@@ -54,7 +54,7 @@ _EXPECTED_DROPPED = frozenset(
 
 
 def _another_uid() -> int:
-    """A user id that is not the running user's; Windows has no POSIX owner to differ."""
+    """A user id that is not the running user's; Windows has no POSIX uid to differ."""
     if sys.platform == "win32":  # pragma: only-on win32
         return 1
     return os.getuid() + 1
@@ -102,7 +102,7 @@ class _FileCase(unittest.TestCase):
         return str(caught.exception)
 
 
-@unittest.skipIf(sys.platform == "win32", "a POSIX mode, owner and FIFO are under test")
+@unittest.skipIf(sys.platform == "win32", "a POSIX mode, uid and FIFO are under test")
 class SigningFileTests(_FileCase):
     """L1: only a small regular file of the user's, no group or other write, is read."""
 

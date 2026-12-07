@@ -20,7 +20,7 @@ func everyOtherCountTakesThePlural(count: String) {
       == "Crashwarden: \(count) need triage")
 }
 
-@Test(arguments: [BarDot.attention, .failed, .unknown, .finding])
+@Test(arguments: [BarDot.attention, .failed, .unknown, .finding, .waiting])
 func aCountIsSpokenWhateverTheDot(dot: BarDot) {
   let state = BarState(count: "3", dot: dot)
   #expect(
@@ -34,6 +34,7 @@ func aCountIsSpokenWhateverTheDot(dot: BarDot) {
   (.unknown, "something cannot be judged"),
   (.failed, "something failed"),
   (.finding, "something was found"),
+  (.waiting, "something is waiting"),
 ])
 func withNoCountTheDotIsSpoken(dot: BarDot?, words: String) {
   let state = BarState(count: nil, dot: dot)

@@ -27,7 +27,7 @@ _SHARED_READ_MODE = 0o755
 
 
 def _another_uid() -> int:
-    """A user id that is not the running user's; Windows has no POSIX owner to differ."""
+    """A user id that is not the running user's; Windows has no POSIX uid to differ."""
     if sys.platform == "win32":  # pragma: only-on win32
         return 1
     return os.getuid() + 1

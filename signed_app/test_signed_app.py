@@ -141,15 +141,15 @@ class HostTest(unittest.TestCase):
         # Re-execute app_host under a patched win32 platform to prove it does not
         # fail at import time off macOS.
         probe = "_app_host_win32_probe"
-        spec = importlib.util.spec_from_file_location(
+        mod_spec = importlib.util.spec_from_file_location(
             probe, _LIBRARY_ROOT / "src" / "app_host.py"
         )
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
+        assert mod_spec is not None and mod_spec.loader is not None
+        module = importlib.util.module_from_spec(mod_spec)
         sys.modules[probe] = module
         try:
             with mock.patch.object(sys, "platform", "win32"):
-                spec.loader.exec_module(module)
+                mod_spec.loader.exec_module(module)
         finally:
             sys.modules.pop(probe, None)
         self.assertTrue(hasattr(module, "Host"))

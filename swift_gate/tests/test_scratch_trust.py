@@ -9,7 +9,7 @@ by path, and without following a link: a link or another user's folder planted t
 while the base was open is refused.
 
 No test reaches a real shared folder: another user, or root, is stood in for by a
-patched user id or a patched ``fstat`` or ``lstat`` owner on a folder under a private
+patched user id or a patched ``fstat`` or ``lstat`` uid on a folder under a private
 temp dir.
 """
 
@@ -37,7 +37,7 @@ _ROOT_UID = 0
 _GROUP_OPEN_MODE = 0o775
 
 
-@unittest.skipIf(sys.platform == "win32", "a POSIX mode and owner are under test")
+@unittest.skipIf(sys.platform == "win32", "a POSIX mode and uid are under test")
 class _TrustCase(unittest.TestCase):
     """A private temp dir holding a parent folder, the base in it, and a package path."""
 
@@ -74,7 +74,7 @@ class ParentTests(_TrustCase):
                 self.assertFalse(self.base.exists())
 
     def test_a_sticky_parent_of_another_user_is_refused(self) -> None:
-        # Another user's own 1777 folder: the sticky bit lets its OWNER still rename
+        # Another user's own 1777 folder: the sticky bit lets its owning user still rename
         # any entry in it, so only the user's or root's sticky folder is trusted.
         self.parent.chmod(_STICKY_OPEN_MODE)
         with owned_as(self.parent, uid=another_uid()):

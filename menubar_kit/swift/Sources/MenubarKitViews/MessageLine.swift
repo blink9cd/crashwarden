@@ -4,9 +4,8 @@
 // so SwiftUI never reads Markdown in it.
 import SwiftUI
 
-/// A line standing in for a section's content, such as "Nothing playing" or "Nothing
-/// waiting": menu size, gray and italic, so it reads as a state rather than a title, inset
-/// as a menu item is. Listensmith's look, which every tray shares.
+/// A line standing in for a section's content, such as "Nothing waiting": menu size, gray
+/// and italic, so it reads as a state rather than a title, inset as a menu item is.
 public struct MessageLine: View {
   private let text: String
 

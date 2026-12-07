@@ -5,9 +5,7 @@
 import MenubarKitCore
 import SwiftUI
 
-/// Every gap the kit's menu frame draws, in points. The numbers are crashwarden's menu as it
-/// stood before the trays shared one frame; listensmith's menu had reached the same 6 and 4
-/// by eye.
+/// Every gap the kit's menu frame draws, in points.
 public enum MenuLayout {
   /// Every tray's menu width: the leading column, the 130-point name column and the
   /// 120-point time column leave the detail column about 110 points.

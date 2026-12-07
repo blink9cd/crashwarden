@@ -118,7 +118,6 @@ the tray under its own row rather than the signing certificate's name.
 ## Users
 
 - Crashwarden's menu-bar app ([`menubar.md`](../menubar/menubar.md)).
-- sourcewarden's tray, `projects/sourcewarden/menubar/` (now).
 
 ## Swift half
 
@@ -137,7 +136,8 @@ Pure types, tested to 100% region coverage by `swift_gate`:
   is wrong.
 - `BarState` and `BarDot`: the count beside the glyph (none at 0, `99+` past 99) and the dot
   for the worst light. `BarState(problems:worst:)` maps `failed`, `attention`, `unknown`, and
-  `finding` to the dot of the same name; `good`, `off`, and no light draw no dot.
+  `finding` to the dot of the same name; `good`, `off`, and no light draw no dot. `BarDot`
+  also has `waiting` (green), which a tray passes directly via `BarState(count:dot:)`.
 - `WhenEmpty` and `SectionFill`: what a menu section shows with no rows. `WhenEmpty` is
   `.hide` (the whole section, divider included, is left out) or `.message(String)` (the
   heading over a `MessageLine` with that text). `SectionFill.decide(isEmpty:whenEmpty:)`
@@ -170,9 +170,10 @@ Pure types, tested to 100% region coverage by `swift_gate`:
   label's spoken words. With a count, `<App>: <count> <phrase>`, where only a bare `1`
   takes the singular (`99+` is plural) and the dot never changes it; with none, by the dot:
   `<App>: all clear`, `something needs a look`, `something cannot be judged`,
-  `something failed`, or `something was found`. Each tray passes its own phrase.
+  `something failed`, `something was found`, or `something is waiting`. Each tray passes its
+  own phrase.
   `BarSpeech.words(for:)` gives the dot's words alone, without the prefix, for a tray that
-  speaks its own line first (listensmith's song line).
+  speaks its own line first.
 - `MenuWords`: the words every menu shares. `moreOnPage(_:)` (`3 more on the page`, the
   note for rows only the page shows), `more(_:noun:)` (a fold-out's `3 more`, or
   `3 more healthy` with a noun), `noPageYet` and `pageTrailing(hasPage:)` (a page action's
@@ -211,9 +212,9 @@ only draw (`[tool.swift_gate] exclude`):
   Settings headings keep that line. A menu's own sections take their heading from
   `MenuSection`, whose divider sits in the outer stack, and never put a `SectionHeader`
   inside one, which would draw two lines.
-- `MessageLine(_:)`: a line standing in for a section's content, such as `Nothing playing`:
-  menu size, gray and italic, inset 10 at the sides and 4 above and below, listensmith's
-  look, shared by every tray.
+- `MessageLine(_:)`: a line standing in for a section's content, such as `Nothing waiting`:
+  menu size, gray and italic, inset 10 at the sides and 4 above and below, shared by every
+  tray.
 - `StatusRow`: a label and its value, the value orange when `warn`.
 - `HealthRow`: a `Light` dot (green, orange, red, gray, blue for `finding`, or a hollow
   ring for `off`), then three columns: the name (fixed `nameWidth`, tail-truncated), the detail (filling the
@@ -222,8 +223,8 @@ only draw (`[tool.swift_gate] exclude`):
   the wider detail while names still start in line; the view is the only place this lives
   (a one-line `if`, no logic worth a Core helper). The tooltip is `help`, else the detail and time.
 - `LightDot(light:)`: `HealthRow`'s dot on its own (7 points; the hollow ring for `off`), read
-  aloud by the light's spoken name, for a tray's own views such as listensmith's full-status
-  window, so they draw the dot the menu rows do.
+  aloud by the light's spoken name, for a tray's own views so they draw the dot the menu rows
+  do.
 - `MenuItem`: a highlighting menu row with an optional symbol, detail, trailing text
   (italic, secondary, right-aligned: a progress word such as "Checking…"), and disclosure
   chevron. It calls the `closeMenu` environment value before it acts unless `closes` is

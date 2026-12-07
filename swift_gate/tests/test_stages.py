@@ -212,9 +212,9 @@ class ScratchTests(_StageCase):
 
     def test_a_base_of_another_user_is_refused(self) -> None:
         if sys.platform == "win32":  # pragma: only-on win32
-            self.skipTest("Windows has no POSIX owner to compare")
+            self.skipTest("Windows has no POSIX uid to compare")
         # Another user stood in for on the base's inode alone, so its parent passes
-        # and the base-owner check is the one that refuses.
+        # and the base-uid check is the one that refuses.
         self.opts.scratch_base.mkdir()
         with (
             owned_as(self.opts.scratch_base, uid=another_uid()),

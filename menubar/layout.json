@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "bundle_id": "local.crashwarden.menubar",
   "launchd_label": "local.crashwarden.menubar",
   "display_name": "Crashwarden",
