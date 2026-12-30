@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _fixtures import (
+    unrouted,
     NOT_A_REPO,
     StagedRunner,
     completed,
@@ -423,6 +424,7 @@ class _CliCase(_SignCase):
             mock.patch.object(swift_gate, "_run_codesign", self.codesign),
             mock.patch.object(swift_gate, "_run_git", self.git),
             mock.patch.object(swift_gate, "locate_swift", return_value="swift"),
+            unrouted(),
             redirect_stdout(out),
             redirect_stderr(err),
         ):

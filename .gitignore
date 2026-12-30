@@ -15,3 +15,8 @@ build/
 # SwiftPM build output and its per-package state, beside menubar's app package.
 .build/
 .swiftpm/
+# Front-end dev dependencies beside menubar/web (no trailing slash so symlinks match too).
+node_modules
+# .NET build output for the Windows tray shell (unanchored, no trailing slash).
+bin
+obj

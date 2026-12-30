@@ -3,14 +3,15 @@
 The file is TOML: four optional settings, `stale_days`, `timeout_seconds`,
 `idevicecrashreport` (that executable's absolute path, else it is searched for at run
 time) and `daily_at` (the agent's daily run as `"HH:MM"`, baked into its plist at install),
-and one `[[devices]]` table per device with `id` (the identifier `devicectl` and
-`idevicecrashreport` take), `destination` (the folder its crash logs land in, flat), and an
-optional `route`: `devicectl` (the default) or `idevicecrashreport`, and an optional
-`enabled` (a boolean, default true; false switches the device off), and an optional
-`name` (1 to 40 characters with no control character), the label the device shows in
-status and its JSON in place of its recorded type. A path starting `~/`
-is under the home folder; any other relative path is relative to the config file's own
-folder, which is what lets a sample config run from anywhere.
+and one `[[devices]]` table per device (a config may hold none) with `id` (the identifier
+`devicectl` and `idevicecrashreport` take), `destination` (the folder its crash logs land
+in, flat), and an optional `route`: `devicectl` (the default), `idevicecrashreport`, or
+`auto` (devicectl, then idevicecrashreport when it fails), and an optional `enabled` (a
+boolean, default true; false switches the device off), and an optional `name` (1 to 40
+characters with no control character), the label the device shows in status and its JSON in
+place of its recorded type. A path starting `~/` is under the home folder; any other
+relative path is relative to the config file's own folder, which is what lets a sample
+config run from anywhere.
 
 Importing it puts the shared libraries on `sys.path` first, through `dp_libs`, for
 `launchd_agent`'s `"HH:MM"` parser, so the module imports alone as well as from the tool.
@@ -29,11 +30,14 @@ import dp_libs
 
 dp_libs.install(Path(__file__).resolve())
 
-import launchd_agent  # noqa: E402 - findable only after dp_libs.install
+import atomic_write  # noqa: E402 - findable only after dp_libs.install
+import launchd_agent  # noqa: E402 - as above
 
 SUITE = "crashwarden"
 APP = "devicepull"
 CONFIG_NAME = "devicepull.toml"
+#: Upper bound on config file bytes read from disk.
+MAX_CONFIG_BYTES = 1024 * 1024
 DEFAULT_STALE_DAYS = 7
 DEFAULT_TIMEOUT_SECONDS = 90
 #: Ten years: beyond any useful warning, and well inside what a timedelta holds.
@@ -48,7 +52,9 @@ MAX_ID_LENGTH = 256
 ROUTE_DEVICECTL = "devicectl"
 #: Copies through libimobiledevice's lockdown crash-report service: no Developer Mode.
 ROUTE_IDEVICECRASHREPORT = "idevicecrashreport"
-ROUTES = (ROUTE_DEVICECTL, ROUTE_IDEVICECRASHREPORT)
+#: devicectl first, then idevicecrashreport when devicectl does not copy (`dp_auto`).
+ROUTE_AUTO = "auto"
+ROUTES = (ROUTE_DEVICECTL, ROUTE_IDEVICECRASHREPORT, ROUTE_AUTO)
 #: The agent's daily run when the config names none: 12:40 local time.
 DEFAULT_DAILY_AT: Final = MappingProxyType({"Hour": 12, "Minute": 40})
 _KEYS = frozenset(
@@ -80,7 +86,7 @@ class Device:
 
 @dataclass(frozen=True)
 class Config:
-    """A validated config: the devices, and the settings."""
+    """A validated config: the devices, `()` when it names none, and the settings."""
 
     devices: tuple[Device, ...]
     stale_days: int
@@ -91,14 +97,24 @@ class Config:
     daily_at: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DAILY_AT))
 
 
+def _xdg_dir(env: Mapping[str, str], var: str, fallback: Path) -> Path:
+    """Return `Path(env[var])` when set and absolute, else `fallback`."""
+    raw = env.get(var, "")
+    if raw:
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            return candidate
+    return fallback
+
+
 def default_config_path(env: Mapping[str, str], home: Path) -> Path:
     """`$XDG_CONFIG_HOME/crashwarden/devicepull.toml`, else under `<home>/.config`."""
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / SUITE / CONFIG_NAME
+    return _xdg_dir(env, "XDG_CONFIG_HOME", home / ".config") / SUITE / CONFIG_NAME
 
 
 def default_state_dir(env: Mapping[str, str], home: Path) -> Path:
     """`$XDG_STATE_HOME/devicepull`, else `<home>/.local/state/devicepull`."""
-    return Path(env.get("XDG_STATE_HOME") or home / ".local" / "state") / APP
+    return _xdg_dir(env, "XDG_STATE_HOME", home / ".local" / "state") / APP
 
 
 def _resolve(text: str, *, home: Path, base: Path) -> Path:
@@ -128,9 +144,11 @@ def _setting(data: Mapping[str, object], key: str, default: int, ceiling: int) -
     return value
 
 
-def _device_id(table: Mapping[str, object]) -> str:
-    """The table's `id`, checked: non-empty, short, no control character, no leading dash."""
-    value = table.get("id")
+def check_id(value: object) -> str:
+    """`value` as a device's id: non-empty, short, no control character, no leading dash.
+
+    :raises ConfigError: it is none of an id, so it may not reach a command or a path.
+    """
     if (
         not isinstance(value, str)
         or not value
@@ -154,7 +172,7 @@ def _device(table: object, *, home: Path, base: Path) -> Device:
     unknown = sorted(set(table) - _DEVICE_KEYS)
     if unknown:
         raise ConfigError(f"unknown key(s) in a device: {', '.join(unknown)}")
-    device_id = _device_id(table)
+    device_id = check_id(table.get("id"))
     destination = table.get("destination")
     if not isinstance(destination, str) or not destination or _has_control(destination):
         raise ConfigError(
@@ -181,6 +199,7 @@ def _name(table: Mapping[str, object], device_id: str) -> str | None:
     if (
         not isinstance(value, str)
         or not 0 < len(value) <= MAX_NAME_LENGTH
+        or not value.strip()
         or _has_control(value)
     ):
         raise ConfigError(
@@ -232,9 +251,11 @@ def _daily_at(data: Mapping[str, object]) -> dict[str, int]:
 
 
 def _devices(value: object, *, home: Path, base: Path) -> tuple[Device, ...]:
-    """The `devices` list: at least one table, each id named once."""
-    if not isinstance(value, list) or not value:
-        raise ConfigError("`devices` must hold at least one [[devices]] table")
+    """The `devices` list, each id named once; none, or no key, is a config with no device."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ConfigError("`devices` must be a list of [[devices]] tables")
     devices = tuple(_device(table, home=home, base=base) for table in value)
     ids = [device.id for device in devices]
     for device_id in ids:
@@ -282,12 +303,16 @@ def load_config(path: Path, *, home: Path) -> Config:
     :raises ConfigError: the file is missing, unreadable, or invalid.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        target = path.resolve(strict=True)
+        raw = atomic_write.read_bytes_nofollow(target, max_bytes=MAX_CONFIG_BYTES).data
+        text = raw.decode("utf-8")
     except FileNotFoundError:
+        if path.is_symlink():
+            raise ConfigError(f"cannot read {path}: broken symbolic link") from None
         raise ConfigError(
             f"no config at {path}: write one as devicepull.md describes"
         ) from None
-    except (OSError, UnicodeDecodeError) as exc:
+    except (OSError, RuntimeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
     return parse_config(text, home=home, base=path.parent)
 
@@ -295,8 +320,8 @@ def load_config(path: Path, *, home: Path) -> Config:
 def bad_destinations(config: Config) -> tuple[str, ...]:
     """One line per switched-on device whose destination is not an existing folder.
 
-    A destination is never created: it is the user's own folder, so a missing one is a
-    mistake in the config, not something to make. A switched-off device pulls nothing, so
+    Nothing is created here. A run makes a missing folder of devicepull's own again, and
+    never one the user chose (`dp_folder`). A switched-off device pulls nothing, so
     its folder is not checked: switching a device off is how one stops pulling into it.
     """
     return tuple(

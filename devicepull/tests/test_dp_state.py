@@ -9,6 +9,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _dp_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import dp_state
@@ -177,6 +178,13 @@ class DiskTest(unittest.TestCase):
     def test_an_unreadable_install_time_raises(self) -> None:
         (self.state / dp_state.INSTALLED_NAME).mkdir(parents=True)
         with self.assertRaises(OSError):
+            dp_state.read_install_time(self.state)
+
+    def test_a_symlink_install_time_raises(self) -> None:
+        with (
+            mock.patch.object(Path, "is_symlink", return_value=True),
+            self.assertRaisesRegex(OSError, "is a link"),
+        ):
             dp_state.read_install_time(self.state)
 
     def test_an_unreadable_record_raises(self) -> None:

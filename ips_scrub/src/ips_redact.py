@@ -133,8 +133,8 @@ def _rewrite_homes(text: str) -> str:
     """One pass of the home rewrite over *text*: each home, then the rest of its path.
 
     A home's rest never runs into the next home, so each home is rewritten on its own,
-    and a home that ends a folder name (``/Users/<name>/a/Users/<other>``) is never kept
-    as the last component of the one before it.
+    and a second home following a folder under the first (``<home>/a<home>``) is never
+    kept as the last component of the one before it.
     """
     homes = list(HOME_PATH.finditer(text))
     pieces: list[str] = []

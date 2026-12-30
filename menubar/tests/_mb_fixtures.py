@@ -203,9 +203,13 @@ def make_kit(test: unittest.TestCase) -> Kit:
     # inkscape, sips and iconutil are answered here, so no test renders anything real;
     # INKSCAPE names an invented path, so inkscape_locate never looks at the real host.
     kit.icon_tools = IconTools(kit.host.run)
-    kit.host = dataclasses.replace(kit.host, run=kit.icon_tools.run)
+    kit.host = dataclasses.replace(
+        kit.host, run=kit.icon_tools.run, uid=base.home.lstat().st_uid
+    )
     patched = mock.patch.dict(os.environ, {"INKSCAPE": "/opt/example/inkscape"})
     patched.start()
+    os.environ.pop("XDG_STATE_HOME", None)
+    os.environ.pop("XDG_CONFIG_HOME", None)
     test.addCleanup(patched.stop)
     return kit
 

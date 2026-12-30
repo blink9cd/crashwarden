@@ -58,6 +58,7 @@ _RECORDS = st.builds(
     problem=st.text(max_size=20),
     failure_notified=st.sampled_from(["", "2021-03-04"]),
     reset_pending=st.booleans(),
+    overflow=st.sampled_from(["", f"2021-03-04 {SIG_A}"]),
 )
 
 
@@ -182,6 +183,57 @@ class ParseTest(unittest.TestCase):
             cs_alert_record.parse_alert_record(cs_alert_record.record_bytes(record)),
             record,
         )
+
+
+class PackedTest(unittest.TestCase):
+    """A record past its bound packs its IDs, and reads back the same."""
+
+    many = replace(FULL, signatures=frozenset(f"{n:012x}" for n in range(300)))
+
+    def packed(self) -> bytes:
+        """`many` serialized under a bound its listed form passes."""
+        with mock.patch.object(cs_alert_record, "MAX_RECORD_BYTES", 4000):
+            self.assertFalse(cs_alert_record.fits(self.many))
+            self.assertTrue(cs_alert_record.fits_packed(self.many))
+            return cs_alert_record.record_bytes(self.many)
+
+    def test_a_packed_record_reads_back(self) -> None:
+        data = self.packed()
+        self.assertLess(len(data), 4000)
+        self.assertEqual(cs_alert_record.parse_alert_record(data), self.many)
+
+    def test_a_record_that_fits_is_never_packed(self) -> None:
+        self.assertNotIn(b"packed", cs_alert_record.record_bytes(self.many))
+
+    def test_packed_room_is_what_still_fits(self) -> None:
+        with mock.patch.object(cs_alert_record, "MAX_RECORD_BYTES", 4000):
+            room = cs_alert_record.packed_room(FULL)
+            for count, fits in ((room, True), (room + 20, False)):
+                ids = frozenset(f"{n:012x}" for n in range(count))
+                held = replace(FULL, signatures=ids, bursts=frozenset())
+                with self.subTest(count=count):
+                    self.assertEqual(cs_alert_record.fits_packed(held), fits)
+
+    def test_a_malformed_packing_or_overflow_is_refused(self) -> None:
+        good = {"signatures": "AAAAAAAA", "bursts": ""}
+        self.assertIsNotNone(cs_alert_record.parse_alert_record(_document(packed=good)))
+        refused: tuple[dict[str, object], ...] = (
+            {"packed": []},
+            {"packed": {"signatures": ""}},
+            {"packed": {**good, "more": ""}},
+            {"packed": {**good, "bursts": 1}},
+            {"packed": {**good, "bursts": "AAAA"}},
+            {"packed": {**good, "bursts": "AAA*AAAA"}},
+            {"packed": {**good, "bursts": "\u00e9"}},
+            {"overflow": 1},
+            {"overflow": ""},
+            {"overflow": "2021-03-04"},
+        )
+        for changes in refused:
+            with self.subTest(changes=changes):
+                self.assertIsNone(
+                    cs_alert_record.parse_alert_record(_document(**changes))
+                )
 
 
 class FileTest(unittest.TestCase):

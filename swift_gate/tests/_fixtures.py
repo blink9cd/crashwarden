@@ -15,15 +15,18 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from unittest import mock
 
 TOOL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TOOL_DIR))
 sys.path.insert(0, str(TOOL_DIR / "src"))
+# The sibling scratch_layout library, so its routing seam is patchable here (unrouted).
+sys.path.insert(0, str(TOOL_DIR.parent / "scratch_layout"))
 
+import scratch_layout  # noqa: E402 - import follows the sys.path bootstrap above
 import swgate_scratch  # noqa: E402 - import follows the sys.path bootstrap above
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -84,6 +87,19 @@ def lstat_as(folder: Path, **fields: int) -> Iterator[None]:
 
     with mock.patch.object(swgate_scratch.os, "lstat", side_effect=fake_lstat):
         yield
+
+
+def unrouted(
+    route: Callable[..., object] | None = None,
+) -> AbstractContextManager[object]:
+    """Replace scratch_layout's TMPDIR routing with *route*, or a no-op returning None.
+
+    main routes the real ``os.environ`` to the scratch volume when this machine has one,
+    and a test must never change the process's own state that way.
+    """
+    return mock.patch.object(
+        scratch_layout, "adopt_routed_tmpdir", route or (lambda *_a, **_k: None)
+    )
 
 
 def write(path: Path, text: str) -> Path:

@@ -18,7 +18,8 @@ import ck_presence
 import ck_state
 import ck_status
 import launchd_agent
-from _ck_fixtures import write_file
+from _ck_cli_case import answers
+from _ck_fixtures import NEEDS_SYMLINKS, NO_SYMLINKS, deny, toml_path, write_file
 from ck_state import RunRecord
 from ck_status import EXIT_ATTENTION, EXIT_HEALTHY, EXIT_UNJUDGED, StatusFacts, judge
 from launchd_agent import AgentState
@@ -31,10 +32,6 @@ MB = 1024 * 1024
 WARN_MB = 500
 #: Checked off Windows only, where `os.geteuid` exists; mypy narrows on the platform test.
 _IS_ROOT = sys.platform != "win32" and os.geteuid() == 0
-#: A mode of 0 denies nothing to root, and Windows ignores a directory's POSIX mode.
-_MODE_DENIES_NOTHING = _IS_ROOT or sys.platform == "win32"
-#: Creating a symlink on Windows needs a privilege a test cannot assume.
-_NO_SYMLINKS = sys.platform == "win32"
 
 
 def facts(
@@ -154,7 +151,10 @@ class JudgeTest(unittest.TestCase):
         """launchd's answer being unknown is a reason of its own."""
         verdict = judge(facts(agent=AgentState.UNKNOWN))
         self.assertEqual(verdict.code, EXIT_ATTENTION)
-        self.assertEqual(len(verdict.lines), 1)
+        self.assertEqual(verdict.lines, ())
+        self.assertEqual(
+            verdict.unread, ("launchd's answer about the agent was unknown",)
+        )
 
     def test_an_archive_exactly_at_the_warning_is_still_healthy(self) -> None:
         """The warning fires over warn_size_mb, compared in whole bytes, not at it."""
@@ -230,7 +230,7 @@ class ArchiveBytesTest(unittest.TestCase):
         self.assertEqual(ck_status.archive_bytes(self.archive), 7)
         self.assertEqual(ck_status.archive_bytes(self.root / "missing"), 0)
 
-    @unittest.skipIf(_NO_SYMLINKS, "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_symlinks_are_not_followed_out_of_the_archive(self) -> None:
         """A link to a file or a folder outside the archive adds nothing."""
         outside = self.root / "outside"
@@ -240,12 +240,11 @@ class ArchiveBytesTest(unittest.TestCase):
         (self.archive / "to-file").symlink_to(outside / "big")
         self.assertEqual(ck_status.archive_bytes(self.archive), 7)
 
-    @unittest.skipIf(_MODE_DENIES_NOTHING, "a mode of 0 denies nothing here")
+    @unittest.skipIf(_IS_ROOT, "root lists any folder, so a mode of 0 denies nothing")
     def test_an_unreadable_subfolder_is_skipped_not_raised(self) -> None:
         """A subfolder that cannot be listed counts as nothing; the rest is summed."""
         sealed = self.archive / "m"
-        os.chmod(sealed, 0)
-        self.addCleanup(os.chmod, sealed, 0o700)
+        deny(self, sealed)
         self.assertEqual(ck_status.archive_bytes(self.archive), 2)
 
     def test_a_file_vanishing_mid_walk_counts_as_nothing(self) -> None:
@@ -306,7 +305,10 @@ class StatusIsReadOnlyTest(unittest.TestCase):
         self.state = self.root / "state"
         self.config = self.root / "conf" / "config.toml"
         archive = self.root / "archive"
-        text = f'archive = "{archive}"\nsources = ["{self.root / "src"}"]\n'
+        text = (
+            f"archive = {toml_path(archive)}\n"
+            f"sources = [{toml_path(self.root / 'src')}]\n"
+        )
         old = _OLD_MTIME
         write_file(self.config.parent, self.config.name, text.encode(), mtime=old)
         write_file(archive / "2021-03", "a.ips", b"an invented report", mtime=old)
@@ -329,15 +331,21 @@ class StatusIsReadOnlyTest(unittest.TestCase):
             fstab=self.root / "fstab",
             prefix="/opt/py",
             base_prefix="/opt/py",
+            platform="darwin",
+            dump_keys=lambda: (),
+            account_sid=lambda: "",
+            windows_folder=Path,
+            # Only Windows has a scheduler and an awake clock to ask.
+            scheduler=mock.Mock(side_effect=AssertionError("Task Scheduler")),
+            awake_s=lambda: None,
         )
         argv = ["--config", str(self.config), "--state", str(self.state)]
-        loaded = mock.patch.object(
-            launchd_agent, "agent_state", return_value=AgentState.LOADED
-        )
+        loaded = answers(AgentState.LOADED)
         switched_on = mock.patch.object(
             launchd_agent, "is_disabled", return_value=False
         )
-        with loaded, switched_on:
+        uncapped = mock.patch.object(launchd_agent, "capped", lambda ctl, _limit: ctl)
+        with loaded, switched_on, uncapped:
             code: int = self.cli.main([*argv, "--mode", "status", *extra], host)
         return code
 
@@ -379,6 +387,14 @@ class DiscoveryNoteTest(unittest.TestCase):
         self.assertEqual(
             "discovered 2 crash folders; listed every folder",
             ck_status.discovery_note(replace(self.FOUND, unlisted=())),
+        )
+
+    def test_folders_the_record_does_not_name_are_counted(self) -> None:
+        record = replace(self.FOUND, discovered_more=3, unlisted_more=2)
+        self.assertEqual(
+            "discovered 5 crash folders (3 not named); "
+            "could not list 3: Locked App, 2 not named",
+            ck_status.discovery_note(record),
         )
 
     def test_application_support_itself_is_named_as_such(self) -> None:

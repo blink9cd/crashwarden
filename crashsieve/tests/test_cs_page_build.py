@@ -29,6 +29,7 @@ import cs_agent  # noqa: E402 - needs the library path installed above
 import cs_page_build  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 from _cs_alert_fixtures import store_of, sweep_folder, write_burst  # noqa: E402 - as above
+from _cs_schtasks_fixture import ScriptedSchtasks  # noqa: E402 - as above
 from cs_alert_record import (  # noqa: E402 - as above
     READ_MISSING,
     READ_OK,
@@ -41,6 +42,7 @@ from cs_page_health import Health  # noqa: E402 - as above
 from cs_page_render import PAGE_OPENING  # noqa: E402 - as above
 from cs_page_text import STATUS_CAP, clip  # noqa: E402 - as above
 from cs_page_model import build_model  # noqa: E402 - as above
+from cs_tray import TRAY_OPENING  # noqa: E402 - as above
 from cs_waiting import WAITING_OPENING, waiting_document  # noqa: E402 - as above
 
 NOW = datetime(2021, 3, 6, 7, 8, 9, tzinfo=timezone.utc)
@@ -98,12 +100,19 @@ class BuildCase(unittest.TestCase):
             fstab=None,
             prefix="/opt/py",
             base_prefix="/opt/py",
+            platform="darwin",
+            scheduler=mock.Mock(side_effect=AssertionError("Task Scheduler")),
+            awake_s=lambda: None,
         )
         self.patch(cs_page_build, "real_run", self.recording_run)
+        # The Host's launchctl is a sentinel, which has no calls to put a cap on.
+        self.patch(launchd_agent, "capped", lambda ctl, _limit: ctl)
         self.patch(
             launchd_agent,
-            "agent_state",
-            lambda ctl, label: launchd_agent.AgentState.LOADED,
+            "print_service",
+            lambda ctl, label: launchd_agent.ServicePrint(
+                launchd_agent.AgentState.LOADED, "", ""
+            ),
         )
 
     def patch(self, target: object, name: str, value: object) -> None:
@@ -151,6 +160,13 @@ class PageHealthTest(BuildCase):
         self.assertEqual(rows[0].line, "crashkeep: an invented healthy line")
         self.assertTrue(rows[1].line.startswith("healthy: last run "))
 
+    def test_on_windows_there_is_no_devicepull_row(self) -> None:
+        tasks = ScriptedSchtasks(self.host.home, alert="Ready")
+        self.host = replace(self.host, platform="win32", scheduler=tasks.scheduler)
+        rows = self.health(RecordRead(self.record(), READ_OK))
+        self.assertEqual([row.name for row in rows], ["crashkeep", "crashsieve alerts"])
+        self.assertEqual(len(self.calls), 1)
+
     def test_each_sibling_runs_through_the_hosts_interpreter(self) -> None:
         self.health(RecordRead(self.record(), READ_OK))
         self.assertEqual(
@@ -176,8 +192,10 @@ class PageHealthTest(BuildCase):
         self.switch(off=True)
         self.patch(
             launchd_agent,
-            "agent_state",
-            lambda ctl, label: launchd_agent.AgentState.ABSENT,
+            "print_service",
+            lambda ctl, label: launchd_agent.ServicePrint(
+                launchd_agent.AgentState.ABSENT, "", ""
+            ),
         )
         rows = self.health(RecordRead(self.record(age=timedelta(days=9)), READ_OK))
         self.assertTrue(rows[1].off)
@@ -187,8 +205,10 @@ class PageHealthTest(BuildCase):
         self.switch(off=True)
         self.patch(
             launchd_agent,
-            "agent_state",
-            lambda ctl, label: launchd_agent.AgentState.ABSENT,
+            "print_service",
+            lambda ctl, label: launchd_agent.ServicePrint(
+                launchd_agent.AgentState.ABSENT, "", ""
+            ),
         )
         rows = self.health(RecordRead(self.record(), READ_OK))
         self.assertFalse(rows[1].off)
@@ -285,10 +305,13 @@ class AlertPageWriterTest(BuildCase):
         self.assertTrue(page.read_text("utf-8").startswith(PAGE_OPENING))
         waiting = self.state / "waiting.json"
         self.assertTrue(waiting.read_text("ascii").startswith(WAITING_OPENING))
+        tray_file = self.state / "tray.json"
+        self.assertTrue(tray_file.read_text("ascii").startswith(TRAY_OPENING))
         if sys.platform != "win32":
             self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(tray_file.stat().st_mode), 0o600)
 
     def test_a_waiting_list_that_cannot_be_written_is_a_problem(self) -> None:
         def refuse(path: Path, text: str, *, recheck: bool = False) -> None:

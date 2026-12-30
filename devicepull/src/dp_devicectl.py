@@ -39,9 +39,10 @@ from typing import Protocol
 
 import dp_libs
 
-dp_libs.install(Path(__file__).resolve(), ("bounded_run", "stdio_utf8"))
+dp_libs.install(Path(__file__).resolve(), ("atomic_write", "bounded_run", "stdio_utf8"))
 
-import bounded_run  # noqa: E402 - found only once dp_libs.install above has run
+import atomic_write  # noqa: E402 - found only once dp_libs.install above has run
+import bounded_run  # noqa: E402 - as above
 import stdio_utf8  # noqa: E402 - as above
 
 #: Absolute, so a PATH entry ahead of the system's can never stand in for it.
@@ -63,14 +64,17 @@ _REMEDY = (
     'set route = "idevicecrashreport" in its [[devices]] table, which needs no Developer '
     "Mode"
 )
+#: What only live evidence says: `dp_problem` tells the panel's reader so by these words.
+DEVELOPER_MODE_LEAD = "Developer Mode is off on this device"
 #: The reason when the copy itself showed the disk image would not mount: live evidence.
-DEVELOPER_MODE_HINT = f"Developer Mode is off on this device: {_REMEDY}"
+DEVELOPER_MODE_HINT = f"{DEVELOPER_MODE_LEAD}: {_REMEDY}"
+#: How the note below starts, by which `dp_problem` leaves it out.
+CACHED_OFF_LEAD = "devicectl's device list last showed Developer Mode off"
 #: Appended to a failure's own reason when only devicectl's device list says Developer
 #: Mode is off. That list is a cache, stale in both directions, so it never replaces
 #: the real reason: a phone that is merely asleep must still read as devicectl said.
 CACHED_OFF_NOTE = (
-    "devicectl's device list last showed Developer Mode off, and that list can be "
-    f"stale; if it is off, {_REMEDY}"
+    f"{CACHED_OFF_LEAD}, and that list can be stale; if it is off, {_REMEDY}"
 )
 #: What a copy's output holds when the developer disk image would not mount, which is
 #: what Developer Mode being off looks like from the copy alone. Compared case-blind.
@@ -126,6 +130,10 @@ class ListedDevice:
     developer_mode: str | None
     #: What it is, for its label: see `_MODEL_KEYS`. None when devicectl gave none.
     model: str | None = None
+    #: `platform` ("iOS", "tvOS") and `reality` ("physical", "simulated") as devicectl gave
+    #: them, untrusted; None when it gave none, as an older one may.
+    platform: str | None = None
+    reality: str | None = None
 
 
 #: The parsed device list.
@@ -183,6 +191,12 @@ def _section(obj: object, key: str) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
+def _text_field(section: dict[str, object], key: str) -> str | None:
+    """`section[key]` when it is text and not empty, else None."""
+    value = section.get(key)
+    return value if isinstance(value, str) and value else None
+
+
 def _listed(entry: object) -> ListedDevice:
     """One device entry; a missing or mistyped field is simply absent."""
     hardware = _section(entry, "hardwareProperties")
@@ -190,11 +204,13 @@ def _listed(entry: object) -> ListedDevice:
     if isinstance(entry, dict):
         names.append(entry.get("identifier"))
     mode = _section(entry, "deviceProperties").get("developerModeStatus")
-    models = (hardware.get(key) for key in _MODEL_KEYS)
+    models = (_text_field(hardware, key) for key in _MODEL_KEYS)
     return ListedDevice(
         frozenset(name for name in names if isinstance(name, str) and name),
         mode if isinstance(mode, str) else None,
-        next((m for m in models if isinstance(m, str) and m), None),
+        next((model for model in models if model), None),
+        platform=_text_field(hardware, "platform"),
+        reality=_text_field(hardware, "reality"),
     )
 
 
@@ -223,7 +239,9 @@ def list_devices(
         done = runner(argv, process_timeout(timeout_seconds))
         if done.returncode != 0:
             return None
-        return parse_device_list(json_output.read_bytes())
+        return parse_device_list(
+            atomic_write.read_bytes_nofollow(json_output, max_bytes=MAX_LIST_BYTES).data
+        )
     except (subprocess.TimeoutExpired, OSError):
         # Not fatal: without a list, every device is tried as if it had passed.
         return None

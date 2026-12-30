@@ -9,7 +9,7 @@ were written by hand (below); none is a real crash report.
 | `reports/samplecrash-2021-03-04-050607.ips` | `samplecrash`, build A, the default frames |
 | `reports/samplecrash-2021-03-04-050700.ips` | The same signature, 53 seconds later |
 | `reports/samplecrash-2021-03-04-050800.ips` | Build A again, `SIGTRAP` in `sample_alloc`, with an abort message: a second signature 60 seconds later, so the burst is flagged |
-| `reports/othertool-2021-03-04-090000.ips` | `othertool`, build B: a third signature, alone |
+| `reports/othertool-2021-03-04-090000.ips` | `othertool`, build B: a third signature, alone; its triggered thread's syndrome is an invented data-abort write, so its access is `write` |
 | `reports/broken.ips` | The text `not a report`: listed as unreadable |
 | `reports/SampleApp_2021-03-04-050607_samplehost.hang` | An invented hang report: its header names the process, path, parent and time, and the host name in its file name appears in no field but `file` |
 | `signatures.toml` | A store with one entry, `sample-tool-overflow`, covering the first signature |
@@ -64,12 +64,13 @@ python crashsieve.py --mode alert --path samples/reports --store samples/signatu
 ```
 
 The one committed minidump is the sweep page's simulated sample (below). To check a sweep of
-dumps, write two from the test suite's invented layout (`tests/_cs_dump_fixtures.py`) into an
-`out-dumps` folder, one a real crash and one simulated, and sweep them:
+dumps, write three from the test suite's invented layout (`tests/_cs_dump_fixtures.py`) into
+an `out-dumps` folder, one a real crash, one simulated, and one a Windows crash raised through a
+system library, and sweep them:
 
 ```bash
 mkdir -p samples/out-dumps
-python -c "import sys; sys.path[:0]=['src','tests']; from _cs_dump_fixtures import dump_bytes; from cs_minidump import SIMULATED_CODE; open(sys.argv[1],'wb').write(dump_bytes()); open(sys.argv[2],'wb').write(dump_bytes(code=SIMULATED_CODE))" samples/out-dumps/sample.dmp samples/out-dumps/simulated.dmp
+python -c "import sys; sys.path[:0]=['src','tests']; from _cs_dump_fixtures import RAISED_PC, dump_bytes, windows_dump; from cs_minidump import SIMULATED_CODE; open(sys.argv[1],'wb').write(dump_bytes()); open(sys.argv[2],'wb').write(dump_bytes(code=SIMULATED_CODE)); open(sys.argv[3],'wb').write(windows_dump(pc=RAISED_PC))" samples/out-dumps/sample.dmp samples/out-dumps/simulated.dmp samples/out-dumps/windows.dmp
 python crashsieve.py --mode sweep --path samples/out-dumps
 ```
 

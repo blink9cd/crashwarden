@@ -61,8 +61,10 @@ _CLI_NAME: Final = "stable_launcher.py"
 #: the CLI's imports is ever read (``_as_locate_run``).
 _NO_BYTECODE: Final = ("-B", "-X")
 _CACHE_PREFIX_OPTION: Final = "pycache_prefix="
-#: Opens the judged client: never through a link at its name.
-_OPEN_FLAGS: Final = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+#: Opens the judged client: never through a link at its name, and never blocking on a FIFO.
+_OPEN_FLAGS: Final = (
+    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+)
 #: What marks a checkout's root: a folder in a primary checkout, a file in a linked worktree.
 _CHECKOUT_MARKER: Final = ".git"
 #: This module's path relative to the source tree's root: the only layout a root is taken from.
@@ -139,10 +141,12 @@ def _cli_trusted(root: Path, uid: int) -> bool:
     """
     cli = root.joinpath(*_CLIENT_DIR[:-1], _CLI_NAME)
     try:
-        _lstat(cli)
+        info = _lstat(cli)
     except FileNotFoundError:
         return True
-    return _owned_by_you(cli, uid, regular=True)
+    except OSError:
+        return False
+    return _is_yours(info, uid, regular=True)
 
 
 def _client_path(root: Path) -> Path:
@@ -183,13 +187,19 @@ def _read_source(path: Path, uid: int) -> bytes | None:
         descriptor = os.open(path, _OPEN_FLAGS)
     except OSError:
         return None
-    # Judged before fdopen, which itself refuses a folder with an error, and closed here
-    # on refusal since no file object owns the descriptor yet.
-    if not _is_yours(_fstat(descriptor), uid, regular=True):
-        os.close(descriptor)
+    try:
+        # Judged before fdopen, which itself refuses a folder with an error, and closed in
+        # finally on refusal or error since no file object owns the descriptor yet.
+        if not _is_yours(_fstat(descriptor), uid, regular=True):
+            return None
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            return handle.read()
+    except OSError:
         return None
-    with os.fdopen(descriptor, "rb") as handle:
-        return handle.read()
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def _exec_client(path: Path, uid: int) -> ModuleType | None:

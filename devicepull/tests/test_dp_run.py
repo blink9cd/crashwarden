@@ -23,6 +23,7 @@ import dp_config
 import dp_flatten
 import dp_run
 import dp_state
+import dp_tree
 import run_lock
 
 import atomic_write  # findable once dp_run has put the shared libraries on sys.path
@@ -121,7 +122,7 @@ class RunOnceTest(unittest.TestCase):
     def work_dirs(self) -> list[Path]:
         """Temporary copy folders left in the state folder."""
         return [
-            p for p in self.state.iterdir() if p.name.startswith(dp_run.WORK_PREFIX)
+            p for p in self.state.iterdir() if p.name.startswith(dp_tree.WORK_PREFIX)
         ]
 
     def test_each_device_is_copied_flattened_and_recorded(self) -> None:
@@ -201,7 +202,9 @@ class RunOnceTest(unittest.TestCase):
         runner = FakeDevicectl({"a.ips": b"1"}, unreachable=["device-one"])
         result = self.run_once(runner)
         self.assertEqual(
-            [o.kind for o in result.outcomes], [dp_run.UNREACHABLE, dp_run.COPIED]
+            [(o.device_id, o.kind) for o in result.outcomes],
+            # The device never copied goes first.
+            [("device-two", dp_run.COPIED), ("device-one", dp_run.UNREACHABLE)],
         )
         one = result.record.devices["device-one"]
         self.assertEqual(one.first_attempt, EARLIER)
@@ -239,18 +242,18 @@ class RunOnceTest(unittest.TestCase):
         self,
     ) -> None:
         runner = FakeDevicectl({"a.ips": b"1"})
-        real = tempfile.mkdtemp
+        real = dp_tree.new_work
         full = OSError(28, "No space left on device")
         # The first temporary folder is the device list's; the devices' own are made.
         effects = iter([full])
 
-        def mkdtemp(*, prefix: str, dir: Path) -> str:
+        def new_work(state: Path) -> Path:
             failure = next(effects, None)
             if failure is not None:
                 raise failure
-            return real(prefix=prefix, dir=dir)
+            return real(state)
 
-        with mock.patch.object(dp_run.tempfile, "mkdtemp", side_effect=mkdtemp):
+        with mock.patch.object(dp_tree, "new_work", side_effect=new_work):
             result = self.run_once(runner)
         self.assertEqual(
             [o.kind for o in result.outcomes], [dp_run.COPIED, dp_run.COPIED]
@@ -266,7 +269,7 @@ class RunOnceTest(unittest.TestCase):
     ) -> None:
         runner = FakeDevicectl({"a.ips": b"1"})
         full = OSError(28, "No space left on device")
-        with mock.patch.object(dp_run.tempfile, "mkdtemp", side_effect=full):
+        with mock.patch.object(dp_tree, "new_work", side_effect=full):
             result = self.run_once(runner)
         self.assertEqual(
             [o.kind for o in result.outcomes], [dp_run.FAILED, dp_run.FAILED]
@@ -275,8 +278,17 @@ class RunOnceTest(unittest.TestCase):
         self.assertEqual(runner.calls, [])
         self.assertEqual(dp_state.read_last_run(self.state).record, result.record)
 
+    def test_a_temporary_folder_has_no_random_name_and_is_private(self) -> None:
+        # An error quotes its path, and one lasting failure must read the same every run.
+        self.state.mkdir(parents=True)
+        (self.state / f"{dp_tree.WORK_PREFIX}1").mkdir()
+        work = dp_tree.new_work(self.state)
+        self.assertEqual(work, self.state / f"{dp_tree.WORK_PREFIX}2")
+        if os.name == "posix":
+            self.assertEqual(work.stat().st_mode & 0o777, 0o700)
+
     def test_a_left_over_copy_is_removed_before_the_run(self) -> None:
-        stale = self.state / f"{dp_run.WORK_PREFIX}old"
+        stale = self.state / f"{dp_tree.WORK_PREFIX}old"
         (stale / "copy").mkdir(parents=True)
         self.run_once(FakeDevicectl({}))
         self.assertFalse(stale.exists())
@@ -293,7 +305,7 @@ class RunOnceTest(unittest.TestCase):
 
     @unittest.skipIf(_IS_ROOT, "root removes from a read-only folder")
     def test_a_read_only_leftover_from_a_killed_run_is_removed(self) -> None:
-        stale = self.state / f"{dp_run.WORK_PREFIX}old"
+        stale = self.state / f"{dp_tree.WORK_PREFIX}old"
         locked = stale / "copy" / "Retired"
         locked.mkdir(parents=True)
         (locked / "a.ips").write_bytes(b"1")
@@ -314,7 +326,7 @@ class RunOnceTest(unittest.TestCase):
         self.assertEqual([o.kind for o in result.outcomes], [dp_run.COPIED] * 2)
 
     def test_a_folder_that_cannot_be_removed_is_a_warning_only(self) -> None:
-        stale = self.state / f"{dp_run.WORK_PREFIX}old"
+        stale = self.state / f"{dp_tree.WORK_PREFIX}old"
         stale.mkdir(parents=True)
         refused = PermissionError(1, "Operation not permitted")
         with mock.patch.object(shutil, "rmtree", side_effect=refused):
@@ -335,9 +347,9 @@ class RunOnceTest(unittest.TestCase):
         outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (outside / "keep").write_bytes(b"1")
         self.state.mkdir(parents=True, exist_ok=True)
-        link = self.state / f"{dp_run.WORK_PREFIX}linked"
+        link = self.state / f"{dp_tree.WORK_PREFIX}linked"
         link.symlink_to(outside, target_is_directory=True)
-        warning = dp_run.remove_tree(link)
+        warning = dp_tree.remove_tree(link)
         self.assertIsNotNone(warning)
         self.assertIn("could not be removed", str(warning))
         # The link's target is never touched.
@@ -346,14 +358,14 @@ class RunOnceTest(unittest.TestCase):
     def test_a_removal_that_fails_after_the_retry_is_a_warning(self) -> None:
         if _IS_ROOT:
             self.skipTest("root removes from a read-only folder")
-        stale = self.state / f"{dp_run.WORK_PREFIX}old"
+        stale = self.state / f"{dp_tree.WORK_PREFIX}old"
         (stale / "sub").mkdir(parents=True)
         (stale / "sub" / "f").write_bytes(b"1")
         (stale / "sub").chmod(READ_ONLY)
         self.addCleanup((stale / "sub").chmod, 0o700)
         refused = PermissionError(1, "Operation not permitted")
         with mock.patch.object(os, "chmod", side_effect=refused):
-            warning = dp_run.remove_tree(stale)
+            warning = dp_tree.remove_tree(stale)
         self.assertIsNotNone(warning)
         self.assertIn("could not be removed", warning or "")
 
@@ -361,7 +373,7 @@ class RunOnceTest(unittest.TestCase):
         gone = self.root / "gone"
         refused = FileNotFoundError(2, "No such file or directory", str(gone))
         # Nothing to make writable and nothing to retry: the handler returns quietly.
-        dp_run._make_writable_and_retry(os.unlink, str(gone), refused)
+        dp_tree._make_writable_and_retry(os.unlink, str(gone), refused)
         self.assertFalse(gone.exists())
 
     def test_a_staging_leftover_in_a_destination_is_reported_never_deleted(

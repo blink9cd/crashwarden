@@ -5,31 +5,26 @@ import MenubarKitCore
 // the health rows' lights, and never makes the kit's `.failed` dot.
 
 extension BarState {
-  /// The state for `waiting` and the health rows' `lights`. The dot is the worst problem by
+  /// The state for `waiting`, with `acknowledged` of its findings, and the `lights` of the
+  /// health problems still to look at. The dot is the worst problem by
   /// the kit's `Light.rank`: orange when any agent needs attention, else gray when any agent
   /// or the file cannot be judged, else blue while anything waits, since a waiting signature
-  /// is a finding, which ranks last. The count is the waiting total. A light not yet asked,
+  /// is a finding, which ranks last. The count is the findings not acknowledged. A light not yet asked,
   /// or switched off, draws nothing. With
   /// `alertsOff`, crashsieve's alert agent switched off, a file that is only stale is not
   /// unjudged: that agent rewrites it, so it goes stale by design. The count is nil at 0 or
   /// when the file cannot be judged, "1" to "99", then "99+".
   public static func make(
-    waiting: WaitingRead, lights: [Light], alertsOff: Bool = false
+    waiting: WaitingRead, acknowledged: Int = 0, lights: [Light], alertsOff: Bool = false
   ) -> BarState {
-    let count = countText(waiting)
-    var problems = lights.filter { $0 == .attention || $0 == .unknown }.map(\.kitLight)
+    var findings = 0
+    if case .ready(let snapshot) = waiting {
+      findings = max(0, snapshot.waitingTotal - acknowledged)
+    }
+    var problems = lights.filter(\.isProblem)
     if waiting.isUnjudged(alertsOff: alertsOff) { problems.append(.unknown) }
-    if count != nil { problems.append(.finding) }
-    let worst = problems.min { $0.rank < $1.rank }
-    // The kit's own light-to-dot mapping, so the dot of each light is the kit's.
-    return BarState(count: count, dot: BarState(problems: 0, worst: worst).dot)
-  }
-
-  /// The count text for `waiting`.
-  private static func countText(_ waiting: WaitingRead) -> String? {
-    guard case .ready(let snapshot) = waiting, snapshot.waitingTotal > 0 else { return nil }
-    return snapshot.waitingTotal > largestCount
-      ? MenuText.countOverflow : String(snapshot.waitingTotal)
+    if findings > 0 { problems.append(.finding) }
+    return BarState(problems: findings, worst: Light.worst(problems))
   }
 }
 

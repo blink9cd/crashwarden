@@ -141,7 +141,7 @@ class RowTest(unittest.TestCase):
             ("b-1", "samplefuzz", "decode", "~/records/f-1"),
         )
         empty = (row.path, row.parent, row.responsible, row.signal, row.subtype)
-        self.assertEqual(empty + (row.thread, row.os_version), ("",) * 7)
+        self.assertEqual(empty + (row.thread, row.os_version, row.coalition), ("",) * 8)
         self.assertEqual(row.abort, ())
         self.assertEqual(
             cs_row.capture_time(row),

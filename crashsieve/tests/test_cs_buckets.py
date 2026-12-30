@@ -9,6 +9,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from hypothesis import given
@@ -54,7 +55,7 @@ _RULE_HEAD = '[[rule]]\nbucket = "a"\ndisplay = "quiet"\n'
 
 def row(**over: str) -> cs_row.Row:
     """A minimal .ips row; only the matched fields vary."""
-    fields: dict[str, str] = {
+    fields: dict[str, Any] = {
         "file": "f.ips",
         "time": "",
         "process": "p",
@@ -110,6 +111,15 @@ class ParseTest(unittest.TestCase):
             _RULE_HEAD + 'process = ""': "`process`",
             _RULE_HEAD + "process = 1": "`process`",
             _RULE_HEAD + 'parent = "a\\u0000b"': "`parent`",
+            _RULE_HEAD + 'coalition = ""': "`coalition`",
+            _RULE_HEAD + "coalition = []": "`coalition`",
+            _RULE_HEAD + 'coalition = [""]': "`coalition`",
+            _RULE_HEAD + "coalition = 3": "`coalition`",
+            _RULE_HEAD + "coalition = [1]": "`coalition`",
+            _RULE_HEAD + "coalition = true": "`coalition`",
+            _RULE_HEAD + 'coalition = "a\\u0000b"': "`coalition`",
+            _RULE_HEAD + f'coalition = "{HOME_PATH}"': "home-folder",
+            _RULE_HEAD + f'coalition = ["local.*", "{HOME_PATH}"]': "home-folder",
             _RULE_HEAD + '[[rule]]\nbucket = "a"\ndisplay = "silent"': "two displays",
             _RULE_HEAD + 'process = "x"\n' + _RULE_HEAD + 'process = "x"\n': (
                 "bucket `a` repeats a rule"
@@ -127,7 +137,7 @@ class ParseTest(unittest.TestCase):
     def test_a_lone_surrogate_is_refused(self) -> None:
         # tomllib passes a raw lone surrogate through inside a string; the store refuses
         # one, so the rules file does too.
-        for key in ("process", "producer"):
+        for key in ("process", "producer", "coalition"):
             with (
                 self.subTest(key=key),
                 self.assertRaisesRegex(BucketsError, "surrogate"),
@@ -137,6 +147,12 @@ class ParseTest(unittest.TestCase):
     def test_a_bare_string_is_a_one_name_list(self) -> None:
         one = cs_buckets.parse_buckets(_RULE_HEAD + 'producer = "x"')
         self.assertEqual(one.rules[0].producer, ("x",))
+        glob = cs_buckets.parse_buckets(_RULE_HEAD + 'coalition = "local.*"')
+        self.assertEqual(glob.rules[0].coalition, ("local.*",))
+
+    def test_a_rule_without_a_coalition_leaves_it_open(self) -> None:
+        rules = cs_buckets.parse_buckets(_RULE_HEAD + 'process = "x"')
+        self.assertIsNone(rules.rules[0].coalition)
 
     @given(st.text(max_size=300))
     def test_fuzz_parse_buckets(self, text: str) -> None:
@@ -249,6 +265,74 @@ class AssignTest(unittest.TestCase):
         )
 
 
+_COALITION_RULES = cs_buckets.parse_buckets(
+    """
+[[rule]]
+bucket = "audit"
+display = "silent"
+coalition = "local.example.audit-*"
+process = "sh"
+
+[[rule]]
+bucket = "jobs"
+display = "quiet"
+coalition = ["local.example.nightly", "local.other.*"]
+
+[[rule]]
+bucket = "any-job"
+display = "quiet"
+coalition = "*"
+"""
+)
+
+
+class CoalitionAssignTest(unittest.TestCase):
+    """`coalition` globs the report's coalition, case-sensitively, as `process` does."""
+
+    def bucket_of(self, rules: Rules = _COALITION_RULES, **over: str) -> str:
+        """The bucket name `rules` give a row with these fields."""
+        return cs_buckets.assign(row(**over), rules, claim_bucket=None).name
+
+    def test_a_glob_matches(self) -> None:
+        self.assertEqual(
+            self.bucket_of(coalition="local.example.audit-sweeps", process="sh"),
+            "audit",
+        )
+
+    def test_any_glob_of_a_list_matches(self) -> None:
+        self.assertEqual(self.bucket_of(coalition="local.example.nightly"), "jobs")
+        self.assertEqual(self.bucket_of(coalition="local.other.x"), "jobs")
+
+    def test_every_key_of_the_rule_must_hold(self) -> None:
+        # The audit rule also asks for process `sh`; another process falls through.
+        self.assertEqual(
+            self.bucket_of(coalition="local.example.audit-sweeps", process="py"),
+            "any-job",
+        )
+
+    def test_the_coalition_glob_is_case_sensitive(self) -> None:
+        self.assertEqual(
+            self.bucket_of(coalition="LOCAL.EXAMPLE.NIGHTLY", process="py"),
+            "any-job",
+        )
+
+    def test_no_glob_matches_and_the_report_is_wild(self) -> None:
+        rules = cs_buckets.parse_buckets(_RULE_HEAD + 'coalition = "local.*"')
+        self.assertEqual(self.bucket_of(rules, coalition="com.example.x"), "wild")
+
+    def test_a_report_without_a_coalition_never_matches_a_coalition_rule(
+        self,
+    ) -> None:
+        # Even `*`: a hang, a dump, a sanitizer report, or an .ips lacking the field
+        # states no coalition, so no rule that asks for one can claim it.
+        self.assertEqual(self.bucket_of(process="sh"), "wild")
+
+    def test_a_rule_without_a_coalition_matches_any_report(self) -> None:
+        rules = cs_buckets.parse_buckets(_RULE_HEAD + 'process = "sh"')
+        self.assertEqual(self.bucket_of(rules, process="sh"), "a")
+        self.assertEqual(self.bucket_of(rules, process="sh", coalition="local.x"), "a")
+
+
 class LoadTest(unittest.TestCase):
     def test_load_missing_or_none_is_empty(self) -> None:
         self.assertEqual(cs_buckets.load_buckets(None), Rules())
@@ -286,7 +370,11 @@ class LoadTest(unittest.TestCase):
             path.write_text(SAMPLE, encoding="utf-8", newline="\n")
             denied = PermissionError("denied")
             with (
-                mock.patch.object(Path, "read_text", side_effect=denied),
+                mock.patch.object(
+                    cs_buckets.atomic_write,
+                    "read_bytes_nofollow",
+                    side_effect=denied,
+                ),
                 self.assertRaisesRegex(BucketsError, "cannot read"),
             ):
                 cs_buckets.load_buckets(path)
@@ -313,6 +401,13 @@ class DisplayNameTest(unittest.TestCase):
         named = (cs_buckets.HEADLINE, cs_buckets.QUIET, cs_buckets.SILENT)
         self.assertEqual(named, ("headline", "quiet", "silent"))
         self.assertEqual(cs_buckets.DISPLAYS, named)
+
+    def test_load_buckets_refuses_oversized_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            big = Path(td) / "big.toml"
+            big.write_bytes(b"#" * (cs_buckets.MAX_BUCKETS_BYTES + 1))
+            with self.assertRaisesRegex(BucketsError, "cannot read"):
+                cs_buckets.load_buckets(big)
 
 
 if __name__ == "__main__":

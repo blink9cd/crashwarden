@@ -21,10 +21,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 # The caller puts the shared libraries on sys.path first, through cs_libs.install.
+import atomic_write
+import cw_windows
 import launchd_agent
 
 SUITE = "crashwarden"
 CONFIG_NAME = "crashsieve.toml"
+#: Far above any config file; a larger file is refused before decoding.
+MAX_CONFIG_BYTES = 1024 * 1024
 #: The three path keys, in SieveConfig's field order.
 _KEYS = ("store", "ledger", "evidence_root")
 #: The alert agent's daily time, the one key that is not a path.
@@ -61,9 +65,19 @@ class SieveConfig:
     leads: Path | None = None
 
 
+def _xdg_dir(env: Mapping[str, str], var: str, fallback: Path) -> Path:
+    """Return `Path(env[var])` when set and absolute, else `fallback`."""
+    raw = env.get(var, "")
+    if raw:
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            return candidate
+    return fallback
+
+
 def default_config_path(env: Mapping[str, str], home: Path) -> Path:
     """`$XDG_CONFIG_HOME/crashwarden/crashsieve.toml`, else under `<home>/.config`."""
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / SUITE / CONFIG_NAME
+    return _xdg_dir(env, "XDG_CONFIG_HOME", home / ".config") / SUITE / CONFIG_NAME
 
 
 def resolve(text: str, *, home: Path, base: Path) -> Path:
@@ -147,7 +161,9 @@ def load_sieve_config(path: Path, *, home: Path, required: bool) -> SieveConfig:
     :raises ConfigError: required and missing, unreadable, or invalid.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = atomic_write.read_bytes_nofollow(
+            path, max_bytes=MAX_CONFIG_BYTES
+        ).data.decode("utf-8")
     except FileNotFoundError:
         if required:
             raise ConfigError(f"no config at {path}") from None
@@ -157,23 +173,35 @@ def load_sieve_config(path: Path, *, home: Path, required: bool) -> SieveConfig:
     return parse_sieve_config(text, home=home, base=path.parent)
 
 
-def crashkeep_archive(env: Mapping[str, str], home: Path) -> Path | None:
-    """The archive folder named in crashkeep's config, or None when there is no usable one.
+def _default_archive(env: Mapping[str, str], platform: str) -> Path | None:
+    """The archive of a crashkeep config that names none: on Windows alone there is one."""
+    local = Path(env.get("LOCALAPPDATA") or "")
+    if platform != cw_windows.WINDOWS or not local.is_absolute():
+        return None
+    return cw_windows.default_archive(local)
+
+
+def crashkeep_archive(env: Mapping[str, str], home: Path, platform: str) -> Path | None:
+    """The archive folder crashkeep's config means, or None when there is no usable one.
 
     Read directly, not through crashkeep's code, so crashsieve imports nothing of crashkeep's;
     only the `archive` key is needed. `~/` is under the home folder, and a relative path is
-    under the config file's own folder.
+    under the config file's own folder. On Windows, by `platform`, a config with no such key
+    means crashkeep's default there; no config at all is still no archive.
     """
     path = (
-        Path(env.get("XDG_CONFIG_HOME") or home / ".config")
-        / "crashkeep"
-        / "config.toml"
+        _xdg_dir(env, "XDG_CONFIG_HOME", home / ".config") / "crashkeep" / "config.toml"
     )
     try:
-        data = _load_toml(path.read_text(encoding="utf-8"))
+        text = atomic_write.read_bytes_nofollow(
+            path, max_bytes=MAX_CONFIG_BYTES
+        ).data.decode("utf-8")
+        data = _load_toml(text)
     except (OSError, UnicodeDecodeError, ConfigError):
         return None
-    archive = data.get("archive")
+    if "archive" not in data:
+        return _default_archive(env, platform)
+    archive = data["archive"]
     if not isinstance(archive, str) or not archive or _NUL in archive:
         return None
     return resolve(archive, home=home, base=path.parent)
@@ -186,7 +214,7 @@ _CRASHKEEP_LAST_RUN = "last.json"
 
 def _state_home(env: Mapping[str, str], home: Path) -> Path:
     """`$XDG_STATE_HOME`, else `<home>/.local/state`."""
-    return Path(env.get("XDG_STATE_HOME") or home / ".local" / "state")
+    return _xdg_dir(env, "XDG_STATE_HOME", home / ".local" / "state")
 
 
 def default_state_dir(env: Mapping[str, str], home: Path) -> Path:

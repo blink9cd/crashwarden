@@ -17,7 +17,11 @@ from unittest import mock
 
 import dp_config
 import dp_state
-import dp_status
+import dp_status  # puts the shared libraries on sys.path
+import dp_status_rows
+from _dp_cli_case import answers
+
+import cw_status  # this and the one below are findable only once dp_status is imported
 import launchd_agent
 from launchd_agent import AgentState
 
@@ -86,16 +90,34 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("not installed", verdict.lines[0])
 
     def test_an_absent_agent_keeps_its_agent_problems_ahead(self) -> None:
-        unread = ("launchd's switch for the agent cannot be read: \x1b",)
-        verdict = _judge(agent=AgentState.ABSENT, agent_problems=unread)
+        verdict = _judge(agent=AgentState.ABSENT, agent_problems=("drifted: \x1b",))
         self.assertEqual(verdict.code, dp_status.EXIT_UNJUDGED)
         self.assertEqual(
-            verdict.lines,
-            (
-                "launchd's switch for the agent cannot be read: \\x1b",
-                "the launchd agent is not installed",
-            ),
+            verdict.lines, ("drifted: \\x1b", "the launchd agent is not installed")
         )
+
+    def test_a_failed_launchd_read_needs_attention_under_its_own_heading(self) -> None:
+        refused = "the switch cannot be read: \x1b"
+        for changes, said in (
+            ({"unread": (refused,)}, "the switch cannot be read: \\x1b"),
+            (
+                {"agent": AgentState.UNKNOWN},
+                "launchd's answer about the agent was unknown",
+            ),
+        ):
+            with self.subTest(said=said):
+                verdict = _judge(**changes)
+                self.assertEqual(verdict.code, dp_status.EXIT_ATTENTION)
+                self.assertEqual((verdict.lines, verdict.unread), ((), (said,)))
+                self.assertEqual(
+                    dp_status.text_lines(verdict),
+                    (cw_status.UNREAD_ONLY, cw_status.UNREAD_HEADING, said),
+                )
+
+    def test_a_failed_launchd_read_beside_an_absent_agent_is_kept(self) -> None:
+        verdict = _judge(agent=AgentState.ABSENT, unread=("refused",))
+        self.assertEqual(verdict.code, dp_status.EXIT_UNJUDGED)
+        self.assertEqual(verdict.unread, ("refused",))
 
     def test_a_switched_on_agent_is_not_off(self) -> None:
         self.assertFalse(_judge().off)
@@ -112,7 +134,7 @@ class JudgeTest(unittest.TestCase):
             dp_config.Device("AAAA", Path("/in/a"), enabled=False),
         )
         self.assertEqual(
-            dp_status.device_rows(devices),
+            dp_status_rows.device_rows(devices),
             (
                 ("device BBBB", "on idevicecrashreport"),
                 ("device AAAA", "off devicectl"),
@@ -128,7 +150,7 @@ class JudgeTest(unittest.TestCase):
         )
         types = {"AAAA": "AppleTV", "BBBB": "iPad\x1b[0m" + "x" * 60, "DDDD": "\x07"}
         self.assertEqual(
-            dp_status.device_rows(devices, types),
+            dp_status_rows.device_rows(devices, types),
             (
                 ("device AAAA", "on devicectl Den TV"),
                 ("device BBBB", "off devicectl iPad[0m" + "x" * 33),
@@ -140,7 +162,7 @@ class JudgeTest(unittest.TestCase):
     def test_an_unknown_agent_needs_attention(self) -> None:
         verdict = _judge(agent=AgentState.UNKNOWN)
         self.assertEqual(verdict.code, dp_status.EXIT_ATTENTION)
-        self.assertIn("unknown", verdict.lines[0])
+        self.assertIn("unknown", verdict.unread[0])
 
     def test_no_record_soon_after_install_is_healthy_pending(self) -> None:
         verdict = _judge(record=None, installed=_ago(1))
@@ -206,7 +228,7 @@ class JudgeTest(unittest.TestCase):
         verdict = _judge(record=_with(device))
         self.assertEqual(verdict.code, dp_status.EXIT_ATTENTION)
         self.assertIn("no successful copy since", verdict.lines[0])
-        self.assertIn("ERROR: no route", verdict.lines[0])
+        self.assertIn("ERROR: no route", verdict.notes[0])
 
     def test_exactly_stale_days_is_still_healthy(self) -> None:
         verdict = _judge(record=_with(_device(success=7)))
@@ -340,13 +362,12 @@ class StatusIsReadOnlyTest(unittest.TestCase):
             base_prefix="/opt/py",
         )
         argv = ["--config", str(self.config), "--state", str(self.state)]
-        loaded = mock.patch.object(
-            launchd_agent, "agent_state", return_value=AgentState.LOADED
-        )
+        loaded = answers(AgentState.LOADED)
         switched_on = mock.patch.object(
             launchd_agent, "is_disabled", return_value=False
         )
-        with loaded, switched_on:
+        uncapped = mock.patch.object(launchd_agent, "capped", lambda ctl, _limit: ctl)
+        with loaded, switched_on, uncapped:
             code: int = self.cli.main([*argv, "--mode", "status", *extra], host)
         return code
 

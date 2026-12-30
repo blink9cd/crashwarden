@@ -1,0 +1,8 @@
+{
+  "version": "0.5.1",
+  "display_name": "Crashwarden",
+  "job_name": "local.crashwarden.tray",
+  "exe_name": "Crashwarden.exe",
+  "data_dir": "crashwarden/tray",
+  "install_dir": "crashwarden/tray-app"
+}

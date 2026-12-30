@@ -92,7 +92,7 @@ def _pick_target(
         # into place would destroy the link. Any entry at the name, live or not, is taken.
         if not os.path.lexists(target):
             return target, False
-        if target.is_file() and file_digest(target) == want:
+        if not target.is_symlink() and target.is_file() and file_digest(target) == want:
             return target, True
     return None, False
 

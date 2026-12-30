@@ -96,7 +96,7 @@ class SignatureDetailTest(SweepDetailCase):
         self.sweep("--signature", self.first)
         labels = [line.split()[0] for line in self.lines()[1:] if line]
         self.assertEqual(
-            labels[:15],
+            labels[:16],
             [
                 "file",
                 "time",
@@ -107,6 +107,7 @@ class SignatureDetailTest(SweepDetailCase):
                 "exception",
                 "signal",
                 "subtype",
+                "access",
                 "termination",
                 "thread",
                 "build",
@@ -150,7 +151,8 @@ class SignatureDetailTest(SweepDetailCase):
         self.assertEqual(self.sweep("--signature", hang), 0)
         labels = [line.split()[0] for line in self.lines()[1:] if line]
         self.assertEqual(
-            labels, ["file", "time", "process", "path", "parent", "exception"]
+            labels,
+            ["file", "time", "process", "path", "parent", "exception", "access"],
         )
         self.assertIn(field("parent", "launchd"), self.lines())
 
@@ -228,7 +230,8 @@ class DetailJsonTest(SweepDetailCase):
         write_report(self.reports, "broken.ips", b"not a report")
         data = self.load("--signature", self.first)
         names = [Path(cast(str, r["file"])).name for r in data["rows"]]
-        self.assertEqual(names, ["a.ips", "b.ips"])
+        # Rows are ordered newest-first so detail views showing rows[0] match the newest report.
+        self.assertEqual(names, ["b.ips", "a.ips"])
         self.assertEqual([s["id"] for s in data["signatures"]], [self.first])
         self.assertEqual([b["id"] for b in data["bursts"]], [self.burst_id()])
         self.assertEqual(data["unreadable"], [])
@@ -244,6 +247,18 @@ class DetailJsonTest(SweepDetailCase):
             [(self.first, 2), (self.second, 1)],
         )
         self.assertEqual(len(data["bursts"]), 1)
+
+    def test_rows_are_sorted_newest_first_with_untimed_last(self) -> None:
+        write_report(self.reports, "0_untimed.ips", report_bytes(time="sometime"))
+        write_report(
+            self.reports,
+            "z_newest.ips",
+            report_bytes(time="2021-03-09 09:00:00.0000 +0000"),
+        )
+        data = self.load()
+        names = [Path(cast(str, r["file"])).name for r in data["rows"]]
+        self.assertEqual(names[0], "z_newest.ips")
+        self.assertEqual(names[-1], "0_untimed.ips")
 
 
 if __name__ == "__main__":

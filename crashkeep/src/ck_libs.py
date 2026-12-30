@@ -21,10 +21,23 @@ LIBRARIES = (
     "os_schedule_gen",
     # The signed launcher's loader, a sibling of crashkeep's folder in both layouts.
     "cw_launcher",
-    # The shared status report crashkeep, crashsieve and devicepull print as JSON, a
-    # sibling of this command's folder in both layouts.
+    # The verdict crashkeep, crashsieve and devicepull print as JSON, a sibling of this
+    # command's folder in both layouts.
     "cw_status",
+    # Where added devices' crash logs live, which devicepull and crashkeep agree on; a
+    # sibling of this command's folder in both layouts.
+    "cw_devices",
+    # What a status asks launchd about its agent, a sibling folder too.
+    "cw_agent",
+    # The Windows tasks' scheduler seam, awake clock, and log, a sibling folder too.
+    "cw_windows",
+    # The shared report cw_status builds on.
+    "status_report",
     "launchd_agent",
+    "scratch_layout",
+    # The hourly task on Windows: its scheduler, and the task library that scheduler drives.
+    "schtasks_agent",
+    "agent_scheduler",
 )
 
 #: Where, inside an ancestor, a library's folder may sit: directly in it, as this layout

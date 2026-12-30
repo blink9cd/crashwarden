@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"
+    />
+    <title>Crashwarden Triage</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="panels.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <h1>Crashwarden</h1>
+        <span id="built-meta" class="meta-text">Loading…</span>
+      </div>
+      <div class="topbar-actions">
+        <button
+          id="devices-toggle-btn"
+          type="button"
+          class="btn btn-secondary"
+          aria-controls="devices-panel"
+          aria-expanded="false"
+        >
+          Devices
+        </button>
+        <button
+          id="setup-toggle-btn"
+          type="button"
+          class="btn btn-secondary"
+          aria-controls="setup-panel"
+          aria-expanded="false"
+        >
+          Doctor &amp; Setup
+        </button>
+        <button
+          id="bucket-toggle-btn"
+          type="button"
+          class="btn btn-secondary"
+          aria-controls="bucket-panel"
+          aria-expanded="false"
+        >
+          Bulk Bucket
+        </button>
+        <button
+          id="ledger-toggle-btn"
+          type="button"
+          class="btn btn-secondary"
+          aria-controls="ledger-panel"
+          aria-expanded="false"
+        >
+          Ledger
+        </button>
+        <button id="refresh-btn" type="button" class="btn btn-secondary">
+          Refresh
+        </button>
+        <button
+          id="open-static-btn"
+          type="button"
+          class="btn btn-secondary"
+          disabled
+        >
+          Open Full Static Report
+        </button>
+      </div>
+    </header>
+
+    <section
+      id="devices-panel"
+      class="drawer-panel"
+      hidden
+      aria-label="Devices"
+    >
+      <div class="drawer-header">
+        <h2 id="devices-heading" tabindex="-1">Devices</h2>
+        <span id="devices-summary" class="meta-text" role="status"></span>
+      </div>
+      <div class="drawer-actions">
+        <button id="device-add-btn" type="button" class="btn btn-primary">
+          Add device
+        </button>
+        <button id="device-pull-btn" type="button" class="btn btn-secondary">
+          Pull now
+        </button>
+      </div>
+      <p id="devices-message" class="setup-result" role="status"></p>
+      <p id="devices-archiving" class="meta-text" hidden>
+        Copied reports are not archived yet, because crash archiving is not set
+        up, or is switched off.
+      </p>
+      <ul
+        id="device-choices"
+        class="check-list"
+        hidden
+        aria-label="Devices found"
+      ></ul>
+      <ul id="device-list" class="check-list" aria-label="Added devices"></ul>
+    </section>
+
+    <section
+      id="setup-panel"
+      class="drawer-panel"
+      hidden
+      aria-label="Doctor and Setup"
+    >
+      <div class="drawer-header">
+        <h2>Setup &amp; Prerequisites Doctor</h2>
+        <span id="doctor-summary" class="meta-text">Not checked yet</span>
+      </div>
+      <div id="setup-agents" class="setup-agents"></div>
+      <div class="drawer-actions">
+        <button id="doctor-run-btn" type="button" class="btn btn-secondary">
+          Run Doctor
+        </button>
+        <button id="init-cs-btn" type="button" class="btn btn-secondary">
+          Init crashsieve (buckets.toml)
+        </button>
+        <label class="check-inline">
+          <input id="init-force-check" type="checkbox" />
+          Overwrite existing buckets.toml
+        </label>
+      </div>
+      <p id="setup-result" class="setup-result" hidden role="status"></p>
+      <ul id="doctor-checks" class="check-list"></ul>
+    </section>
+
+    <section
+      id="bucket-panel"
+      class="drawer-panel"
+      hidden
+      aria-label="Bulk-Record Bucket"
+    >
+      <div class="drawer-header">
+        <h2>Bulk-Record Bucket</h2>
+        <span class="meta-text"
+          >Attach every unrecorded signature in a bucket to one store
+          entry</span
+        >
+      </div>
+      <form id="bucket-form" class="record-form" novalidate>
+        <div class="form-row">
+          <div class="field">
+            <label for="bucket-select">Bucket</label>
+            <select id="bucket-select" name="bucket" required>
+              <option value="wild">wild</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="bucket-verdict">Verdict</label>
+            <select id="bucket-verdict" name="verdict" required>
+              <option value="ours">ours</option>
+              <option value="open-lead">open-lead</option>
+              <option value="candidate">candidate</option>
+              <option value="filed">filed</option>
+              <option value="fixed-upstream">fixed-upstream</option>
+              <option value="not-worth-reporting">not-worth-reporting</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="bucket-slug">Entry Slug</label>
+            <input
+              id="bucket-slug"
+              name="entry"
+              type="text"
+              required
+              maxlength="128"
+              placeholder="lab-harnesses"
+            />
+          </div>
+          <div class="field">
+            <label for="bucket-label">Label</label>
+            <input
+              id="bucket-label"
+              name="label"
+              type="text"
+              required
+              maxlength="200"
+              placeholder="Short ledger title"
+            />
+          </div>
+        </div>
+        <div class="field">
+          <label for="bucket-summary">Summary</label>
+          <textarea
+            id="bucket-summary"
+            name="summary"
+            rows="2"
+            required
+            maxlength="1000"
+            placeholder="One-line finding for this bucket"
+          ></textarea>
+        </div>
+        <div class="field">
+          <label for="bucket-link">Reference Link (optional)</label>
+          <input
+            id="bucket-link"
+            name="link"
+            type="url"
+            maxlength="500"
+            placeholder="https://…"
+          />
+        </div>
+        <div class="form-footer">
+          <span id="bucket-error" class="form-error" role="alert"></span>
+          <button id="bucket-save-btn" type="submit" class="btn btn-primary">
+            Bulk-Record Bucket
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section
+      id="ledger-panel"
+      class="drawer-panel"
+      hidden
+      aria-label="Triage Ledger"
+    >
+      <div class="drawer-header">
+        <h2>Triage Ledger</h2>
+        <div>
+          <span id="ledger-meta" class="meta-text"></span>
+          <button id="ledger-sync-btn" type="button" class="btn btn-primary">
+            Regenerate Ledger
+          </button>
+        </div>
+      </div>
+      <pre id="ledger-content" class="code-block"></pre>
+    </section>
+
+    <div id="working-line" role="status"></div>
+    <div id="status-toast" class="toast top-toast" hidden role="status"></div>
+
+    <section id="crashkeep-banner" class="banner" hidden aria-live="polite">
+      <div id="reinstall-list" class="banner-list"></div>
+    </section>
+
+    <main class="split-layout">
+      <aside class="sidebar" aria-label="Waiting crash signatures">
+        <div class="sidebar-header">
+          <div class="sidebar-title-row">
+            <h2>Waiting</h2>
+            <span id="waiting-count" class="count-pill">0</span>
+          </div>
+          <label class="sr-only" for="filter-input"
+            >Filter waiting signatures</label
+          >
+          <input
+            id="filter-input"
+            type="search"
+            class="search-input"
+            placeholder="Filter by process, severity, party, error…"
+            autocomplete="off"
+          />
+        </div>
+        <ul
+          id="waiting-list"
+          class="sig-list"
+          aria-label="Waiting signatures"
+        ></ul>
+      </aside>
+
+      <section class="detail-pane">
+        <div id="empty-state" class="empty-state">
+          <h2 id="empty-title">Loading crash triage…</h2>
+          <p id="empty-message"></p>
+        </div>
+
+        <div id="detail-content" class="detail-content" hidden>
+          <div class="detail-header">
+            <div>
+              <div class="detail-title-row">
+                <h2 id="detail-process">Selected crash</h2>
+                <span id="detail-size" class="badge" hidden></span>
+                <span id="detail-party" class="badge" hidden></span>
+                <span id="detail-grew" class="badge badge-grew" hidden
+                  >grew</span
+                >
+              </div>
+              <p class="detail-subtitle">
+                <code id="detail-sig"></code>
+                <span aria-hidden="true">·</span>
+                <span id="detail-reports"></span>
+                <span aria-hidden="true">·</span>
+                <span id="detail-error"></span>
+              </p>
+            </div>
+            <div class="detail-actions">
+              <button
+                id="capture-btn"
+                type="button"
+                class="btn btn-secondary"
+                disabled
+              >
+                Capture Evidence
+              </button>
+              <button
+                id="scrub-btn"
+                type="button"
+                class="btn btn-secondary"
+                disabled
+              >
+                Scrub &amp; Copy Excerpt
+              </button>
+            </div>
+          </div>
+
+          <section id="sourcewarden-panel" class="card" hidden>
+            <div class="card-header">
+              <h3>Matching Sourcewarden Leads</h3>
+              <span class="meta-text">Top-frame symbol match</span>
+            </div>
+            <ul id="sourcewarden-leads-list" class="sw-lead-list"></ul>
+          </section>
+
+          <section id="excerpt-panel" class="card" hidden>
+            <div class="card-header">
+              <h3>Scrubbed Excerpt</h3>
+              <button id="copy-excerpt-btn" type="button" class="btn btn-small">
+                Copy Again
+              </button>
+            </div>
+            <pre id="excerpt-text" class="code-block"></pre>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>Sample Report &amp; Stack</h3>
+              <span id="sample-meta" class="meta-text"></span>
+            </div>
+            <dl id="sample-fields" class="meta-grid"></dl>
+            <pre id="sample-stack" class="code-block"></pre>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>Record Verdict</h3>
+            </div>
+            <form id="record-form" class="record-form" novalidate>
+              <div class="form-row">
+                <div class="field">
+                  <label for="verdict-select">Verdict</label>
+                  <select id="verdict-select" name="verdict" required>
+                    <option value="open-lead">open-lead</option>
+                    <option value="candidate">candidate</option>
+                    <option value="filed">filed</option>
+                    <option value="fixed-upstream">fixed-upstream</option>
+                    <option value="ours">ours</option>
+                    <option value="not-worth-reporting">
+                      not-worth-reporting
+                    </option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="slug-input">Entry Slug</label>
+                  <input
+                    id="slug-input"
+                    name="entry"
+                    type="text"
+                    required
+                    maxlength="128"
+                  />
+                </div>
+              </div>
+              <div class="field">
+                <label for="label-input">Label</label>
+                <input
+                  id="label-input"
+                  name="label"
+                  type="text"
+                  required
+                  maxlength="200"
+                  placeholder="Short ledger title"
+                />
+              </div>
+              <div class="field">
+                <label for="summary-input">Summary</label>
+                <textarea
+                  id="summary-input"
+                  name="summary"
+                  rows="3"
+                  required
+                  maxlength="1000"
+                  placeholder="One-line finding or investigation note"
+                ></textarea>
+              </div>
+              <div class="field">
+                <label for="link-input">Reference Link (optional)</label>
+                <input
+                  id="link-input"
+                  name="link"
+                  type="url"
+                  maxlength="500"
+                  placeholder="https://…"
+                />
+              </div>
+              <div class="form-footer">
+                <span id="form-error" class="form-error" role="alert"></span>
+                <button id="save-btn" type="submit" class="btn btn-primary">
+                  Save Verdict
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

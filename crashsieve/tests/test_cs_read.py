@@ -23,7 +23,8 @@ import cs_libs
 
 cs_libs.install(Path(cs_libs.__file__))
 
-import cs_read  # noqa: E402 - needs the library path installed above
+import atomic_write  # noqa: E402 - needs the library path installed above
+import cs_read  # noqa: E402 - as above
 import cs_row  # noqa: E402 - as above
 import cs_sweep  # noqa: E402 - as above
 from _cs_dump_fixtures import dump_bytes  # noqa: E402 - as above
@@ -148,6 +149,52 @@ class ReadHeadTests(_FolderCase):
         path = write_report(self.root, "a.txt", b"x" * 10)
         self.assertEqual(cs_read.read_head(path, 4), b"xxxx")
         self.assertEqual(cs_read.read_head(path, 40), b"x" * 10)
+
+    def test_a_file_swapped_before_the_open_is_refused(self) -> None:
+        path = write_report(self.root, "a.txt", b"checked")
+        other = write_report(self.root, "b.txt", b"planted")
+        real = os.open
+
+        def swap(name: Path, flags: int) -> int:
+            os.replace(other, path)
+            return real(name, flags)
+
+        with (
+            mock.patch.object(cs_read.os, "open", swap),
+            self.assertRaisesRegex(OSError, "replaced"),
+        ):
+            cs_read.read_head(path, 4)
+
+    def test_a_link_is_refused_where_the_open_would_follow_it(self) -> None:
+        path = write_report(self.root, "a.txt", b"abcd")
+        with (
+            mock.patch.object(cs_read, "_NOFOLLOW", 0),
+            mock.patch.object(atomic_write, "is_link_like", return_value=True),
+            self.assertRaisesRegex(OSError, "link"),
+        ):
+            cs_read.read_head(path, 4)
+
+    def test_a_volume_without_file_numbers_is_refused_the_same_way(self) -> None:
+        path = write_report(self.root, "a.txt", b"abcd")
+        nameless = os.stat_result((stat.S_IFREG | 0o600, 0, 0, 1, 0, 0, 4, 0, 0, 0))
+        with (
+            mock.patch.object(cs_read, "_NOFOLLOW", 0),
+            mock.patch.object(atomic_write, "is_link_like", return_value=False),
+            mock.patch.object(Path, "lstat", return_value=nameless),
+            mock.patch.object(cs_read.os, "fstat", return_value=nameless),
+            self.assertRaisesRegex(OSError, "cannot be checked"),
+        ):
+            cs_read.read_head(path, 4)
+
+    def test_a_real_link_is_refused_on_every_host(self) -> None:
+        target = write_report(self.root, "a.txt", b"abcd")
+        link = self.root / "link.txt"
+        try:
+            link.symlink_to(target)
+        except OSError:
+            self.skipTest("this account may not create symbolic links")
+        with self.assertRaises(OSError):
+            cs_read.read_head(link, 4)
 
     def test_a_folder_is_no_head(self) -> None:
         self.assertIsNone(cs_read.read_head(self.root, 4))

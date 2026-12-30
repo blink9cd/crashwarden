@@ -21,8 +21,10 @@ import cs_group  # noqa: E402 - needs the library path installed above
 import cs_sweep  # noqa: E402 - as above
 from _cs_dump_fixtures import dump_bytes, header_only_dump  # noqa: E402 - as above
 from _cs_fixtures import BUILD_A, BUILD_B, report_bytes, write_report  # noqa: E402 - as above
+from cs_kernel_dump import WindowsKernelDumpRow  # noqa: E402 - as above
 from cs_minidump import SIMULATED, SIMULATED_CODE  # noqa: E402 - as above
-from cs_row import Unreadable  # noqa: E402 - as above
+from cs_panic import PANIC_EXCEPTION, PanicRow  # noqa: E402 - as above
+from cs_row import Row, Unreadable  # noqa: E402 - as above
 from cs_store import Entry, Store  # noqa: E402 - as above
 
 T0 = "2021-03-04 05:06:07.0000 +0000"
@@ -211,7 +213,7 @@ class RenderTableTest(unittest.TestCase):
 
     def test_a_new_signature_lists_each_of_its_reports(self) -> None:
         table = cs_sweep.render_table(self.result, Store(()))
-        self.assertIn(f"NEW    {self.first}  samplecrash", table)
+        self.assertIn(f"NEW    {self.first}  Medium unknown  samplecrash", table)
         self.assertIn("2 report(s)  top: libsample.dylib:sample_free", table)
         self.assertIn(f"    {T0}  {self.root / 'a.ips'}", table)
         self.assertIn(f"    {T1}  {self.root / 'b.ips'}", table)
@@ -303,10 +305,14 @@ class RenderJsonTest(unittest.TestCase):
     def test_rows_carry_every_field(self) -> None:
         rows = self.load(Store(()))["rows"]
         self.assertEqual(len(rows), 2)
+        # Rows are sorted newest-first, so T1 (b.ips) precedes T0 (a.ips).
+        self.assertEqual(rows[0]["time"], T1)
         self.assertEqual(rows[0]["process"], "samplecrash")
         self.assertEqual(rows[0]["build"], BUILD_A)
+        self.assertEqual(rows[0]["frames"], ["libsample.dylib:sample_alloc"])
+        self.assertEqual(rows[1]["time"], T0)
         self.assertEqual(
-            rows[0]["frames"],
+            rows[1]["frames"],
             [
                 "libsample.dylib:sample_free",
                 "libsample.dylib:sample_unref",
@@ -408,6 +414,86 @@ class MinidumpSweepTest(unittest.TestCase):
         result = cs_sweep.sweep([root], since=None)
         self.assertEqual(result.simulated, ())
         self.assertNotIn("SIMULATED", cs_sweep.render_table(result, Store(())))
+
+
+class SourceLabelKernelTest(unittest.TestCase):
+    """source_label distinguishes kernel dumps and kernel panics from minidumps and .ips."""
+
+    def _plain_row(self, file: str) -> Row:
+        return Row(
+            file=file,
+            time=T0,
+            process="kernel",
+            path="",
+            parent="",
+            responsible="",
+            exception="TEST",
+            signal="",
+            subtype="",
+            termination="",
+            abort=(),
+            thread="",
+            frames=(),
+            build="",
+            os_version="",
+            symbols=(),
+        )
+
+    def test_windows_kernel_dump_row_is_labeled_kernel_dump(self) -> None:
+        row = WindowsKernelDumpRow(
+            file="010126-1234-01.dmp",
+            time=T0,
+            process="kernel",
+            path="",
+            parent="",
+            responsible="",
+            exception="TEST",
+            signal="",
+            subtype="",
+            termination="",
+            abort=(),
+            thread="",
+            frames=(),
+            build="",
+            os_version="",
+            symbols=(),
+            bugcheck_code=0x50,
+            dump_type=1,
+        )
+        self.assertEqual(cs_sweep.source_label(row), "Kernel dump")
+
+    def test_panic_row_is_labeled_kernel_panic_for_ips_and_panic_files(self) -> None:
+        for name in ("panic-full-2026-01-01-000000.ips", "Kernel_2026-01-01.panic"):
+            with self.subTest(name=name):
+                row = PanicRow(
+                    file=name,
+                    time=T0,
+                    process="kernel",
+                    path="",
+                    parent="",
+                    responsible="",
+                    exception=PANIC_EXCEPTION,
+                    signal="",
+                    subtype="",
+                    termination="",
+                    abort=(),
+                    thread="",
+                    frames=(),
+                    build="",
+                    os_version="",
+                    symbols=(),
+                )
+                self.assertEqual(cs_sweep.source_label(row), "Kernel panic")
+
+    def test_plain_row_falls_back_to_crash_report_or_minidump(self) -> None:
+        self.assertEqual(
+            cs_sweep.source_label(self._plain_row("a.ips")),
+            "Crash report",
+        )
+        self.assertEqual(
+            cs_sweep.source_label(self._plain_row("a.dmp")),
+            "Minidump",
+        )
 
 
 if __name__ == "__main__":

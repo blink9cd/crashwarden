@@ -12,6 +12,15 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import cs_libs
+
+cs_libs.install(Path(__file__).resolve())
+
+import atomic_write  # noqa: E402 - found only once cs_libs.install above has run
+
+#: Far above any known-signature store; a larger file is refused before decoding.
+MAX_STORE_BYTES = 4 * 1024 * 1024
+
 VERDICTS = (
     "candidate",
     "filed",
@@ -237,12 +246,31 @@ def load_store(path: Path) -> Store:
     :raises StoreError: the file cannot be read or decoded, or its text is invalid.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = atomic_write.read_bytes_nofollow(
+            path, max_bytes=MAX_STORE_BYTES
+        ).data.decode("utf-8")
     except FileNotFoundError:
         return Store(())
     except (OSError, UnicodeDecodeError) as exc:
         raise StoreError(f"cannot read {path}: {exc}") from exc
     return parse_store(text)
+
+
+def _with_new(store: Store, new: Entry) -> list[Entry]:
+    """The store's entries with `new` at the end, refusing a slug it already holds."""
+    if any(entry.slug == new.slug for entry in store.entries):
+        raise StoreError(f"an entry named {new.slug!r} already exists")
+    return [*store.entries, new]
+
+
+def add(store: Store, new: Entry) -> Store:
+    """Return the store with `new` added as it is, its signatures none or its own.
+
+    Rendered and parsed back as `record` does, so what it returns is what the file can hold.
+
+    :raises StoreError: the slug exists, or the file could not hold the result.
+    """
+    return parse_store(render_store(Store(tuple(_with_new(store, new)))))
 
 
 def record(
@@ -260,9 +288,7 @@ def record(
     if new is not None:
         if new.slug != slug:
             raise StoreError(f"the new entry {new.slug!r} is not the entry {slug!r}")
-        if any(e.slug == new.slug for e in entries):
-            raise StoreError(f"an entry named {new.slug!r} already exists")
-        entries.append(new)
+        entries = _with_new(store, new)
     owner = store.lookup(signature)
     if owner is not None and owner.slug != slug:
         raise StoreError(f"signature {signature} is already in {owner.slug!r}")

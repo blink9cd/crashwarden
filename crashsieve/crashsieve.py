@@ -18,10 +18,9 @@ through `cs_libs`, so it runs from any working directory with no install step.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
-from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, timedelta
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -29,24 +28,30 @@ sys.path.insert(0, str(_HERE / "src"))
 import cs_libs  # noqa: E402 - follows the sys.path bootstrap above
 
 cs_libs.install(_HERE / "src" / "cs_libs.py")
-import cs_agent  # noqa: E402 - follows the library bootstrap above
+import atomic_write  # noqa: E402 - follows the library bootstrap above
 import cs_agent_modes  # noqa: E402 - as above
 import cs_alert_modes  # noqa: E402 - as above
 import cs_bucketing  # noqa: E402 - as above
 import cs_buckets  # noqa: E402 - as above
 import cs_capture  # noqa: E402 - as above
+import cs_cli_plugins  # noqa: E402 - as above
 import cs_config  # noqa: E402 - as above
+import cs_edit  # noqa: E402 - as above
 import cs_leads  # noqa: E402 - as above
 import cs_ledger  # noqa: E402 - as above
-import cs_notify  # noqa: E402 - as above
 import cs_page_modes  # noqa: E402 - as above
+import cs_plugins  # noqa: E402 - as above
+import cs_real_host  # noqa: E402 - as above
 import cs_record_modes  # noqa: E402 - as above
+import cs_setup_modes  # noqa: E402 - as above
 import cs_store  # noqa: E402 - as above
 import cs_sweep  # noqa: E402 - as above
 import cw_launcher  # noqa: E402 - as above
+import cw_windows  # noqa: E402 - as above
 import help_formatter  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 import stdio_utf8  # noqa: E402 - as above
+from agent_scheduler import SchedulerError  # noqa: E402 - as above
 from cs_alert_modes import say  # noqa: E402 - as above
 from cs_host import Host, UsageError  # noqa: E402 - as above
 
@@ -56,12 +61,16 @@ MODES = (
     *cs_alert_modes.MODES,
     *cs_page_modes.MODES,
     *cs_agent_modes.MODES,
+    *cs_cli_plugins.MODES,
+    *cs_setup_modes.MODES,
+    *cs_edit.MODES,
 )
-FORMATS = ("table", "json")
+FORMATS = ("table", "text", "json")
 EXIT_OK = 0
 EXIT_CONFLICT = 1
 EXIT_USAGE = 2
 DEFAULT_WINDOW_MINUTES = 10
+_MAX_LEDGER_BYTES = 16 * 1024 * 1024
 EPILOG = (
     "Prerequisites: Python 3.12 or later; nothing to install. --mode sweep, capture, "
     "alert, session-check, and page read the reports under --path, or crashkeep's "
@@ -73,30 +82,22 @@ EPILOG = (
     "why), 2 on a usage or input error; session-check exits 0 once its options parse. "
     "--mode page writes the sweep page, one static HTML file, to --to or sweep.html in "
     "the state folder, mode 0600; either is refused inside a git work tree, and --to "
-    "also refuses a file that is not an earlier page. " + cs_agent_modes.EPILOG
+    "also refuses a file that is not an earlier page. "
+    + cs_agent_modes.EPILOG
+    + " "
+    + cs_cli_plugins.EPILOG
+    + " "
+    + cs_setup_modes.EPILOG
+    + " "
+    + cs_edit.EPILOG
 )
 
 
 def real_host() -> (
     Host
 ):  # pragma: no cover - the real process seam, replaced in every test
-    """The running process's host: environment, home, clock, streams, notifier, launchd."""
-    return Host(
-        env=os.environ,
-        home=Path.home(),
-        now=lambda: datetime.now().astimezone(),
-        out=sys.stdout,
-        err=sys.stderr,
-        notify=lambda title, text: cs_notify.notify(
-            title, text, run=cs_notify.real_run
-        ),
-        launchctl=launchd_agent.real_launchctl,
-        python=sys.executable,
-        script=Path(__file__).resolve(),
-        fstab=cs_agent.LIVE_FSTAB,
-        prefix=sys.prefix,
-        base_prefix=sys.base_prefix,
-    )
+    """The running process's host, naming this script as the one an agent runs."""
+    return cs_real_host.build(Path(__file__).resolve())
 
 
 def _iso_date(text: str) -> date:
@@ -126,7 +127,7 @@ def _add_input_options(parser: argparse.ArgumentParser) -> None:
         action="append",
         help="sweep, capture, alert, session-check, page: a report file or folder "
         "(repeatable); unset means crashkeep's archive. A folder is searched for .ips, "
-        ".hang, .dmp and .sanitizer files; a file named here is read whatever its name",
+        ".hang, .panic, .dmp and .sanitizer files; a file named here is read whatever its name",
     )
     parser.add_argument(
         "--since",
@@ -182,7 +183,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--format",
         choices=FORMATS,
         default="table",
-        help="sweep and status: the output's form",
+        help="sweep, status, plugins, init, doctor, show-config, and set-config: "
+        "the output's form",
     )
     parser.add_argument(
         "--config",
@@ -192,14 +194,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--store",
-        type=Path,
-        help="sweep, record, ledger, alert, session-check, page, install: the store "
-        "file; overrides the config's store",
+        type=cs_edit.optional_path_arg,
+        help="sweep, record, ledger, alert, session-check, page, install, set-config: "
+        "the store file; overrides the config's store (empty string removes it in set-config)",
     )
     parser.add_argument(
         "--ledger",
-        type=Path,
-        help="ledger: the ledger file; overrides the config's ledger",
+        type=cs_edit.optional_path_arg,
+        help="ledger, set-config: the ledger file; overrides the config's ledger "
+        "(empty string removes it in set-config)",
     )
     _add_record_options(parser)
     parser.add_argument(
@@ -211,6 +214,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cs_alert_modes.add_options(parser)
     cs_record_modes.add_options(parser)
+    cs_cli_plugins.add_options(parser)
+    cs_setup_modes.add_options(parser)
+    cs_edit.add_options(parser)
     return parser
 
 
@@ -221,7 +227,7 @@ def _inputs(args: argparse.Namespace, host: Host) -> list[Path]:
     """
     if args.path:
         return list(args.path)
-    archive = cs_config.crashkeep_archive(host.env, host.home)
+    archive = cs_config.crashkeep_archive(host.env, host.home, host.platform)
     if archive is None:
         raise UsageError("no reports to read: give --path, or install crashkeep")
     return [archive]
@@ -231,6 +237,7 @@ def _run_sweep(
     args: argparse.Namespace,
     host: Host,
     rules: cs_buckets.Rules = cs_sweep.NO_RULES,
+    parsers: Sequence[cs_plugins.ReportParserPlugin] = (),
 ) -> cs_sweep.Sweep:
     """Sweep the chosen inputs with the chosen `--since`, window and bucket rules."""
     return cs_sweep.sweep(
@@ -238,6 +245,7 @@ def _run_sweep(
         since=args.since,
         window=timedelta(minutes=args.window_minutes),
         rules=rules,
+        parsers=parsers,
     )
 
 
@@ -293,7 +301,7 @@ def _do_sweep(
     if args.signature is not None and args.burst is not None:
         raise UsageError("sweep takes at most one of --signature and --burst")
     rules = cs_bucketing.rules_for(config)
-    result = _run_sweep(args, host, rules)
+    result = _run_sweep(args, host, rules, parsers=cs_cli_plugins.custom_parsers(args))
     if args.bucket is not None:
         result = cs_sweep.only_bucket(result, args.bucket, rules)
     store = _store(args.store or config.store)
@@ -308,12 +316,15 @@ def _do_sweep(
 def _read_ledger(path: Path) -> str:
     """The ledger's text, line endings kept, so a CRLF ledger stays CRLF.
 
-    :raises cs_ledger.LedgerError: the file is not UTF-8.
+    :raises cs_ledger.LedgerError: unreadable, symlink, oversized, or not UTF-8.
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        raw = atomic_write.read_bytes_nofollow(path, max_bytes=_MAX_LEDGER_BYTES).data
+        return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise cs_ledger.LedgerError(f"{path} is not UTF-8 text: {exc}") from exc
+    except OSError as exc:
+        raise cs_ledger.LedgerError(f"cannot read {path}: {exc}") from exc
 
 
 def _do_ledger(
@@ -324,6 +335,7 @@ def _do_ledger(
     ledger_path = args.ledger or config.ledger
     if store_path is None or ledger_path is None:
         raise UsageError("ledger needs --store and --ledger, or both in the config")
+    cs_record_modes.refuse_symlinks(ledger_path)
     store = cs_store.load_store(store_path)
     text = cs_ledger.replace_block(
         _read_ledger(ledger_path), cs_ledger.render_block(store)
@@ -390,11 +402,14 @@ _HANDLERS: Mapping[str, _Handler] = {
 _ERRORS = (
     UsageError,
     cs_config.ConfigError,
+    cs_edit.EditError,
     cs_store.StoreError,
     cs_buckets.BucketsError,
     cs_ledger.LedgerError,
     cs_capture.CaptureError,
+    cs_plugins.PluginError,
     launchd_agent.LaunchdError,
+    SchedulerError,
     OSError,
 )
 
@@ -441,11 +456,20 @@ def main(argv: list[str] | None = None, host: Host | None = None) -> int:
     """
     host = host or real_host()
     stdio_utf8.force_utf8_streams(host.out, host.err)
+    cw_windows.keep_log_escaping(host.out, host.err)
     args = build_parser().parse_args(argv)
     try:
         # Before session-check too: a JSON form asked of a mode without one is a usage
         # error, exit 2, like an option argparse refuses.
         cs_agent_modes.check_format(args)
+        cs_setup_modes.check_options(args)
+        cs_edit.check_options(args)
+        if args.mode in cs_edit.MODES:
+            # Before the config load: show-config handles absent config, set-config edits it.
+            return cs_edit.HANDLERS[args.mode](args, host)
+        if args.mode in cs_setup_modes.MODES:
+            # Before the config load: init creates the config, doctor inspects it safely.
+            return cs_setup_modes.HANDLERS[args.mode](args, host)
         if args.mode == cs_alert_modes.SESSION_CHECK:
             # Before the config load: session-check reports every failure as its one
             # line and exits 0, where any other mode exits 2.
@@ -453,6 +477,9 @@ def main(argv: list[str] | None = None, host: Host | None = None) -> int:
         if args.mode in cs_agent_modes.SWITCH_MODES:
             # Before the config load too: a broken config must not block a switch.
             return cs_agent_modes.switch(args, host)
+        if args.mode == cs_cli_plugins.PLUGINS:
+            # Before the config load: listing plugins needs no config file.
+            return cs_cli_plugins.run_plugins(args, host)
         return _HANDLERS[args.mode](args, _load_config(args, host), host)
     except _ReportedConfigError as reported:
         return reported.code

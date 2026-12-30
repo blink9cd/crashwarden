@@ -7,8 +7,9 @@ mounted), capture refuses rather than writing somewhere else. A source is refuse
 conflict, when its name holds a control character (a line break in it would forge a
 SHA256SUMS line), when it is a link or not a regular file, or when it is larger than the
 parser's report bound. A minidump is refused outright, before anything is written: it holds
-the crashed process's memory, which no scrubber here can clean. So is a sanitizer report: it
-holds source paths, often under the home folder, and whatever the program printed.
+the crashed process's memory, which no scrubber here can clean. So is an Apple kernel panic
+report: it holds kernel memory and addresses that `ips_scrub` cannot scrub. So is a sanitizer
+report: it holds source paths, often under the home folder, and whatever the program printed.
 
 The shared `atomic_write`, `stdio_utf8` and `ips_parse` libraries must already be
 importable: the caller installs them through `cs_libs.install` first.
@@ -17,8 +18,8 @@ importable: the caller installs them through `cs_libs.install` first.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
-import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,8 @@ from pathlib import Path
 import atomic_write
 import ips_parse
 import stdio_utf8
+from cs_panic import is_panic_header
+from cs_read import read_head
 from cs_sanitizer import is_sanitizer_file
 from cs_store import is_slug
 
@@ -45,6 +48,13 @@ MINIDUMP_REFUSED = (
     "and ips_scrub cannot scrub it"
 )
 _DUMP_SUFFIX = ".dmp"
+#: Why a capture holding a kernel panic stops before it writes anything.
+PANIC_REFUSED = (
+    "a kernel panic is not captured: it holds kernel memory and addresses, "
+    "and ips_scrub cannot scrub it"
+)
+_PANIC_SUFFIX = ".panic"
+_PANIC_HEADER_BYTES = 64 * 1024
 #: Why a capture holding a sanitizer report stops before it writes anything.
 SANITIZER_REFUSED = (
     "a sanitizer report is not captured: it holds home-folder paths, "
@@ -104,11 +114,6 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _is_regular(path: Path) -> bool:
-    """True when `path` itself, not followed, is a regular file."""
-    return stat.S_ISREG(path.lstat().st_mode)
-
-
 def sums_line(digest: str, name: str) -> str | None:
     r"""One SHA256SUMS line for `name`, as GNU `sha256sum` writes it; None if none can be.
 
@@ -134,9 +139,15 @@ def _write_sums(dest: Path) -> list[tuple[str, str]]:
     lines: list[str] = []
     left_out: list[tuple[str, str]] = []
     for path in sorted(dest.iterdir()):
-        if path.name == SUMS_NAME or not _is_regular(path):
+        if path.name == SUMS_NAME:
             continue
-        line = sums_line(_digest(path.read_bytes()), path.name)
+        try:
+            data = atomic_write.read_bytes_nofollow(
+                path, max_bytes=MAX_REPORT_BYTES
+            ).data
+        except OSError:
+            continue
+        line = sums_line(_digest(data), path.name)
         if line is None:
             left_out.append((path.name, UNSUMMABLE_NAME))
         else:
@@ -157,6 +168,40 @@ def _refuse_dumps(files: Sequence[Path]) -> None:
     """
     if any(source.suffix.lower() == _DUMP_SUFFIX for source in files):
         raise CaptureError(MINIDUMP_REFUSED)
+
+
+def _is_panic_source(source: Path) -> bool:
+    """True when `source` is a `.panic` file or has a `bug_type: "210"` JSON header."""
+    if source.suffix.lower() == _PANIC_SUFFIX:
+        return True
+    try:
+        head = read_head(source, _PANIC_HEADER_BYTES)
+    except OSError:
+        return False
+    if head is None:
+        return False
+    first_line, sep, _ = head.partition(b"\n")
+    if not sep and len(head) >= _PANIC_HEADER_BYTES:
+        # First line exceeds our sniff bound: fail closed if it looks like a 210 header.
+        return (
+            first_line.lstrip().startswith(b"{")
+            and b'"bug_type"' in first_line
+            and b"210" in first_line
+        )
+    try:
+        parsed = json.loads(first_line.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    return isinstance(parsed, dict) and is_panic_header(parsed)
+
+
+def _refuse_panics(files: Sequence[Path]) -> None:
+    """Refuse the whole capture when any source is an Apple kernel panic report.
+
+    :raises CaptureError: with `PANIC_REFUSED`.
+    """
+    if any(_is_panic_source(source) for source in files):
+        raise CaptureError(PANIC_REFUSED)
 
 
 def _refuse_sanitizer_reports(files: Sequence[Path]) -> None:
@@ -190,12 +235,14 @@ def _matches(target: Path, data: bytes) -> bool | None:
         for a regular file holding exactly `data`, False for anything else.
     """
     try:
-        info = target.lstat()
+        existing = atomic_write.read_bytes_nofollow(
+            target, max_bytes=MAX_REPORT_BYTES
+        ).data
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode):
+    except atomic_write.ReadRefused:
         return False
-    return _digest(target.read_bytes()) == _digest(data)
+    return _digest(existing) == _digest(data)
 
 
 def _still_absent(target: Path) -> atomic_write.BeforeRename:
@@ -212,8 +259,8 @@ def has_unsafe_name(name: str) -> bool:
     return stdio_utf8.spell_unsafe(stdio_utf8.printable(name)) != name
 
 
-def _read_source(source: Path) -> bytes | str:
-    """The bytes of `source`, or the reason it is refused.
+def _read_source(source: Path) -> atomic_write.NofollowRead | str:
+    """The bytes and stat of `source`, or the reason it is refused.
 
     Read without following a link and at most `MAX_REPORT_BYTES`, so a link, a pipe or an
     endless file put among the reports is refused rather than followed or read for ever.
@@ -223,22 +270,22 @@ def _read_source(source: Path) -> bytes | str:
     if has_unsafe_name(source.name):
         return UNSAFE_NAME
     try:
-        return atomic_write.read_bytes_nofollow(source, max_bytes=MAX_REPORT_BYTES).data
+        return atomic_write.read_bytes_nofollow(source, max_bytes=MAX_REPORT_BYTES)
     except atomic_write.ReadRefused as exc:
         return f"not copied: {exc}"
 
 
-def _copy_new(source: Path, data: bytes, target: Path) -> bool:
-    """Copy `data` to the absent `target` with `source`'s times; False if it appeared."""
+def _copy_new(read: atomic_write.NofollowRead, target: Path) -> bool:
+    """Copy `read.data` to the absent `target` with `read.status`'s times; False if it appeared."""
     # The re-check runs just before the rename, so only the rename itself is unguarded:
     # capture assumes it is the only writer into an evidence folder.
     if not atomic_write.replace_bytes(
-        target, data, mode=COPY_MODE, before_rename=_still_absent(target)
+        target, read.data, mode=COPY_MODE, before_rename=_still_absent(target)
     ):
         return False
-    # Keep the source's times: a report's modification time is part of its evidence.
-    info = source.stat()
-    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    # Keep the source's times from the open descriptor: a report's modification time is
+    # part of its evidence, and reusing fstat avoids a post-read stat on the source path.
+    os.utime(target, ns=(read.status.st_atime_ns, read.status.st_mtime_ns))
     return True
 
 
@@ -250,10 +297,11 @@ def capture(files: Sequence[Path], dest: Path) -> CaptureResult:
     `_read_source` refuses is not copied, and is listed in `refused` with its reason; so is
     a file in the folder whose name no SHA256SUMS line can hold.
 
-    :raises CaptureError: a source is a minidump or a sanitizer report, or `dest` or its SHA256SUMS is a
-        symbolic link; either way before anything is written.
+    :raises CaptureError: a source is a minidump, a kernel panic, or a sanitizer report, or
+        `dest` or its SHA256SUMS is a symbolic link; either way before anything is written.
     """
     _refuse_dumps(files)
+    _refuse_panics(files)
     _refuse_sanitizer_reports(files)
     _refuse_links(dest)
     dest.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
@@ -265,16 +313,14 @@ def capture(files: Sequence[Path], dest: Path) -> CaptureResult:
         if source.name == SUMS_NAME:
             conflicts.append(source.name)
             continue
-        data = _read_source(source)
-        if isinstance(data, str):
-            refused.append((source.name, data))
+        read = _read_source(source)
+        if isinstance(read, str):
+            refused.append((source.name, read))
             continue
         target = dest / source.name
-        same = _matches(target, data)
+        same = _matches(target, read.data)
         if same is None:
-            (copied if _copy_new(source, data, target) else conflicts).append(
-                source.name
-            )
+            (copied if _copy_new(read, target) else conflicts).append(source.name)
         else:
             (present if same else conflicts).append(source.name)
     refused += _write_sums(dest)

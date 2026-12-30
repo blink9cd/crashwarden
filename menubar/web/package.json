@@ -1,0 +1,16 @@
+{
+  "name": "crashwarden-triage-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Crashwarden interactive triage window UI served under page-app://app/.",
+  "scripts": {
+    "test": "node --experimental-test-coverage --test-coverage-include=\"clipboard.js\" --test-coverage-include=\"triage_state.js\" --test-coverage-include=\"devices_state.js\" --test-coverage-include=\"devices_panel.js\" --test-coverage-include=\"devices_rows.js\" --test-coverage-include=\"setup_state.js\" --test-coverage-include=\"setup_panel.js\" --test-coverage-include=\"slow_calls.js\" --test-coverage-include-all --test-coverage-branches=100 --test-coverage-lines=100 --test-coverage-functions=100 --test \"app.test.js\" \"clipboard.test.js\" \"devices.test.js\" \"devices_messages.test.js\" \"devices_panel.test.js\" \"setup_panel.test.js\" \"setup_state.test.js\" \"slow_calls.test.js\""
+  },
+  "devDependencies": {
+    "eslint": "10.15.0",
+    "html-validate": "11.10.0",
+    "prettier": "3.9.6",
+    "stylelint": "17.14.1"
+  }
+}

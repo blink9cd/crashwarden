@@ -4,11 +4,12 @@
 agent the user switched off is the kit's `mk_status.off_report`, verdict "off", exit 0,
 ahead of every other check, so a switched-off app is never "not loaded" or "not
 installed"; a switch that cannot be read needs attention and the other checks still
-run), the agent's plist (absent is "not installed", which cannot be judged, exit 2, and
+run, and one that was only slow to answer makes an absent agent's absence slow too), the agent's plist (absent is "not installed", which cannot be judged, exit 2, and
 nothing else is asked), the agent's state in launchd, the installed app and its strict
 signature, and `settings.json`. Each check adds rows and,
 when something is wrong, a reason: "needs attention" (exit 1) for something a person
-should act on, or "cannot judge" (exit 2, which outranks it) when a check got no answer.
+should act on, or "cannot judge" (exit 2, which outranks it) when a check got no answer. A check that only ran
+out of time is a cannot-judge reason marked so: exit 75 when nothing else is wrong.
 
 The switch, the agent (its state, its process and its launch constraint), and the app
 are menubar_kit's checks (`mk_status.check_switch`, `check_agent` and `check_app`), so
@@ -54,6 +55,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import atomic_write
+import app_location
 import mb_layout
 import mk_status
 
@@ -122,16 +124,14 @@ class _Unusable:
     problem: str
 
 
-def _read_settings(paths: Paths) -> bytes:
-    """The settings file's bytes, read without following a link, at most the cap.
+def read_owned_settings(settings_file: Path) -> bytes:
+    """Read `settings_file` without following links, enforcing owner and mode on POSIX.
 
     Refused with `mb_layout.SettingsError`, before any parse, as the app refuses it
     (`OwnedFile.refusal`): owned by another user, or writable by the group or others,
     since the file names what the app runs. Ownership is judged first.
     """
-    read = atomic_write.read_bytes_nofollow(
-        paths.settings_file, max_bytes=SETTINGS_MAX_BYTES
-    )
+    read = atomic_write.read_bytes_nofollow(settings_file, max_bytes=SETTINGS_MAX_BYTES)
     user = _user_id()
     if user is not None:  # pragma: only-on posix
         if read.status.st_uid != user:
@@ -139,6 +139,11 @@ def _read_settings(paths: Paths) -> bytes:
         if read.status.st_mode & GROUP_OR_OTHER_WRITE:
             raise mb_layout.SettingsError(WRITABLE_BY_OTHERS)
     return read.data
+
+
+def _read_settings(paths: Paths) -> bytes:
+    """The settings file's bytes for `paths`, via `read_owned_settings`."""
+    return read_owned_settings(paths.settings_file)
 
 
 def _user_id() -> int | None:
@@ -254,10 +259,19 @@ def gather_status(host: Host, layout: Layout) -> mk_status.StatusReport:
     if not paths.launch_agent_plist.exists():
         found.cannot("agent", "not installed", "not installed; run --mode install")
         return found.report()
-    found.extend(*mk_status.check_agent(host, layout.launchd_label))
+    found.extend(*mk_status.check_agent(host, layout.launchd_label, switch=reasons))
     # Read first, for the signer the app is verified against; their row comes last.
     settings = read_named(paths)
     pinned = None if isinstance(settings, _Unusable) else settings.requirement
+    legacy = (
+        (
+            paths.legacy_bundle,
+            layout.bundle_id,
+            app_location.agent_plists(paths.launch_agents_dir),
+        )
+        if paths.legacy_bundle != paths.app_bundle
+        else None
+    )
     found.extend(
         *mk_status.check_app(
             host,
@@ -265,6 +279,7 @@ def gather_status(host: Host, layout: Layout) -> mk_status.StatusReport:
             executable=layout.executable,
             requirement=pinned,
             unpinned=UNPINNED,
+            legacy=legacy,
         )
     )
     check_settings(found, settings)

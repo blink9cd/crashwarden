@@ -123,10 +123,10 @@ class InstallRecordInboxTest(unittest.TestCase):
     def test_record_for_names_what_install_baked_in(self) -> None:
         config = Config(Path("/a"), (Path("/s"),), 500, inbox=Path("/in"))
         record = ck_installed.record_for(config, ("A/Crashpad/completed",), ("x",))
-        self.assertEqual(record.sources, ("/s",))
+        self.assertEqual(record.sources, (str(Path("/s")),))
         self.assertEqual(record.daily_at, dict(DEFAULT_DAILY_AT))
         self.assertEqual(record.discovered, ("A/Crashpad/completed", "x"))
-        self.assertEqual(record.inbox, "/in")
+        self.assertEqual(record.inbox, str(Path("/in")))
         bare = ck_installed.record_for(Config(Path("/a"), (Path("/s"),), 500), (), ())
         self.assertIsNone(bare.inbox)
 
@@ -139,7 +139,12 @@ class InboxDriftTest(unittest.TestCase):
     def drift(self, inbox: Path | None, recorded: str | None) -> tuple[str, ...]:
         """Drift for a config with `inbox` against a record naming `recorded`."""
         config = Config(Path("/a"), (Path("/s"),), 500, inbox=inbox)
-        record = InstallRecord(("/s",), dict(DEFAULT_DAILY_AT), (), recorded)
+        record = InstallRecord(
+            (str(Path("/s")),),
+            dict(DEFAULT_DAILY_AT),
+            (),
+            None if recorded is None else str(Path(recorded)),
+        )
         return ck_agent.drift(config, self.PLIST, record=record)
 
     def test_an_added_removed_or_moved_inbox_is_drift(self) -> None:

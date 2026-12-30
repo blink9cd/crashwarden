@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 # Inkscape discovery (no literal drive path: the fallback derives from %ProgramFiles%).
@@ -32,6 +33,27 @@ _INKSCAPE_INSTALL_SUBDIR = ("Inkscape", "bin")
 _MACOS_INKSCAPE_APP = Path("/Applications/Inkscape.app/Contents/MacOS/inkscape")
 
 
+def _safe_path_env() -> str:
+    """Return ``PATH`` filtered to absolute entries so empty/relative ones cannot match CWD."""
+    raw = os.environ.get("PATH", "")
+    return os.pathsep.join(
+        entry for entry in raw.split(os.pathsep) if entry and os.path.isabs(entry)
+    )
+
+
+def _which_on_safe_path(name: str) -> str | None:
+    """Look up *name* on absolute ``PATH`` entries, rejecting implicit Windows CWD hits."""
+    safe_path = _safe_path_env()
+    if not safe_path:
+        return None
+    found = shutil.which(name, path=safe_path)
+    if found is None:
+        return None
+    if sys.platform == "win32" and os.path.dirname(found) in ("", os.curdir):
+        return None
+    return found
+
+
 def discover_inkscape(override: str | None) -> str:
     """Resolve the Inkscape command: override > $INKSCAPE > PATH > macOS .app > %ProgramFiles%.
 
@@ -41,19 +63,23 @@ def discover_inkscape(override: str | None) -> str:
     The macOS fallback is the standard ``/Applications/Inkscape.app`` bundle (its CLI is not on
     PATH); the Windows one derives from ``%ProgramFiles%``; neither is a machine-specific path.
     """
-    if override:
-        return override
-    env_value = os.environ.get(_INKSCAPE_ENV)
+    cleaned_override = override.strip() if override is not None else ""
+    if cleaned_override:
+        return cleaned_override
+    env_value = os.environ.get(_INKSCAPE_ENV, "").strip()
     if env_value:
         return env_value
-    on_path = shutil.which(_INKSCAPE_BIN)
+    on_path = _which_on_safe_path(_INKSCAPE_BIN)
     if on_path:
         return on_path
-    if _MACOS_INKSCAPE_APP.is_file():
+    if _MACOS_INKSCAPE_APP.is_file() and os.access(_MACOS_INKSCAPE_APP, os.X_OK):
         return str(_MACOS_INKSCAPE_APP)
-    program_files = os.environ.get(_PROGRAM_FILES_ENV)
-    if program_files:
-        candidate = Path(program_files, *_INKSCAPE_INSTALL_SUBDIR, _INKSCAPE_EXE)
-        if candidate.is_file():
-            return str(candidate)
+    if sys.platform == "win32":
+        program_files = os.environ.get(_PROGRAM_FILES_ENV, "").strip()
+        if program_files:
+            base = Path(program_files)
+            if base.is_absolute():
+                candidate = base.joinpath(*_INKSCAPE_INSTALL_SUBDIR, _INKSCAPE_EXE)
+                if candidate.is_file():
+                    return str(candidate)
     return _INKSCAPE_BIN

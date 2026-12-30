@@ -200,7 +200,9 @@ class SweepModeTest(CliCase):
             with self.assertRaises(SystemExit):
                 self.main("--help")
         help_text = " ".join(stdout.getvalue().split())
-        self.assertIn("session-check, page, install: the store file", help_text)
+        self.assertIn(
+            "session-check, page, install, set-config: the store file", help_text
+        )
         self.assertIn(
             "--mode sweep, capture, alert, session-check, and page read", help_text
         )

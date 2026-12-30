@@ -11,7 +11,8 @@ It creates the state folder privately first, so launchd can open the agent's log
 Before that it chooses the agent's form, through the signed launcher where this tree holds
 a healthy one, so a launcher present but not healthy refuses with nothing written.
 Install bakes in the config's `daily_at`.
-`status` exits 0 healthy, 1 attention, 2 cannot judge, as crashkeep's does; an agent the
+`status` exits 0 healthy, 1 attention, 2 cannot judge, and 75 when launchd was too slow to
+answer and nothing else is wrong, as crashkeep's does; an agent the
 user switched off is `off`, exit 0, before anything else is asked (but whether its plist is
 installed: without one it is not installed, whatever switch launchd kept), and an installed daily
 time the config no longer names needs attention. With `--format json` it prints that same
@@ -20,24 +21,33 @@ whose `exit_code` is always the process's exit. `enable` and `disable` flip laun
 switch for the installed agent and leave its plist in place, each refusing when no plist
 is installed; each prints its outcome as one stdout
 line, success or not, for a client that reads only stdout, and exits 0 done, 2 could not.
+
+On Windows the same five modes manage a Task Scheduler task instead (`cs_agent_windows`).
+Nothing watches a file there: crashkeep starts the task after a run that kept something,
+and it runs once at install and once a day by itself, so install asks for no run record.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
 
 import cs_agent
+import cs_agent_windows
 import cs_alert_gather
 import cs_alert_record
 import cs_alert_status
+import cs_awake
 import cs_config
 import cs_store
 import cw_launcher
 import cw_status
+import cw_windows
+from agent_scheduler import JobState, SchedulerError
 from cs_alert_modes import EXIT_OK, Handler, say, state_dir
-from cs_host import Host, UsageError
+from cs_host import WINDOWS, Host, UsageError
 from launchd_agent import Launchctl, LaunchdError
 
 INSTALL = "install"
@@ -48,18 +58,40 @@ DISABLE = "disable"
 MODES = (INSTALL, UNINSTALL, STATUS, ENABLE, DISABLE)
 #: A switch launchd did not confirm exits as every other refused mode does.
 EXIT_COULD_NOT = 2
-#: The `--format` value that asks for JSON, and the modes that can print it.
+#: The `--format` values and the modes that accept them.
 JSON = "json"
-JSON_MODES = ("sweep", STATUS)
+TEXT = "text"
+JSON_MODES = (
+    "sweep",
+    STATUS,
+    "plugins",
+    "init",
+    "doctor",
+    "show-config",
+    "set-config",
+)
+TEXT_MODES = ("plugins", "show-config", "set-config")
 #: The tool name a JSON status report carries.
 TOOL = "crashsieve"
+#: Install's refusals where crashkeep has no usable config: what the agent needs of it is not
+#: the same on Windows, where nothing watches a file.
+_NO_CRASHKEEP = "crashkeep is not set up here: install it first, since the agent watches its run record"
+_NO_CRASHKEEP_WINDOWS = (
+    "crashkeep is not set up here: run crashkeep.py --mode install first, since the alert "
+    "task reads the archive it keeps"
+)
 #: The sentence crashsieve's --help epilog gives the agent modes.
 EPILOG = (
     "--mode install --store <store> loads the alert agent; --mode status exits 0 "
-    "healthy or switched off, 1 attention, 2 not installed or never run. --mode enable "
+    "healthy or switched off, 1 attention, 2 not installed or never run, 75 launchd too "
+    "slow to answer and nothing else wrong. --mode enable "
     "and --mode disable switch the alert agent on and off, keeping its plist: exit 0 "
-    "done, 2 could not."
+    "done, 2 could not. On Windows the agent is a Task Scheduler task."
 )
+
+
+#: The label of a JSON row carrying a note, as devicepull's.
+NOTE_LABEL = "note"
 
 
 def _install_store(args: argparse.Namespace, config: cs_config.SieveConfig) -> Path:
@@ -79,9 +111,9 @@ def _install_store(args: argparse.Namespace, config: cs_config.SieveConfig) -> P
 
 
 def _xdg_home(env: Mapping[str, str], name: str) -> Path | None:
-    """The XDG home `name` names, or None when unset or empty, as cs_config reads it."""
+    """The XDG home `name` names when set and absolute, else None."""
     value = env.get(name)
-    return Path(value) if value else None
+    return Path(value) if value and Path(value).is_absolute() else None
 
 
 def _launcher_program(
@@ -103,16 +135,33 @@ def _launcher_program(
     return None if program is None else tuple(program)
 
 
+_CRASHKEEP_TASK_ABSENT = (
+    "crashkeep is configured but not installed, so nothing new is collected until "
+    "crashkeep.py --mode install is run"
+)
+
+
 def _do_install(
     args: argparse.Namespace, config: cs_config.SieveConfig, host: Host
 ) -> int:
-    """Load the alert agent, watching crashkeep's run record; it runs once at load."""
+    """Load the alert agent, watching crashkeep's run record; it runs once at load.
+
+    On Windows, install the daily task instead, which watches nothing, and start it once
+    (`cs_agent_windows.install`).
+    """
     store = _install_store(args, config)
-    if cs_config.crashkeep_archive(host.env, host.home) is None:
-        raise UsageError(
-            "crashkeep is not set up here: install it first, since the agent watches "
-            "its run record"
-        )
+    on_windows = host.platform == WINDOWS
+    if cs_config.crashkeep_archive(host.env, host.home, host.platform) is None:
+        raise UsageError(_NO_CRASHKEEP_WINDOWS if on_windows else _NO_CRASHKEEP)
+    if on_windows:
+        state = state_dir(args, host)
+        say(cs_agent_windows.install(host, store, state, config), host.out)
+        # Its config alone lets this install go on, so a missing task has to be said.
+        crashkeep = host.scheduler().read(cs_awake.CRASHKEEP_LABEL)
+        if crashkeep.state is JobState.ABSENT:
+            say(_CRASHKEEP_TASK_ABSENT, host.out)
+        say(cs_agent_windows.start_first_run(host, config), host.out)
+        return EXIT_OK
     watch = cs_config.crashkeep_last_run(host.env, host.home)
     if not watch.is_file():
         # The agent watches crashkeep's default state folder; a crashkeep installed with
@@ -155,18 +204,28 @@ def _do_uninstall(
     _args: argparse.Namespace, _config: cs_config.SieveConfig, host: Host
 ) -> int:
     """Remove the agent; keep the alert record."""
-    cs_agent.uninstall(host.home, host.launchctl())
+    if host.platform == WINDOWS:
+        host.scheduler().uninstall(cs_agent.LABEL)
+    else:
+        cs_agent.uninstall(host.home, host.launchctl())
     say("removed the alert agent; the alert record is kept", host.out)
     return EXIT_OK
 
 
 def check_format(args: argparse.Namespace) -> None:
-    """Refuse `--format json` for every mode but sweep and status, session-check included.
+    """Refuse `--format json` and `--format text` on modes that do not support them.
 
-    :raises UsageError: JSON asked of a mode that prints none.
+    :raises UsageError: a format asked of a mode that does not support it.
     """
     if args.format == JSON and args.mode not in JSON_MODES:
-        raise UsageError(f"--format json is for sweep and status, not {args.mode}")
+        raise UsageError(
+            "--format json is for sweep, status, plugins, init, doctor, show-config, "
+            f"and set-config, not {args.mode}"
+        )
+    if args.format == TEXT and args.mode not in TEXT_MODES:
+        raise UsageError(
+            f"--format text is for plugins, show-config, and set-config, not {args.mode}"
+        )
 
 
 def _judge(
@@ -174,12 +233,8 @@ def _judge(
 ) -> cs_alert_status.Verdict:
     """The agent's verdict, gathered as the sweep page's alert row gathers it."""
     state = state_dir(args, host)
-    return cs_alert_gather.agent_verdict(
-        ctl=host.launchctl(),
-        home=host.home,
-        config=config,
-        now=host.now,
-        read=lambda: cs_alert_record.read_alert_record(state),
+    return cs_alert_gather.host_verdict(
+        host, config, lambda: cs_alert_record.read_alert_record(state)
     )
 
 
@@ -187,13 +242,23 @@ def _report(verdict: cs_alert_status.Verdict) -> cw_status.StatusReport:
     """The verdict as the JSON status report: the off report when switched off."""
     if verdict.off:
         return cw_status.off_report(TOOL)
-    return cw_status.report_from_lines(TOOL, verdict.code, verdict.lines)
+    lines = (*verdict.lines, *verdict.unread)
+    report = cw_status.report_from_lines(TOOL, verdict.code, lines, late=verdict.late)
+    notes = tuple((NOTE_LABEL, note) for note in verdict.notes)
+    return dataclasses.replace(report, rows=report.rows + notes)
+
+
+def status_json(verdict: cs_alert_status.Verdict) -> str:
+    """The verdict as the one JSON object, each problem with its cause."""
+    return cw_status.marked_json(
+        _report(verdict), verdict.marks, partial=verdict.partial
+    )
 
 
 def _do_status(
     args: argparse.Namespace, config: cs_config.SieveConfig, host: Host
 ) -> int:
-    """Judge the alert agent: 0 healthy or off, 1 attention, 2 not installed or never run.
+    """Judge the alert agent: 0 healthy or off, 1 attention, 2 not installed, 75 slow.
 
     The text form prints each line of the verdict; `--format json` prints the one JSON
     object instead, whose exit code is the one returned here.
@@ -208,8 +273,8 @@ def _switched_off(host: Host) -> bool:
     fact it already holds, rather than a launchd failure in its place.
     """
     try:
-        return cs_alert_gather.switch_state(host.launchctl(), host.home)[0]
-    except LaunchdError:
+        return cs_alert_gather.switched_off(host)
+    except (LaunchdError, SchedulerError):
         return False
 
 
@@ -218,12 +283,29 @@ def _print_verdict(
 ) -> int:
     """Print `verdict` in the form `--format` asks for, and return its exit code."""
     if args.format == JSON:
-        report = _report(verdict)
-        host.out.write(cw_status.report_json(report) + "\n")
-        return report.exit_code
-    for line in verdict.lines:
+        host.out.write(status_json(verdict) + "\n")
+        return _report(verdict).exit_code
+    for line in cw_status.text_lines(
+        verdict.lines, unread=verdict.unread, late=verdict.late, notes=verdict.notes
+    ):
         say(line, host.out)
     return verdict.code
+
+
+def _flip(host: Host, enable: bool) -> None:
+    """Switch the installed agent on or off, confirmed by the system that runs it.
+
+    :raises LaunchdError: launchd refused, did not confirm, or is not on this host.
+    :raises SchedulerError: the same of Task Scheduler.
+    """
+    if host.platform == WINDOWS:
+        cw_windows.switch(host.scheduler(), cs_agent.LABEL, enable)
+        return
+    ctl = host.launchctl()
+    if enable:
+        cs_agent.switch_on(host.home, ctl)
+    else:
+        cs_agent.switch_off(host.home, ctl)
 
 
 def switch(args: argparse.Namespace, host: Host) -> int:
@@ -238,12 +320,8 @@ def switch(args: argparse.Namespace, host: Host) -> int:
     word = "on" if enable else "off"
     try:
         # Inside the try: a host with no launchd refuses here, and says so on stdout too.
-        ctl = host.launchctl()
-        if enable:
-            cs_agent.switch_on(host.home, ctl)
-        else:
-            cs_agent.switch_off(host.home, ctl)
-    except LaunchdError as exc:
+        _flip(host, enable)
+    except (LaunchdError, SchedulerError) as exc:
         say(f"could not switch {word}: {exc}", host.out)
         say(str(exc), host.err)
         return EXIT_COULD_NOT
@@ -269,11 +347,11 @@ def refused_config(
         return _print_verdict(args, cs_alert_status.OFF, host)
     if args.format != JSON:
         return None
-    report = cw_status.report_from_lines(
-        TOOL, cs_alert_status.EXIT_UNJUDGED, (f"the config cannot be used: {exc}",)
+    line = f"the config cannot be used: {exc}"
+    unjudged = cs_alert_status.Verdict(
+        cs_alert_status.EXIT_UNJUDGED, (line,), partial=True
     )
-    host.out.write(cw_status.report_json(report) + "\n")
-    return report.exit_code
+    return _print_verdict(args, unjudged, host)
 
 
 #: The modes `switch` runs, before any config is read.

@@ -247,7 +247,14 @@ class ParseTest(unittest.TestCase):
 
     def test_a_report_gives_its_tool_kind_and_frames(self) -> None:
         self.assertEqual(
-            _parsed(REPORT), Parsed("AddressSanitizer", REPORT_KIND, REPORT_FRAMES)
+            _parsed(REPORT),
+            Parsed(
+                "AddressSanitizer",
+                REPORT_KIND,
+                REPORT_FRAMES,
+                ("read_cell cell.c:4:2", "main main.c:9:5"),
+                "==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1",
+            ),
         )
 
     def test_the_kind_ends_at_a_space_only(self) -> None:
@@ -307,8 +314,42 @@ class ParseTest(unittest.TestCase):
     def test_a_report_without_frames_is_valid(self) -> None:
         report = "a.c:1: runtime error: x\nSUMMARY: UndefinedBehaviorSanitizer: ub\n"
         self.assertEqual(
-            _parsed(report), Parsed("UndefinedBehaviorSanitizer", "ub", ())
+            _parsed(report),
+            Parsed(
+                "UndefinedBehaviorSanitizer",
+                "ub",
+                (),
+                (),
+                "a.c:1: runtime error: x",
+            ),
         )
+
+    def test_display_frames_keep_basename_offset_and_stop_at_harness(self) -> None:
+        report = (
+            "src/foo.c:12:3: runtime error: bad\n"
+            "    #0 0x1 in __asan_report (/usr/lib/asan+0x1)\n"
+            "    #1 0x2 in f0 (/abs/build/fz_bin:arm64+0x10)\n"
+            "    #2 0x3 in f1 src/foo.c:12:3\n"
+            "    #3 0x4 in f2 /abs/src/bar.c:99:1\n"
+            "    #4 0x5 in (/abs/lib/libx.dylib+0x20)\n"
+            "    #5 0x6 in LLVMFuzzerTestOneInput (/abs/build/fz_bin:arm64+0x30)\n"
+            "    #6 0x7 in after_harness (/abs/build/fz_bin:arm64+0x40)\n"
+            "SUMMARY: UndefinedBehaviorSanitizer: ub src/foo.c:12:3\n"
+        )
+        parsed = _parsed(report)
+        assert isinstance(parsed, Parsed)
+        self.assertEqual(parsed.frames, ("f0", "f1", "f2"))
+        self.assertEqual(
+            parsed.display_frames,
+            (
+                "f0 (fz_bin:arm64+0x10)",
+                "f1 src/foo.c:12:3",
+                "f2 bar.c:99:1",
+                "libx.dylib+0x20",
+                "LLVMFuzzerTestOneInput (fz_bin:arm64+0x30)",
+            ),
+        )
+        self.assertEqual(parsed.headline, "src/foo.c:12:3: runtime error: bad")
 
 
 class RefusalTest(unittest.TestCase):

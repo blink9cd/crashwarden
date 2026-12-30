@@ -8,7 +8,7 @@ hand without touching the system's report folders or launchd.
 | --- | --- | --- |
 | `reports/samplecrash-2021-03-04-050607.ips` | a crash: `bug_type` `309` | kept |
 | `reports/SampleApp_2021-03-04-050607.hang` | a hang report | kept |
-| `reports/sample.dmp` | a minidump, kept by its name alone (the file is text: it is never read) | kept |
+| `reports/sample.dmp` | a minidump, checked only for Crashpad's `SimulateCrash` marker (the file is plain text, so it is kept) | kept |
 | `reports/JetsamEvent-2021-03-04-050607.ips` | a memory-pressure record: `bug_type` `298` | skipped |
 | `reports/ExcUserFault_samplecrash-2021-03-04-050607.ips` | a simulated fault: `isSimulated` | skipped |
 | `reports/samplecrash.cpu_resource.diag` | resource telemetry | skipped |
@@ -23,13 +23,15 @@ depends on its modification time, so a checked-out copy would give a different r
 one day to the next.
 
 `config.toml` names `reports` as the one source, `inbox` as the inbox, and `out/archive` as
-the archive, and turns `discover_crashpad` off so the run never looks in the real
-Application Support; relative paths in a config resolve against the config's own folder, so
-the run works from any directory. Run it from the `crashkeep` folder, the one holding
+the archive, and turns `discover_crashpad` off so the run looks for no Crashpad folder;
+relative paths in a config resolve against the config's own folder, so the run works from any
+directory. Every run also reads the folder added devices use, under the home folder, so the
+command names an empty home: without it, a Mac with devices added would copy their real
+reports into the sample's archive. Run it from the `crashkeep` folder, the one holding
 `crashkeep.py`, with Python 3.12 or later:
 
 ```bash
-python crashkeep.py --mode run --config samples/config.toml --state samples/out/state
+HOME="$PWD/samples/out/home" python crashkeep.py --mode run --config samples/config.toml --state samples/out/state
 ```
 
 Compare what it prints and writes with [expected.md](expected.md), then run the same

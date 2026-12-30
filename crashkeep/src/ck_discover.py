@@ -30,6 +30,9 @@ A folder discovery cannot list is recorded by its path alone (`Discovery.unliste
 status can name it; nothing inside it is read, and its contents are never recorded. A
 folder gone between being found and being listed is not recorded as unlisted.
 
+The walk itself (`walk`) takes its rules as an argument, since `ck_discover_windows` runs the
+same one over Windows' folders.
+
 A found folder whose name relative to Application Support holds a control character or DEL
 is dropped, not kept: the run record and the agent's plist both refuse such a name, so one
 folder any process could create as the user would otherwise make every record malformed.
@@ -40,6 +43,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,6 +53,8 @@ APP_SUPPORT = Path("Library", "Application Support")
 CRASHPAD = "crashpad"
 #: Crashpad's folders of finished dumps; `new` is left out on purpose (see above).
 REPORT_FOLDERS = ("completed", "pending")
+#: Crashpad's one folder of finished dumps on Windows.
+WINDOWS_REPORT_FOLDER = "reports"
 #: How deep under Application Support a Crashpad folder may sit: three levels covers
 #: `<vendor>/<app>/<version>/Crashpad`, the deepest layout seen in practice.
 MAX_DEPTH = 3
@@ -154,10 +160,27 @@ class Discovery:
     unlisted: tuple[Path, ...]
 
 
+@dataclass(frozen=True)
+class WalkRules:
+    """What one system's folders look like to `walk`. Each check takes a folder and the root."""
+
+    #: The folders of finished dumps directly inside a Crashpad folder.
+    report_folders: tuple[str, ...]
+    #: A private store to pass over, decided from names alone.
+    passed_over: Callable[[Path, Path], bool]
+    #: A browser's folder, which is never searched like an app's.
+    is_browser: Callable[[Path, Path], bool]
+    #: A browser folder's crash folders; one it could not list is added to the list given.
+    browser_folders: Callable[[Path, list[Path]], list[Path]]
+
+
 def _is_real_folder(path: Path) -> bool:
-    """Whether `path` is a folder itself, not a link to one; False when it cannot be read."""
+    """Whether `path` is a folder itself, not a link to one; False when it cannot be read.
+
+    A Windows junction is a link too, though its mode says it is a plain folder.
+    """
     try:
-        return stat.S_ISDIR(path.lstat().st_mode)
+        return stat.S_ISDIR(path.lstat().st_mode) and not os.path.isjunction(path)
     except OSError:
         return False
 
@@ -181,6 +204,11 @@ def _is_browser(child: Path, root: Path) -> bool:
     """
     if child.relative_to(root).as_posix().casefold() in BROWSER_FOLDERS:
         return True
+    return is_marked(child)
+
+
+def is_marked(child: Path) -> bool:
+    """Whether `child`'s own name or layout marks it as a browser's, whatever its path."""
     name = child.name.casefold()
     if any(word in name for word in BROWSER_MARKER_WORDS):
         return True
@@ -199,7 +227,9 @@ def _subfolders(folder: Path, unlisted: list[Path]) -> list[Path]:
     try:
         with os.scandir(folder) as entries:
             return sorted(
-                Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)
+                Path(e.path)
+                for e in entries
+                if e.is_dir(follow_symlinks=False) and not e.is_junction()
             )
     except FileNotFoundError:
         return []
@@ -222,9 +252,11 @@ def _real_chain(base: Path, relative: Path) -> Path | None:
     return path
 
 
-def _crash_folders_in(base: Path) -> list[Path]:
-    """The `BROWSER_CRASH_FOLDERS` that exist as real folders under `base`."""
-    chains = (_real_chain(base, relative) for relative in BROWSER_CRASH_FOLDERS)
+def crash_folders_in(
+    base: Path, known: tuple[Path, ...] = BROWSER_CRASH_FOLDERS
+) -> list[Path]:
+    """The `known` crash folders that exist as real folders under `base`, none listed."""
+    chains = (_real_chain(base, relative) for relative in known)
     return [path for path in chains if path is not None]
 
 
@@ -236,11 +268,16 @@ def _browser_crash_folders(browser: Path, unlisted: list[Path]) -> list[Path]:
     `User Data`), so a browser with its own, as Chrome has, never has its profile folders
     looked into.
     """
-    own = _crash_folders_in(browser)
+    own = crash_folders_in(browser)
     if own:
         return own
     children = _subfolders(browser, unlisted)
-    return [path for child in children for path in _crash_folders_in(child)]
+    return [path for child in children for path in crash_folders_in(child)]
+
+
+_MACOS_RULES = WalkRules(
+    REPORT_FOLDERS, _is_apple_store, _is_browser, _browser_crash_folders
+)
 
 
 def discover(home: Path) -> Discovery:
@@ -248,10 +285,17 @@ def discover(home: Path) -> Discovery:
 
     For an app: each `completed` and `pending` of a Crashpad folder up to `MAX_DEPTH` deep.
     For a browser: only its `BROWSER_CRASH_FOLDERS` (see `_browser_crash_folders`). Each
-    folder on the way that could not be listed is named in `unlisted`. A found folder whose
-    relative name holds a control character is dropped (see the module docstring).
+    folder on the way that could not be listed is named in `unlisted`.
     """
-    root = home / APP_SUPPORT
+    return walk(home / APP_SUPPORT, _MACOS_RULES)
+
+
+def walk(root: Path, rules: WalkRules) -> Discovery:
+    """Every crash folder below `root` by `rules`, a Crashpad folder up to `MAX_DEPTH` deep.
+
+    A found folder whose relative name holds a control character is dropped (see the module
+    docstring).
+    """
     # Checked one component at a time, so a linked `Library` is refused as well.
     if not (_is_real_folder(root.parent) and _is_real_folder(root)):
         return Discovery((), ())
@@ -262,15 +306,15 @@ def discover(home: Path) -> Discovery:
         folder, depth = frontier.pop()
         for child in _subfolders(folder, unlisted):
             # Before the browser check, whose layout lookups would look inside the store.
-            if _is_apple_store(child, root):
+            if rules.passed_over(child, root):
                 continue
-            if _is_browser(child, root):
-                found.extend(_browser_crash_folders(child, unlisted))
+            if rules.is_browser(child, root):
+                found.extend(rules.browser_folders(child, unlisted))
                 continue
             if child.name.casefold() == CRASHPAD:
                 found.extend(
                     child / name
-                    for name in REPORT_FOLDERS
+                    for name in rules.report_folders
                     if _is_real_folder(child / name)
                 )
             # A folder `MAX_DEPTH` levels down is still searched for a Crashpad child,

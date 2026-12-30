@@ -5,6 +5,7 @@ import struct MenubarKitCore.BarState
 import struct MenubarKitCore.Command
 import enum MenubarKitCore.CommandOutcome
 import enum MenubarKitCore.LaunchdOverrides
+import enum MenubarKitCore.Light
 
 @testable import MenubarCore
 
@@ -14,6 +15,7 @@ private final class Rig {
   let runner = FakeRunner()
   let clock = FakeClock()
   let files = FakeFileReader()
+  let store = FakeAcknowledgmentStore()
   /// The wall-clock time the controller reads.
   var date = Sample.now
 
@@ -27,7 +29,7 @@ private final class Rig {
   ) -> MenubarController {
     MenubarController(
       settings: settings, runner: runner, clock: clock, files: files, uid: uid,
-      wallClock: { [unowned self] in self.date }, calendar: Sample.calendar)
+      wallClock: { [unowned self] in self.date }, calendar: Sample.calendar, store: store)
   }
 }
 
@@ -168,9 +170,9 @@ private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
   #expect(lights == [.good, .good, .good])
   #expect(bars.isEmpty)
   rig.clock.advance(by: HealthMonitor.intervalSeconds)
-  rig.runner.answer(containing: "devicepull", with: .timedOut)
+  rig.runner.answer(containing: "devicepull", with: .couldNotStart("gone"))
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
-  rig.runner.answer(containing: "devicepull", with: .timedOut)
+  rig.runner.answer(containing: "devicepull", with: .couldNotStart("gone"))
   #expect(bars == [BarState(count: nil, dot: .unknown)])
   let menu = controller.menu(version: "0.1.0")
   #expect(menu.health.map(\.light) == [.good, .good, .unknown])
@@ -235,15 +237,15 @@ private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
 @Test func theMenusTimesAreReadOnTheWallClockAndTheCalendar() {
   let rig = Rig()
   let controller = rig.controller()
-  #expect(!controller.pullsDevices)
+  #expect(controller.checkSteps == [.alertAgent])
   controller.start()
   rig.runner.answerAll(with: healthyAnswer)
-  #expect(controller.pullsDevices)
+  #expect(controller.checkSteps == [.devicePull, .crashkeep, .alertAgent])
   let menu = controller.menu(version: "0.1.0")
   #expect(menu.status == [StatusLine(label: "Last checked", value: "7:08 AM")])
   #expect(menu.disabledActions.isEmpty)
   #expect(controller.menu(version: "0.1.0", checkRunning: true).disabledActions == [.check])
-  #expect(!rig.controller(.failed(.missing)).pullsDevices)
+  #expect(rig.controller(.failed(.missing)).checkSteps.isEmpty)
 }
 
 @MainActor
@@ -254,4 +256,14 @@ private func alertsOffAnswer(_ command: Command) -> CommandOutcome {
   controller.refresh(.crashkeep) { answered += 1 }
   #expect(answered == 1)
   #expect(rig.runner.commands.isEmpty)
+}
+
+@MainActor
+@Test func anUnconfiguredAppHasNothingToAcknowledge() {
+  let rig = Rig()
+  let controller = rig.controller(.failed(.missing))
+  controller.acknowledge(.crashkeep)
+  controller.undo(.crashkeep)
+  #expect(controller.problems(of: .crashkeep).isEmpty)
+  #expect(rig.store.kept.stored.isEmpty)
 }

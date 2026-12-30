@@ -1,8 +1,9 @@
 """The tree's own crashwarden launcher profile: its identity, its icons, its allowlist.
 
 Loads the real profile through the tree's `launcher_layout`, inside a fresh
-``sys.modules`` and ``sys.path``; skips in a published copy, which holds no
-stable_launcher. Moved out of ``test_cw_launcher.py``, which sits at the length cap.
+``sys.modules`` and ``sys.path``; ``RealProfileTest`` skips in a published copy, which
+holds no stable_launcher, while ``CliTrustedTest`` runs unconditionally. Moved out of
+``test_cw_launcher.py``, which sits at the length cap.
 
 Entry point assumptions: discovered by the folder's gate, or folded into
 ``test_cw_launcher.py``'s run by its ``load_tests``.
@@ -15,6 +16,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _FOLDER = Path(__file__).resolve().parents[1]
 # import-alone: ..
@@ -57,7 +59,14 @@ class RealProfileTest(unittest.TestCase):
         )
 
     def test_the_identity_is_crashwarden_launcher_s(self) -> None:
-        names = ("bundle_id", "check_label", "display_name", "app_name", "data_dir")
+        names = (
+            "bundle_id",
+            "check_label",
+            "display_name",
+            "app_name",
+            "data_dir",
+            "app_dir",
+        )
         self.assertEqual(
             {name: getattr(self.layout, name) for name in names},
             {
@@ -66,6 +75,7 @@ class RealProfileTest(unittest.TestCase):
                 "display_name": "Crashwarden Launcher",
                 "app_name": "Crashwarden Launcher.app",
                 "data_dir": "Library/Application Support/crashwarden/launcher",
+                "app_dir": "Applications",
             },
         )
 
@@ -84,6 +94,14 @@ class RealProfileTest(unittest.TestCase):
         for script in scripts:
             with self.subTest(script=script):
                 self.assertTrue((self.root / script).is_file())
+
+
+class CliTrustedTest(unittest.TestCase):
+    """Trust checks on the launcher CLI that do not need a real profile in the tree."""
+
+    def test_cli_lstat_oserror_returns_untrusted(self) -> None:
+        with mock.patch.object(cw_launcher, "_lstat", side_effect=PermissionError):
+            self.assertFalse(cw_launcher._cli_trusted(Path.cwd(), 0))
 
 
 if __name__ == "__main__":  # pragma: no cover - direct entry

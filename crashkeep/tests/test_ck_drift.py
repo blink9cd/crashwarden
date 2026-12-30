@@ -40,7 +40,7 @@ def make_config(**changes: Any) -> Config:
 
 def record_of(*sources: str) -> InstallRecord:
     """An install record naming `sources` at the default time."""
-    return InstallRecord(sources, dict(DEFAULT_DAILY_AT))
+    return InstallRecord(tuple(str(Path(s)) for s in sources), dict(DEFAULT_DAILY_AT))
 
 
 class DriftTest(unittest.TestCase):
@@ -112,7 +112,7 @@ class DiscoveredDriftTest(unittest.TestCase):
     def record(self, discovered: tuple[str, ...] | None) -> InstallRecord:
         """An install record agreeing with the config, with `discovered` as given."""
         return InstallRecord(
-            ("/nonexistent-source",), dict(DEFAULT_DAILY_AT), discovered
+            (str(Path("/nonexistent-source")),), dict(DEFAULT_DAILY_AT), discovered
         )
 
     def test_a_run_s_folder_the_install_did_not_watch_is_one_line(self) -> None:

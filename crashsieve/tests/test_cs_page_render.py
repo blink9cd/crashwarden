@@ -232,6 +232,19 @@ class SidebarTests(unittest.TestCase):
         )
         self.assertNotIn("Healthy", page)
 
+    def test_a_waiting_row_has_its_own_word_and_no_problem_color(self) -> None:
+        """An agent too slow to answer is Waiting, and is not opened for a look."""
+        row = Health("crashkeep", 75, "status did not answer in time", "x.py")
+        page = cs_page_cap.render_page(fx.model(), (row,))
+        self.assertIn(
+            '<li class="h hwait"><span class="hhead"><span class="dot"></span>'
+            '<span class="hname">crashkeep</span> <span class="state">Waiting</span>'
+            '</span><span class="hline"><bdi>status did not answer in time</bdi>'
+            "</span></li>",
+            page,
+        )
+        self.assertNotIn("Cannot judge", page)
+
     def test_an_unknown_health_code_cannot_be_judged(self) -> None:
         """A code outside 0 to 2 is shown as cannot judge, never as a new class."""
         page = cs_page_cap.render_page(fx.model(), (Health("crashkeep", 7, "odd"),))
@@ -262,7 +275,8 @@ class RowTests(unittest.TestCase):
         waiting = fx.panel(self.page, "waiting")
         self.assertIn(
             '<details class="sig"><summary><span class="line1">'
-            '<span class="size size-large">Large</span> <span class="proc">',
+            '<span class="size size-high">High</span> '
+            '<span class="party party-third">3rd-party</span> <span class="proc">',
             waiting,
         )
         self.assertIn('</span></span><span class="err">', waiting)

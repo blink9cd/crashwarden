@@ -3,6 +3,7 @@ import Testing
 
 import enum MenubarKitCore.BarDot
 import struct MenubarKitCore.BarState
+import enum MenubarKitCore.Light
 
 @testable import MenubarCore
 
@@ -18,13 +19,13 @@ private let counts: [(Int, String?)] = [(0, nil), (1, "1"), (99, "99"), (100, "9
 private let lightSets: [([Light], BarDot?)] = [
   ([], nil),
   ([.good, .good, .good], nil),
-  ([.pending, .pending, .pending], nil),
-  ([.good, .pending], nil),
+  ([.waiting, .waiting, .waiting], nil),
+  ([.good, .waiting], nil),
   ([.good, .attention, .good], .attention),
   ([.unknown, .good], .unknown),
-  ([.pending, .unknown], .unknown),
+  ([.waiting, .unknown], .unknown),
   ([.unknown, .attention], .attention),
-  ([.attention, .unknown, .pending], .attention),
+  ([.attention, .unknown, .waiting], .attention),
 ]
 
 /// A waiting signature is a finding, which ranks last on the dot: the agents' lights choose
@@ -46,7 +47,7 @@ func aCountBringsTheBlueDotOnlyWhenNothingIsWorse(
 }
 
 @Test func aCountWithEveryAgentQuietDrawsTheBlueDot() {
-  let state = BarState.make(waiting: waiting(2), lights: [.good, .off, .pending])
+  let state = BarState.make(waiting: waiting(2), lights: [.good, .off, .waiting])
   #expect(state == BarState(count: "2", dot: .finding))
 }
 
@@ -93,7 +94,7 @@ private let everyRead: [WaitingRead] = [
 /// crashwarden must never make it: what needs a look is orange, what cannot be judged gray.
 @Test(arguments: everyRead, [false, true])
 func theBarNeverDrawsTheRedFailedDot(read: WaitingRead, alertsOff: Bool) {
-  let lights: [Light] = [.good, .attention, .unknown, .pending, .off]
+  let lights: [Light] = [.good, .attention, .unknown, .waiting, .off]
   for light in lights {
     #expect(BarState.make(waiting: read, lights: [light], alertsOff: alertsOff).dot != .failed)
   }

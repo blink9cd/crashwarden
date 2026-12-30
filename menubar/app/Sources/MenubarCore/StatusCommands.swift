@@ -14,11 +14,11 @@ public enum Tool: String, CaseIterable, Sendable {
 
 /// The status commands' shared settings.
 public enum StatusCommands {
-  /// How long one status command may run; a hung one is killed and shows as "cannot
-  /// judge". A status reads its own state and makes two launchctl calls, `print-disabled`
-  /// then `print`, each bounded at launchd_agent's 10 s: 20 s at worst, with 10 s more for
-  /// the interpreter to start and the script to read its state.
-  public static let timeoutSeconds: Double = 30
+  /// How long one status command may run; one still running is ended and counts as slow. A
+  /// status reads its own state and makes two launchctl calls, `print-disabled` then
+  /// `print`, each capped at 30 s: 60 s at worst, with 60 s more for the interpreter to
+  /// start and the script to read its state on a loaded Mac.
+  public static let timeoutSeconds: Double = 120
 }
 
 extension MenubarSettings {

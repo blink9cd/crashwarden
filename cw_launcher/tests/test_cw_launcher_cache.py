@@ -81,6 +81,15 @@ class CliTrustTest(CheckoutCase):
         (self.root / CLIENT_DIR / f"{CLIENT}.py").mkdir(parents=True)
         self.assert_refused()
 
+    def test_fstat_oserror_during_read_source_returns_none(self) -> None:
+        client = self.plant() / f"{CLIENT}.py"
+        with mock.patch.object(cw_launcher, "_fstat", side_effect=OSError("io")):
+            self.assertIsNone(
+                cw_launcher._read_source(
+                    client, os.getuid() if hasattr(os, "getuid") else 0
+                )
+            )
+
 
 #: The cache folder modes a planted ``.pyc`` is tried under: an attacker's world-writable
 #: one, and the victim's own private one; neither may matter.

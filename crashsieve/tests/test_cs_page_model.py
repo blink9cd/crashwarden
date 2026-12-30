@@ -150,6 +150,8 @@ class GroupRowsTest(FolderTest):
         self.assertEqual([v.signature for v in waiting.signatures], [second, first])
         self.assertEqual(waiting.bursts, ())
         self.assertEqual((waiting.rows_hidden, waiting.count), (1, 3))
+        named = len(waiting.hidden_signatures) + len(waiting.hidden_bursts)
+        self.assertEqual(named, waiting.rows_hidden)
 
     def test_a_cap_of_one_keeps_the_newest_signature(self) -> None:
         """A tighter cap keeps the newest signature, and counts the rest in each group."""
@@ -390,6 +392,25 @@ class ReportsTest(FolderTest):
         self.write("b.ips", second)
         (view,) = group(build(sweep_folder(self.reports)), "waiting").signatures
         self.assertEqual(view.path, OLD_PATH.decode())
+
+    def test_triage_fields_aggregate_worst_across_all_rows(self) -> None:
+        """SignatureView size, access, and party match signature_triage across all rows."""
+        older_critical = report_bytes(
+            time=T0,
+            subtype="KERN_INVALID_ADDRESS at 0x0000000100001000",
+            esr={"value": 0x92000046},
+        ).replace(DEFAULT_PATH, b"/System/Library/CoreServices/samplecrash")
+        newer_medium = report_bytes(
+            time=T2,
+            subtype="KERN_INVALID_ADDRESS at 0x0000000000000010",
+            esr={"value": 0x92000006},
+        )
+        self.write("old.ips", older_critical)
+        self.write("new.ips", newer_medium)
+        (view,) = group(build(sweep_folder(self.reports)), "waiting").signatures
+        self.assertEqual(view.size, "Critical")
+        self.assertEqual(view.access, "write")
+        self.assertEqual(view.party, "first-party-apple")
 
 
 class UnreadableTest(unittest.TestCase):

@@ -101,24 +101,18 @@ class SettingsKeysTest(SettingsCase):
 
 @unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class DevicepullTest(SettingsCase):
-    """devicepull is named only when its script and its config both exist."""
+    """devicepull is named whenever its script exists, before it has any config."""
 
-    def test_no_config_leaves_devicepull_out(self) -> None:
+    def test_devicepull_is_named_with_no_config(self) -> None:
+        # The window adds the first device, so the app must find devicepull before then.
         self.kit.devicepull_config.unlink()
         self.install()
-        self.assertNotIn("devicepull", self.settings())
+        self.assertEqual(self.settings()["devicepull"], str(self.kit.devicepull))
 
     def test_no_script_leaves_devicepull_out(self) -> None:
         self.kit.devicepull.unlink()
         self.install()
         self.assertNotIn("devicepull", self.settings())
-
-    def test_the_config_is_looked_for_under_xdg_config_home(self) -> None:
-        self.kit.devicepull_config.unlink()
-        config = self.kit.home / "invented-config"
-        fx.touch(config / "crashwarden" / "devicepull.toml")
-        self.install(XDG_CONFIG_HOME=str(config))
-        self.assertEqual(self.settings()["devicepull"], str(self.kit.devicepull))
 
 
 @unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")

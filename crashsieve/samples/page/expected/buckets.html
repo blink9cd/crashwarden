@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-noRBTNEfutf1lkNM9+P0QjwFJsFGgo7Ya/f8IB5N9WI='; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-iwSCcXJ44h/GWj1pnZV3GdDDhb373wx2LcBPx7tMfxA='; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="generator" content="crashsieve sweep page">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,12 +40,14 @@ a { color: var(--accent-fg); }
 .h1 .dot { background: var(--dot-warn); }
 .h2 .dot { background: var(--dot-bad); }
 .hoff .dot { background: var(--muted); }
+.hwait .dot { background: var(--muted); }
 .hname { font-weight: 600; }
 .state { margin-left: auto; border-radius: 999px; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem; }
 .h0 .state { background: var(--ok-bg); color: var(--ok-fg); }
 .h1 .state { background: var(--warn-bg); color: var(--warn-fg); }
 .h2 .state { background: var(--bad-bg); color: var(--bad-fg); }
 .hoff .state { background: var(--pill-bg); color: var(--muted); }
+.hwait .state { background: var(--pill-bg); color: var(--muted); }
 .hline { display: block; margin: 0.2rem 0 0 1rem; color: var(--muted);
   font-size: 0.8125rem; overflow-wrap: anywhere; }
 .h > details > summary { display: flex; align-items: center; gap: 0.5rem;
@@ -90,9 +92,16 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
   border: 1px solid var(--border); font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .size { border-radius: 999px; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem; }
-.size-large { background: var(--bad-bg); color: var(--bad-fg); }
+.size-critical { background: var(--bad-fg); color: var(--on-accent); }
+.size-high { background: var(--bad-bg); color: var(--bad-fg); }
 .size-medium { background: var(--warn-bg); color: var(--warn-fg); }
-.size-small { background: var(--pill-bg); color: var(--muted); }
+.size-low { background: var(--pill-bg); color: var(--muted); }
+.party { border-radius: 999px; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem; }
+.party-first { background: var(--accent-bg); color: var(--accent-fg); }
+.party-third { background: var(--pill-bg); color: var(--muted); }
+.access { border-radius: 999px; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem; }
+.access-exec, .access-write { background: var(--bad-bg); color: var(--bad-fg); }
+.access-read { background: var(--warn-bg); color: var(--warn-fg); }
 .chip.launched { background: var(--pill-bg); color: var(--fg); }
 .err { display: block; margin-top: 0.3rem; font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -230,14 +239,14 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
 <main>
 <section class="panel" id="p-waiting"><h2>Needs triage</h2>
 <h3 class="os">macOS · 3</h3>
-<details class="sig"><summary><span class="line1"><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelead</bdi></span> <span class="pill">4 reports</span> <span class="chip label"><bdi>samplelead reads past a sample buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000104c0ffee</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplelead</bdi></span> · <span class="seen">first <bdi>2021-03-02 01:00 +0000</bdi> → last <bdi>2021-03-05 04:00 +0000</bdi></span></span></summary>
+<details class="sig"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelead</bdi></span> <span class="pill">4 reports</span> <span class="chip label"><bdi>samplelead reads past a sample buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000104c0ffee</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplelead</bdi></span> · <span class="seen">first <bdi>2021-03-02 01:00 +0000</bdi> → last <bdi>2021-03-05 04:00 +0000</bdi></span></span></summary>
 <p class="summary"><bdi>an invented lead, still being narrowed down</bdi></p>
 <p class="earlier growth">grew to 4 reports from 2 since its entry last changed</p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol>
 <details class="all"><summary>All 4 reports</summary>
 <ol class="reports"><li><span class="time"><bdi>2021-03-05 04:00:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplelead-2021-03-05-040000.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol></li><li><span class="time"><bdi>2021-03-04 03:00:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplelead-2021-03-04-030000.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol></li><li><span class="time"><bdi>2021-03-03 02:00:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplelead-2021-03-03-020000.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol></li><li><span class="time"><bdi>2021-03-02 01:00:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplelead-2021-03-02-010000.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol></li></ol></details></details>
-<details class="sig"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplecrash</bdi></span> <span class="pill">1 report</span> <span class="chip launched">launched by <bdi>sampleterm</bdi></span></span><span class="err"><bdi>EXC_BREAKPOINT / SIGTRAP</bdi>: <bdi>libsystem_c.dylib: sample assertion failed: count &gt; 0</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplecrash</bdi></span> · <span class="seen">first <bdi>2021-03-04 05:08 +0000</bdi> → last <bdi>2021-03-04 05:08 +0000</bdi></span></span></summary>
+<details class="sig"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplecrash</bdi></span> <span class="pill">1 report</span> <span class="chip launched">launched by <bdi>sampleterm</bdi></span></span><span class="err"><bdi>EXC_BREAKPOINT / SIGTRAP</bdi>: <bdi>libsystem_c.dylib: sample assertion failed: count &gt; 0</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplecrash</bdi></span> · <span class="seen">first <bdi>2021-03-04 05:08 +0000</bdi> → last <bdi>2021-03-04 05:08 +0000</bdi></span></span></summary>
 <div class="record"><h4>Not recorded yet</h4>
 <p>Recording files this signature under a verdict, so it leaves Needs triage and alerts stop for it. Run this in the folder holding crashsieve.py, with each placeholder replaced:</p>
 <pre class="cmd">python crashsieve.py --mode record \
@@ -253,7 +262,7 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
 <ol class="stack"><li><bdi>libsample.dylib:sample_alloc</bdi></li><li><bdi>libsample.dylib:sample_grow</bdi></li><li><bdi>samplecrash:main</bdi></li></ol>
 <details class="all"><summary>All 1 report</summary>
 <ol class="reports"><li><span class="time"><bdi>2021-03-04 05:08:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplecrash-2021-03-04-050800.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_alloc</bdi></li><li><bdi>libsample.dylib:sample_grow</bdi></li><li><bdi>samplecrash:main</bdi></li></ol></li></ol></details></details>
-<details class="sig"><summary><span class="line1"><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplecrash</bdi></span> <span class="pill">1 report</span> <span class="chip launched">launched by <bdi>sampleterm</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x00006000041a2010</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplecrash</bdi></span> · <span class="seen">first <bdi>2021-03-04 05:06 +0000</bdi> → last <bdi>2021-03-04 05:06 +0000</bdi></span></span></summary>
+<details class="sig"><summary><span class="line1"><span class="size size-critical">Critical</span> <span class="party party-third">3rd-party</span> <span class="access access-write">write</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplecrash</bdi></span> <span class="pill">1 report</span> <span class="chip launched">launched by <bdi>sampleterm</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x00006000041a2010</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplecrash</bdi></span> · <span class="seen">first <bdi>2021-03-04 05:06 +0000</bdi> → last <bdi>2021-03-04 05:06 +0000</bdi></span></span></summary>
 <div class="record"><h4>Not recorded yet</h4>
 <p>Recording files this signature under a verdict, so it leaves Needs triage and alerts stop for it. Run this in the folder holding crashsieve.py, with each placeholder replaced:</p>
 <pre class="cmd">python crashsieve.py --mode record \
@@ -273,7 +282,7 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
 <div class="burst"><span class="line1"><span class="chip warn">Suspect burst</span> <span class="proc"><bdi>samplecrash</bdi></span></span><span class="line2">build <span class="build"><bdi>00000000-0000-0000-0000-00000000000a</bdi></span> · <span class="span"><bdi>2021-03-04 05:06:07.0000 +0000</bdi> → <bdi>2021-03-04 05:08:00.0000 +0000</bdi></span> · signatures <span class="sigs"><bdi>6af7910a9b63</bdi>, <bdi>5d55ac7cc13a</bdi></span></span></div></section>
 <section class="panel" id="p-lab-agent"><h2>Lab and agent runs</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig"><summary><span class="line1"><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongpr…</bdi></span> <span class="pill">1 report</span> <span class="chip bucket"><bdi>lab</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000002000</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname…</bdi></span> · <span class="seen">first <bdi>2021-03-04 10:00 +0000</bdi> → last <bdi>2021-03-04 10:00 +0000</bdi></span></span></summary>
+<details class="sig"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongpr…</bdi></span> <span class="pill">1 report</span> <span class="chip bucket"><bdi>lab</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000002000</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname…</bdi></span> · <span class="seen">first <bdi>2021-03-04 10:00 +0000</bdi> → last <bdi>2021-03-04 10:00 +0000</bdi></span></span></summary>
 <div class="record"><h4>Not recorded yet</h4>
 <p>Recording files this signature under a verdict, so it leaves this list. Run this in the folder holding crashsieve.py, with each placeholder replaced:</p>
 <pre class="cmd">python crashsieve.py --mode record \
@@ -290,7 +299,7 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
 <details class="all"><summary>All 1 report</summary>
 <ol class="reports"><li><span class="time"><bdi>2021-03-04 10:00:00.0000 +0000</bdi></span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="file"><bdi>samples/page/reports/samplelong-2021-03-04-100000.ips</bdi></span> <span class="term"><bdi>Segmentation fault: 11</bdi></span><ol class="frames"><li><bdi>libsample.dylib:sample_free</bdi></li><li><bdi>samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname:main</bdi></li></ol></li></ol></details></details>
 <h3 class="os">Other · 1</h3>
-<details class="sig"><summary><span class="line1"><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sample&lt;tool&gt;&quot;\u202eexe</bdi></span> <span class="pill">1 report</span> <span class="chip bucket"><bdi>agent</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000004000</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/sample&lt;tool&gt;&quot;\u202eexe</bdi></span> · <span class="seen">first <bdi>2021-03-04 11:00 +0000</bdi> → last <bdi>2021-03-04 11:00 +0000</bdi></span></span></summary>
+<details class="sig"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sample&lt;tool&gt;&quot;\u202eexe</bdi></span> <span class="pill">1 report</span> <span class="chip bucket"><bdi>agent</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000004000</bdi></span><span class="line2"><span class="path"><bdi>/opt/sample/bin/sample&lt;tool&gt;&quot;\u202eexe</bdi></span> · <span class="seen">first <bdi>2021-03-04 11:00 +0000</bdi> → last <bdi>2021-03-04 11:00 +0000</bdi></span></span></summary>
 <div class="record"><h4>Not recorded yet</h4>
 <p>Recording files this signature under a verdict, so it leaves this list. Run this in the folder holding crashsieve.py, with each placeholder replaced:</p>
 <pre class="cmd">python crashsieve.py --mode record \
@@ -311,62 +320,62 @@ pre.cmd { padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8p
 <ul><li><bdi>build</bdi>: 1 signature, 1 report</li></ul></details></section>
 <section class="panel" id="p-investigating"><h2>Investigating</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-large">Large</span> <span class="proc"><bdi>samplelead reads past a sample buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000104c0ffee</bdi></span><span class="line2">4 reports in 1 signature · last seen <bdi>2021-03-05 04:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>samplelead reads past a sample buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000104c0ffee</bdi></span><span class="line2">4 reports in 1 signature · last seen <bdi>2021-03-05 04:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented lead, still being narrowed down</bdi></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_read</bdi></li><li><bdi>samplelead:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelead</bdi></span> <span class="pill">4 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-05 04:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplelead</bdi></span> <span class="pill">4 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-05 04:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-worth"><h2>Worth reporting</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-large">Large</span> <span class="proc"><bdi>sampleworth copies into a freed buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>libclang_rt.asan_osx_dynamic.dylib: ERROR: AddressSanitizer: heap-use-after-free on a sample address</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-03 12:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>sampleworth copies into a freed buffer</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>libclang_rt.asan_osx_dynamic.dylib: ERROR: AddressSanitizer: heap-use-after-free on a sample address</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-03 12:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented candidate, with a local note</bdi></p>
 <p class="link"><bdi>file:///opt/sample/notes/sampleworth.txt</bdi></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_copy</bdi></li><li><bdi>sampleworth:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleworth</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 12:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleworth</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 12:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-reported"><h2>Reported</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="proc"><bdi><code>samplefiled</code> hashes an unset key in <code>sample_hash</code></bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000000010</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-03 13:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi><code>samplefiled</code> hashes an unset key in <code>sample_hash</code></bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000000010</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-03 13:00 +0000</bdi></span></summary>
 <p class="summary"><bdi><strong>Filed upstream.</strong> An invented report; <code>sample_hash</code> reads the key before it is set</bdi></p>
 <p class="link"><a href="https://example.com/samplefiled/issues/2" rel="noreferrer noopener"><bdi>https://example.com/samplefiled/issues/2</bdi></a></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_hash</bdi></li><li><bdi>samplefiled:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-medium">Medium</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplefiled</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 13:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplefiled</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 13:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-fixed"><h2>Fixed upstream</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-large">Large</span> <span class="proc"><bdi>samplefixed seeks past the end</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>libsystem_malloc.dylib: sample_free: memory corruption of free block</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-02 14:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>samplefixed seeks past the end</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>libsystem_malloc.dylib: sample_free: memory corruption of free block</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-02 14:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented overflow, fixed in a later invented release</bdi></p>
 <p class="link"><a href="https://example.com/samplefixed/issues/3" rel="noreferrer noopener"><bdi>https://example.com/samplefixed/issues/3</bdi></a></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_seek</bdi></li><li><bdi>samplefixed:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-large">Large</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplefixed</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-02 14:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-high">High</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>samplefixed</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-02 14:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-ours"><h2>Ours</h2>
 <h3 class="os">macOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="proc"><bdi>sampleours opens a missing sample file</bdi></span></span><span class="err"><bdi>EXC_CRASH / SIGTERM</bdi>: <bdi>sent by itself</bdi></span><span class="line2">4 reports in 2 signatures · last seen <bdi>2021-03-05 15:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>sampleours opens a missing sample file</bdi></span></span><span class="err"><bdi>EXC_CRASH / SIGTERM</bdi>: <bdi>sent by itself</bdi></span><span class="line2">4 reports in 2 signatures · last seen <bdi>2021-03-05 15:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented fault in a tool of our own</bdi></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsystem_kernel.dylib:__kill</bdi></li><li><bdi>sampleours:sample_stop</bdi></li><li><bdi>sampleours:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-small">Small</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_CRASH / SIGTERM</bdi> · last seen <bdi>2021-03-05 15:00 +0000</bdi></li><li><span class="size size-medium">Medium</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">3 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 15:00 +0000</bdi></li></ul></details>
+<ul class="siglist"><li><span class="size size-low">Low</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_CRASH / SIGTERM</bdi> · last seen <bdi>2021-03-05 15:00 +0000</bdi></li><li><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">3 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 15:00 +0000</bdi></li></ul></details>
 <h3 class="os">iOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-small">Small</span> <span class="proc"><bdi>sampleours opens a missing sample file</bdi></span></span><span class="err"><bdi>EXC_CRASH / SIGKILL</bdi>: <bdi>killed by the system</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-04 15:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-low">Low</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>sampleours opens a missing sample file</bdi></span></span><span class="err"><bdi>EXC_CRASH / SIGKILL</bdi>: <bdi>killed by the system</bdi></span><span class="line2">1 report in 1 signature · last seen <bdi>2021-03-04 15:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented fault in a tool of our own</bdi></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>sampleours:sample_close</bdi></li><li><bdi>sampleours:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-small">Small</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_CRASH / SIGKILL</bdi> · last seen <bdi>2021-03-04 15:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-low">Low</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleours</bdi></span> <span class="pill">1 report</span> · <bdi>EXC_CRASH / SIGKILL</bdi> · last seen <bdi>2021-03-04 15:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-ignored"><h2>Ignored</h2>
 <h3 class="os">iOS · 1</h3>
-<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="proc"><bdi>sampleignored crashes on quit</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000000008</bdi></span><span class="line2">3 reports in 1 signature · last seen <bdi>2021-03-03 16:00 +0000</bdi></span></summary>
+<details class="sig entry"><summary><span class="line1"><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="proc"><bdi>sampleignored crashes on quit</bdi></span></span><span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: <bdi>KERN_INVALID_ADDRESS at 0x0000000000000008</bdi></span><span class="line2">3 reports in 1 signature · last seen <bdi>2021-03-03 16:00 +0000</bdi></span></summary>
 <p class="summary"><bdi>an invented crash on quit, harmless</bdi></p>
 <p class="caption">Sample stack, newest report</p>
 <ol class="stack"><li><bdi>libsample.dylib:sample_quit</bdi></li><li><bdi>sampleignored:main</bdi></li></ol>
 <p class="caption">Signatures</p>
-<ul class="siglist"><li><span class="size size-medium">Medium</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleignored</bdi></span> <span class="pill">3 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 16:00 +0000</bdi></li></ul></details></section>
+<ul class="siglist"><li><span class="size size-medium">Medium</span> <span class="party party-third">3rd-party</span> <span class="pill source"><bdi>Crash report</bdi></span> <span class="proc"><bdi>sampleignored</bdi></span> <span class="pill">3 reports</span> · <bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> · last seen <bdi>2021-03-03 16:00 +0000</bdi></li></ul></details></section>
 <section class="panel" id="p-unreadable"><h2>Unreadable</h2>
 <ul class="unreadable"><li class="bad"><span class="file"><bdi>samples/page/reports/broken.ips</bdi></span><span class="reason"><bdi>not a crash report: a header line and no body</bdi></span></li></ul></section>
 <section class="panel" id="p-simulated"><h2>Simulated</h2>

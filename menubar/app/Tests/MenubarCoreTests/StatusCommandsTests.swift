@@ -10,7 +10,7 @@ import Testing
 }
 
 @Test func aStatusMayTakeThirtySeconds() {
-  #expect(StatusCommands.timeoutSeconds == 30)
+  #expect(StatusCommands.timeoutSeconds == 120)
 }
 
 @Test func eachToolRunsItsOwnStatusCommand() {

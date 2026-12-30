@@ -13,6 +13,10 @@ crashkeep's config and crashsieve's own from the same folders install did. No
 shared builder emits `WatchPaths`, so this module builds the plist itself, as
 crashkeep's `ck_agent` does; the install and removal sequence is `launchd_agent`'s.
 
+Where the machine's fstab mounts a scratch volume, install also bakes its `tmp`
+zone in as `TMPDIR` (`scratch_environment`), beside the XDG homes, so the agent's temporary
+files land there.
+
 `render_plist` stays pure: install chooses the ProgramArguments (the signed launcher's
 form, through `cw_launcher`, or none) and hands them in as `AgentSpec.program`; without one
 the plist is the direct form, `python` running `script`. Either way the environment above
@@ -29,15 +33,16 @@ The shared libraries must already be importable: the caller installs them throug
 from __future__ import annotations
 
 import plistlib
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
 import cs_config
 import launchd_agent
 import os_schedule_gen
-from launchd_agent import AgentState, Launchctl
+import scratch_layout
+from launchd_agent import Launchctl
 
 LABEL = "local.crashsieve.alert"
 #: The app this agent belongs to: System Settings' Login Items lists the agent under its
@@ -78,18 +83,20 @@ class AgentSpec:
     daily_at: Mapping[str, int] = field(default_factory=lambda: dict(DAILY_AT))
 
 
-#: The fstab the real host hands `scratch_environment`: none, as nothing is routed here.
-LIVE_FSTAB: Path | None = None
+#: The fstab the real host hands `scratch_environment`: the system's.
+LIVE_FSTAB: Path | None = scratch_layout.DEFAULT_FSTAB
 
 
 def scratch_environment(home: Path, fstab: Path | None) -> dict[str, str]:
-    """The agent's extra environment at install: always empty in this layout.
+    """`TMPDIR` for the agent when `fstab` mounts the scratch volume under `home`, else {}.
 
-    The author's source tree routes `TMPDIR` to a scratch volume named in `fstab` under
-    `home`; that routing serves one machine layout and is left out here, so the plist
-    carries only the XDG homes.
+    `fstab` is the file read; None reads nothing and routes nothing, and only the real
+    host names `LIVE_FSTAB`. The answer is read once, at install, and baked into the
+    plist, as `scratch_layout.launchd_environment` describes.
     """
-    return {}
+    if fstab is None:
+        return {}
+    return scratch_layout.launchd_environment(home, fstab)
 
 
 def _environment(spec: AgentSpec) -> dict[str, str]:
@@ -118,26 +125,33 @@ def _program(spec: AgentSpec) -> list[str]:
     return [spec.python, str(spec.script), *script_args(spec.store, spec.state_dir)]
 
 
+def path_problem(paths: Iterable[Path]) -> str | None:
+    """Why one of `paths` cannot go into an installed agent, or None when each can."""
+    for path in paths:
+        if not path.is_absolute():
+            return f"{path} is not absolute"
+        if any(ord(c) < _CONTROL_LIMIT or c == _DELETE for c in str(path)):
+            return f"{path!r} holds a control character"
+    return None
+
+
 def _problem(spec: AgentSpec) -> str | None:
     """Why `spec` cannot become a plist, or None when it can."""
     if spec.program == ():
         return "the program is empty"
     # The chosen program's executable is held to the same bar as every other path.
     launcher = [Path(spec.program[0])] if spec.program else []
-    for path in (
-        Path(spec.python),
-        *launcher,
-        spec.script,
-        spec.store,
-        spec.state_dir,
-        spec.watch,
-        *(Path(value) for value in _environment(spec).values()),
-    ):
-        if not path.is_absolute():
-            return f"{path} is not absolute"
-        if any(ord(c) < _CONTROL_LIMIT or c == _DELETE for c in str(path)):
-            return f"{path!r} holds a control character"
-    return None
+    return path_problem(
+        (
+            Path(spec.python),
+            *launcher,
+            spec.script,
+            spec.store,
+            spec.state_dir,
+            spec.watch,
+            *(Path(value) for value in _environment(spec).values()),
+        )
+    )
 
 
 def render_plist(spec: AgentSpec) -> bytes:
@@ -175,8 +189,15 @@ def plist_path(home: Path, label: str = LABEL) -> Path:
 def install(spec: AgentSpec, ctl: Launchctl, *, plist_at: Path | None = None) -> Path:
     """Write the plist and load the agent, confirmed by launchd; return the plist's path.
 
-    The plist is rendered before anything else, so an unsafe spec writes nothing.
+    The plist is rendered before anything else, so an unsafe spec writes nothing. The
+    interpreter and the script are named through a Homebrew formula's `opt` link when
+    they sit in one, since the versioned folder is gone after an upgrade.
     """
+    spec = replace(
+        spec,
+        python=str(launchd_agent.stable_path(Path(spec.python))),
+        script=launchd_agent.stable_path(spec.script),
+    )
     plist = render_plist(spec)
     target = plist_at or plist_path(spec.home, spec.label)
     launchd_agent.install_agent(ctl, label=spec.label, plist_path=target, plist=plist)
@@ -190,11 +211,6 @@ def uninstall(
     launchd_agent.uninstall_agent(
         ctl, label=label, plist_path=plist_at or plist_path(home, label)
     )
-
-
-def state(ctl: Launchctl, label: str = LABEL) -> AgentState:
-    """Whether launchd holds the agent: loaded, absent or unknown."""
-    return launchd_agent.agent_state(ctl, label)
 
 
 def switch_on(home: Path, ctl: Launchctl) -> None:
@@ -220,25 +236,6 @@ def switch_off(home: Path, ctl: Launchctl) -> None:
             f"{LABEL}: no installed plist at {target}; install it first"
         )
     launchd_agent.disable_agent(ctl, label=LABEL)
-
-
-def switched_off(home: Path, ctl: Launchctl) -> bool:
-    """Whether the installed agent is switched off; with no plist installed it is not.
-
-    A switch left behind by an uninstall, which never clears it, is not an off agent: the
-    plist is checked first, so that agent reads as not installed instead.
-
-    :raises launchd_agent.LaunchdError: launchd's answer could not be read.
-    """
-    return plist_path(home).is_file() and disabled(ctl)
-
-
-def disabled(ctl: Launchctl, label: str = LABEL) -> bool:
-    """Whether the user switched the agent off, from launchd's own override record.
-
-    :raises launchd_agent.LaunchdError: launchd's answer could not be read.
-    """
-    return launchd_agent.is_disabled(ctl, label)
 
 
 def installed(home: Path, label: str = LABEL) -> dict[str, object] | None:

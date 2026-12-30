@@ -24,9 +24,6 @@ public enum MenuText {
   /// The mark on a waiting row whose lead has grown.
   public static let grew = "grew"
 
-  /// The bar's count above `BarState.largestCount`.
-  public static let countOverflow = "\(BarState.largestCount)+"
-
   /// The waiting section's header with the waiting group's `count`.
   public static func waitingHeader(count: Int) -> String {
     "\(waitingHeader)  (\(count))"
@@ -35,6 +32,29 @@ public enum MenuText {
   /// A waiting row's report count, each report one crash.
   public static func reports(_ count: Int) -> String {
     count == 1 ? "1 crash" : "\(count) crashes"
+  }
+
+  /// A waiting row's severity or legacy tier label, capitalized for display, or nil when
+  /// absent or unknown.
+  public static func sizeLabel(_ size: String?) -> String? {
+    switch size?.lowercased() {
+    case "critical": "Critical"
+    case "high": "High"
+    case "medium": "Medium"
+    case "low": "Low"
+    case "large": "Large"
+    case "small": "Small"
+    default: nil
+    }
+  }
+
+  /// A waiting row's detail line: tier, short error, and report count, joined by ` · `.
+  public static func waitingDetail(size: String?, error: String?, reports count: Int) -> String {
+    var parts: [String] = []
+    if let tier = sizeLabel(size) { parts.append(tier) }
+    if let error, !error.isEmpty { parts.append(error) }
+    parts.append(reports(count))
+    return parts.joined(separator: " \u{00B7} ")
   }
 
   /// The name a health row shows for `tool`: the tool's own lowercase name, as the
@@ -46,6 +66,9 @@ public enum MenuText {
     case .devicepull: "devicepull"
     }
   }
+
+  /// The item bringing every acknowledged finding back.
+  public static let undoAll = "Undo all"
 
   // MARK: Status
 
@@ -60,50 +83,17 @@ public enum MenuText {
 
   // MARK: Actions
 
-  /// The action opening the sweep page, which lists every crash in the archive.
-  public static let openCrashReportPage = "Open crash report page"
-  /// The action checking for new crashes: the device pull, when devicepull answers switched
-  /// on, then the alert agent once, which sweeps and rewrites the waiting list.
+  /// The primary action opening the interactive triage window.
+  public static let openCrashTriage = "Open triage…"
+  /// The secondary action opening the static HTML status page.
+  public static let openFullHTMLReport = "Open status page"
+  /// The action checking for new crashes: the device pull and crashkeep, each when it answers
+  /// switched on, then the alert agent, which sweeps and rewrites the waiting list.
   public static let checkForCrashes = "Check for new crashes now"
   /// The action quitting the app.
   public static let quit = "Quit"
   /// The Check row's trailing word while a check runs.
   public static let checkingTrailing = "Checking…"
-  /// Why a kickstart failed: launchctl timed out.
-  public static let launchctlTimedOut = "launchctl timed out"
-  /// Why a check's device pull failed: it was still running when the wait ran out.
-  public static let pullTookTooLong =
-    "the device pull took over \(Int(CheckNow.maxWaitSeconds) / secondsPerMinute) minutes"
-  /// Seconds in a minute, for the pull's wait in its wording.
-  private static let secondsPerMinute = 60
-
-  /// The line a failed check (the Check action) leaves, for `reason`, in its words.
-  public static func checkFailed(_ reason: String) -> String {
-    "Check for new crashes failed: \(reason)"
-  }
-
-  /// The line a failed check leaves when its `step` failed for `reason`, naming the step.
-  public static func checkFailed(_ step: CheckStep, _ reason: String) -> String {
-    checkFailed("\(checkStepName(step)): \(reason)")
-  }
-
-  /// The name a check's failure line gives `step`.
-  public static func checkStepName(_ step: CheckStep) -> String {
-    switch step {
-    case .devicePull: "the device pull"
-    case .alertAgent: "the alert agent"
-    }
-  }
-
-  /// Why a kickstart failed: launchctl exited `code`.
-  public static func launchctlExited(_ code: Int32) -> String {
-    "launchctl exited \(code)"
-  }
-
-  /// Why a kickstart failed: launchctl never started, for `reason`.
-  public static func launchctlCouldNotStart(_ reason: String) -> String {
-    "launchctl could not start: \(reason)"
-  }
 
   // MARK: Settings section
 
@@ -113,6 +103,8 @@ public enum MenuText {
   public static let agentsHeader = "AGENTS"
   /// The Settings section's group of device switches.
   public static let devicesHeader = "DEVICES"
+  /// The action under Settings, which opens the triage window's Devices panel.
+  public static let addDevice = "Add device…"
   /// The Settings section's group for the menu-bar app itself.
   public static let crashwardenHeader = "CRASHWARDEN"
   /// Why a switch failed: its command timed out.
@@ -143,6 +135,46 @@ public enum MenuText {
     "the command could not start: \(reason)"
   }
 
+  // MARK: Device snoozes
+
+  /// A stale device's trailing words: it needs attention, unsnoozed.
+  public static let snoozeStale = "not copied"
+  /// A lapsed snooze's trailing words.
+  public static let snoozeLapsed = "snooze ended"
+  /// A snoozed device's trailing words when its end is not a time this app reads.
+  public static let snoozedNoDate = "snoozed"
+
+  /// A snoozed device's trailing words, its end as a short `day`.
+  public static func snoozedUntil(_ day: String) -> String {
+    "snoozed until \(day)"
+  }
+
+  /// A snooze item's title.
+  public static func snoozeTitle(_ action: SnoozeAction) -> String {
+    switch action {
+    case .snooze(.week): "Snooze 1 week"
+    case .snooze(.twoWeeks): "Snooze 2 weeks"
+    case .snooze(.month): "Snooze 1 month"
+    case .unsnooze: "Unsnooze"
+    case .reset: "Reset snoozes"
+    }
+  }
+
+  /// What the Reset snoozes button does, for its tooltip.
+  public static let resetSnoozesHelp =
+    "Move the snooze file nobody can read aside, so devices can be snoozed again. It is kept, "
+    + "not deleted, and every device is unsnoozed."
+
+  /// The line a failed snooze command (`action`) leaves, for `reason`.
+  public static func snoozeFailed(_ reason: String, action: SnoozeAction) -> String {
+    let what =
+      switch action {
+      case .snooze: "Snooze"
+      case .unsnooze, .reset: snoozeTitle(action)
+      }
+    return "\(what) failed: \(reason)"
+  }
+
   // MARK: The bar, spoken
 
   /// The words after the bar's count when VoiceOver reads it: the kit's `BarSpeech` reads
@@ -151,25 +183,38 @@ public enum MenuText {
   /// has no count and the gray dot, so the label never claims all clear then.
   public static let triagePhrase = CountPhrase(singular: "needs triage", plural: "need triage")
 
-  /// What VoiceOver reads for a health row's dot.
-  public static func lightName(_ light: Light) -> String {
-    switch light {
-    case .good: "healthy"
-    case .attention: "needs a look"
-    case .unknown: cannotJudge
-    case .pending: checking
-    case .off: "switched off"
-    }
-  }
-
   // MARK: Health
 
   /// A health row whose command has not answered yet.
   public static let checking = "checking"
   /// A health row whose command gave no usable answer.
   public static let cannotJudge = "cannot judge"
-  /// Why: the status command ran past its timeout.
-  public static let statusTimedOut = "the status command timed out"
+  /// A health row whose command is slow and has never answered.
+  public static let waitingToAnswer = "waiting to answer"
+  /// Why a waiting row has nothing to show.
+  public static let waitingNote = "slow to answer, and it has not answered yet"
+  /// Why a held row shows an old answer.
+  public static let heldNote = "slow to answer, so this is its last answer"
+
+  /// `first` of several things still to look at, with how many `more` there are.
+  public static func andMore(_ first: String, more: Int) -> String {
+    more == 0 ? first : "\(first), and \(more) more"
+  }
+
+  /// What a slow tool last said (`detail`), with the time it said it.
+  public static func held(_ detail: String, time: String) -> String {
+    "\(detail), as of \(time)"
+  }
+
+  /// That a tool is overdue, in whole hours awake without an answer.
+  public static func overdue(ageSeconds: Double) -> String {
+    "no answer for \(Int(ageSeconds) / secondsPerHour) h"
+  }
+
+  /// When an overdue tool last answered, or that it never did.
+  public static func lastAnswer(time: String?) -> String {
+    time.map { "it last answered at \($0)" } ?? "it has not answered since the app started"
+  }
 
   /// Why: the status command never started, for `reason`.
   public static func statusCouldNotStart(_ reason: String) -> String {
@@ -210,7 +255,7 @@ public enum MenuText {
     "waiting.json is more than \(Int(WaitingFile.staleAfter) / secondsPerHour) hours old"
   /// A stale `waiting.json` while the alerts are switched off, which is stale by design:
   /// in the Settings switch's and the health row's own words.
-  public static let alertsSwitchedOff = "\(switchName(.crashsieve)): \(lightName(.off))"
+  public static let alertsSwitchedOff = "\(switchName(.crashsieve)): \(Light.off.spokenName)"
   /// `waiting.json` was built further ahead than the clock allows.
   public static let waitingFuture = "waiting.json was built in the future"
   /// Why a file could not be read: the path names a folder, a pipe, or a device.
@@ -239,10 +284,8 @@ public enum MenuText {
 
   // MARK: Settings
 
-  /// The install command, as run from crashwarden's folder.
-  private static let installCommand = "python menubar/menubar.py --mode install"
   /// The one row when there is no settings file.
-  public static let noSettings = "Not set up yet: from crashwarden's folder, run \(installCommand)"
+  public static let noSettings = "Crashwarden is not set up yet. Open triage… to run Setup."
   /// The settings file is over its cap.
   public static let settingsTooLarge =
     "the settings file is over \(MenubarSettings.maxBytes / bytesPerKiB) KiB"
@@ -251,8 +294,7 @@ public enum MenuText {
 
   /// The one row when the settings file was refused, for `reason`.
   public static func badSettings(_ reason: String) -> String {
-    "The settings could not be read: \(reason). From crashwarden's folder, run "
-      + "\(installCommand) again."
+    "The settings could not be read: \(reason). Open triage… to run Setup or reinstall Crashwarden."
   }
 
   /// The settings file names another format.

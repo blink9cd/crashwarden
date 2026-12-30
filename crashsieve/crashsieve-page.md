@@ -41,28 +41,30 @@ same for both, which is what lets `--to` replace a page written either way.
   header's band spans the window, but its contents sit in the same centered column as the
   sidebar and list below, so the title lines up with them at any width. When crashkeep's
   `presence.json` matches a swept archive and at least one source report (`.ips`, `.hang`,
-  `.dmp`) was swept, the header adds a `Saved from Mac pruning:` line beneath `Swept`
+  `.dmp`, `.panic`) was swept, the header adds a `Saved from Mac pruning:` line beneath `Swept`
   showing how many swept reports are deleted and retired (omitting the deleted count when
   crashkeep's last run was incomplete).
-- **Health**: one row each for crashkeep, the alert agent, and devicepull, with a verdict
-  word (Healthy, Off, Needs a look, or Cannot judge) and the first line of that agent's
-  status. Off is an agent switched off on purpose, whose status exits 0: its row is a
-  neutral gray, never Healthy's green, and does not open. A row that needs a look or
-  cannot be judged opens to that whole line (up to 2,048 characters) and the
-  command that asks the agent again, `python <script> --mode status`, run in the agent's
-  own folder (`crashsieve.py` answers for the alert agent).
-  crashkeep and devicepull are asked through their own `--mode status`, with no shell, a
-  10-second timeout, and at most 64 KiB of output; a sibling that is not beside crashsieve
-  reads `not installed`. A sibling's status runs only when its script, the folder holding
-  it, and that folder's `src` folder when there is one (the sibling imports from it) are
-  owned by you and writable by neither group nor others; otherwise its row reads
-  Cannot judge, with a fixed reason such as `status script is not owned by you` or
-  `status script's folder is writable by others`. A sibling reads Off when its status
-  exits 0 with the line `<name>: off (switched off)`, the off summary every crashwarden
-  agent prints. The alert agent's row is judged in process, gathered exactly as its
-  `--mode status` gathers it: launchd's off switch while the plist is installed, the alert
-  record, launchd's loaded answer, and the installed daily time against the config's, so
-  the row and `--mode status` always give the same verdict and first line.
+- **Health**: one row each for crashkeep, the alert agent, and devicepull, which has none on Windows
+  since it cannot run there, with a verdict word (Healthy, Off, Waiting, Needs a look, or Cannot
+  judge) and the first line of that agent's status. Off is an agent switched off on purpose, whose
+  status exits 0: its row is a neutral gray, never Healthy's green, and does not open. Waiting, in
+  the same gray and also closed, is an agent whose status ran out of time or exited 75: the page
+  keeps no earlier answer to show, and a slow Mac is not a fault. A row that needs a look or cannot
+  be judged opens to that whole line (up to 2,048 characters) and the command that asks the agent
+  again, `python <script> --mode status`, run in the agent's own folder (`crashsieve.py` answers for
+  the alert agent). crashkeep and devicepull are asked through their own `--mode status`, with no
+  shell, a 10-second timeout, and at most 64 KiB of output; a sibling that is not beside crashsieve
+  reads `not installed`. A sibling's status runs only when its script, the folder holding it, and
+  that folder's `src` folder when there is one (the sibling imports from it) are owned by you and
+  writable by neither group nor others; otherwise its row reads Cannot judge, with a fixed reason
+  such as `status script is not owned by you` or `status script's folder is writable by others`. A
+  sibling reads Off when its status exits 0 with the line `<name>: off (switched off)`, the off
+  summary every crashwarden agent prints. The alert agent's own launchctl calls, or its one schtasks
+  call on Windows, are bounded at 10 seconds each here, so a slow machine does not hold up an alert
+  run. The alert agent's row is judged in process, gathered exactly as its `--mode status` gathers
+  it: launchd's off switch while the plist is installed, the alert record, launchd's loaded answer,
+  and the installed daily time against the config's, so the row and `--mode status` always give the
+  same verdict and first line.
 - **Nine triage groups**, switched without script, or eleven when bucket rules exist and the
   sweep found any signature (below): *Needs triage* (signatures the store does not know,
   open leads grown past their mark, and suspect bursts with any unrecorded signature), then
@@ -91,16 +93,18 @@ same for both, which is what lets `--to` replace a page written either way.
   it), watchOS (or `Watch OS`), visionOS (or `xrOS`), then Other for any other or none, in
   that order. A signature's OS is its newest report's. Needs triage's suspect bursts follow
   under their own heading.
-- **A signature row** (Needs triage) shows its size, a quiet source pill, the process, its
-  report count, optional `deleted`/`retired` presence pills across all of the signature's
-  reports (`all deleted` / `N deleted`, `all retired` / `N retired`) when crashkeep's
-  `presence.json` applies, its entry's label when it has one, and `launched by <process>`
-  when the newest report's responsible process is another one. Beneath that is the error
-  line, then the executable path and first and last seen times. It opens to its store
+- **A signature row** (Needs triage) shows its size, its access when known, a quiet source
+  pill, the process, its report count, optional `deleted`/`retired` presence pills across
+  all of the signature's reports (`all deleted` / `N deleted`, `all retired` / `N retired`)
+  when crashkeep's `presence.json` applies, its entry's label when it has one, and
+  `launched by <process>` when the newest report's responsible process is another one.
+  Beneath that is the error line, then the executable path and first and last seen
+  times, and for a coarse signature (crashsieve.md, *Windows minidumps*) the words
+  `many bugs can share this location; may group more than one bug`. It opens to its store
   entry's summary and link, its next step, one sample stack (the newest report's first five
-  frames with a known symbol), and every listed report, with its time, source, optional
-  `deleted` or `retired` pill, file, termination and frames, behind a nested "All N reports"
-  toggle. A sanitizer report's row also shows its
+  frames with a known symbol), and every listed report,
+  with its time, source, optional `deleted` or `retired` pill, file, termination and
+  frames, behind a nested "All N reports" toggle. A sanitizer report's row also shows its
   sidecar's `producer`, `target` and `link`, each labeled and only when present; the link
   is shown as text, never made a link, since the producer wrote it. Its next step is a
   grown lead's growth since its entry last changed, or for an unrecorded signature the
@@ -113,19 +117,28 @@ same for both, which is what lets `--to` replace a page written either way.
   characters or holding a character the page would spell out, shows the `'<store>'`
   placeholder instead.
 - **A report's source** names the reader that read it: *Crash report* (`.ips`, or any file
-  read as one), *Hang report* (`.hang`), *Minidump* (`.dmp`) or *Sanitizer*, which reads
+  read as one), *Hang report* (`.hang`), *Minidump* (`.dmp`), *Kernel dump* (`.dmp`),
+  *Kernel panic* (`.panic`) or *Sanitizer*, which reads
   *Sanitizer · `<producer>`* when its sidecar names a producer, such as a fuzzer (the producer
   is untrusted, so it is escaped, its control characters spelled out, and capped like any
   report text). The summary's pill lists each distinct source
   among all the signature's reports, newest report's first, joined by commas. Entry rows,
   bursts, unreadable files and simulated dumps show no source.
 - **An entry row** (every verdict group) stands for one store entry's signatures on one OS,
-  so an entry seen on two OSes is a row in each. It shows the entry's label, its size (the
-  largest of those signatures'), the error line of its newest signature, its report and
-  signature counts and when it was last seen. It opens to the entry's summary and link,
-  that newest signature's sample stack, and its signatures, newest first: each one's size,
-  process, report count, exception and signal, and last seen. Entry rows sort by last seen,
-  newest first.
+  so an entry seen on two OSes is a row in each. It shows its size (the largest of those
+  signatures'), its access when known (the strongest), the entry's label, the error line
+  of its newest signature, its report and signature counts and when it was last seen. It
+  opens to the entry's summary and link, that newest signature's sample stack, and its
+  signatures, newest first: each one's size, access when known, process, report count,
+  exception and signal, last seen, and the same words when it is coarse. Entry rows sort by
+  last seen, newest first.
+- **An open lead with no report in the sweep** is a row of *Investigating* after the leads
+  that have one, under the *Other* heading, so a lead stays on the page until it is ruled on.
+  It shows the entry's label and the day it was first seen, with no size, and says why it has
+  no counts: `no crash signature` when the entry holds none (crashsieve.md, *Leads with no
+  signature*), or `no kept report` when it holds signatures but the sweep read no report of
+  any. It opens to the entry's summary and link. An entry with no report under any other
+  verdict is a finding already ruled on, so the page leaves it to the ledger.
 - A store link is a link only when it is `http` or `https` and at most 256 characters long
   as shown (with any invisible or blank character spelled out); any other is shown as
   text. Every value wraps, so nothing on the page scrolls sideways.
@@ -151,34 +164,49 @@ of these that applies:
    in `__pthread_kill`, and its abort says more;
 6. `killed by the system`, for a SIGKILL.
 
-#### Size: how much a crash is worth a look
+#### Severity: how much a crash is worth a look
 
-Each signature's size comes from its newest report, by the first rule that holds, top
-down, and shows as a word (never a color alone) beside the error line that explains it. A
-*bad access* is a SIGSEGV or SIGBUS; an access exception with SIGKILL is a code-signing
-kill.
+Each signature's severity is the worst among its reports (`cs_size.signature_triage`), by the
+first rule that holds, top down, and shows as a word (never a color alone) beside the 1st-party /
+3rd-party pill (highest-priority party among its reports) and the error line that explains it. A
+*bad access* is a SIGSEGV or SIGBUS; an access exception with SIGKILL is a code-signing kill.
 
-A sanitizer report (`sanitizer-reports.md`) takes only the first three rows, and every
+A sanitizer report (`sanitizer-reports.md`) takes only the sanitizer rows, and every
 other report skips them: crashsieve tells the two apart by which reader read the file,
 since a sanitizer report's every field is the crashed program's own text, which could name
-any exception or signal. Its tool is the `SUMMARY:` line's, shown as its termination.
+any exception or signal. Its tool is the `SUMMARY:` line's, shown as its termination. A
+Windows minidump, which has no signal, likewise takes only the Windows rows, and no other
+report takes them.
 
-| Size | When |
+| Severity | When |
 | --- | --- |
-| Large | a sanitizer report whose tool is exactly AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer |
-| Small | a sanitizer report whose tool is `libFuzzer` and whose kind is `timeout` or `out-of-memory`: a run stopped, not damage found |
-| Medium | any other sanitizer report |
-| Large | a bad access at an address of 0x1000 or above |
-| Large | an abort message naming AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer, or one of their runtimes among the kept frames |
-| Large | an abort message about a damaged heap (`corrupt`, `free block`, `double free`, `was not allocated`, `checksum for freed object`, any case) |
-| Large | EXC_BAD_INSTRUCTION, or SIGILL |
+| Critical | an Apple kernel panic (`bug_type` 210 / `.panic`), or a Windows kernel dump with a memory-corruption / security bugcheck |
+| Critical | Windows: FAIL_FAST with reason 2, an overwritten stack cookie |
+| Critical | a bad access (or Windows ACCESS_VIOLATION) at 0x1000 or above with `exec` or `write` access |
+| Critical | any High memory or instruction corruption in a 1st-party (Apple or Microsoft) binary |
+| High | a sanitizer report whose tool is exactly AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer (Critical if 1st-party) |
+| High | Windows: ILLEGAL_INSTRUCTION, HEAP_CORRUPTION, or ACCESS_VIOLATION at 0x1000 or above (Critical if 1st-party) |
+| High | a bad access at an address of 0x1000 or above |
+| High | an abort message naming AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, MemorySanitizer or LeakSanitizer, or one of their runtimes among the kept frames |
+| High | an abort message about a damaged heap (`corrupt`, `free block`, `double free`, `was not allocated`, `checksum for freed object`, any case) |
+| High | EXC_BAD_INSTRUCTION, or SIGILL |
 | Medium | a bad access below 0x1000 (the null page), or at no stated address |
 | Medium | EXC_BREAKPOINT or SIGTRAP (an assertion, a Swift `fatalError`), or EXC_GUARD |
 | Medium | SIGABRT with an abort message |
-| Small | SIGKILL (jetsam, a watchdog, code signing) |
-| Small | a self-signal (as in the error line) |
-| Small | a hang |
+| Medium | any other sanitizer report or Windows dump |
+| Low | a sanitizer report whose tool is `libFuzzer` and whose kind is `timeout` or `out-of-memory`: a run stopped, not damage found |
+| Low | SIGKILL (jetsam, a watchdog, code signing) |
+| Low | a self-signal (as in the error line) |
+| Low | a hang |
 | Medium | anything else |
+
+#### Access: what the fault did
+
+Beside the size, a signature shows the strongest access among its reports, `exec`,
+`write`, or `read`, as a word (never a color alone): the access the crash report's own
+syndrome names (`crashsieve.md`, the `access` field). A signature whose reports cannot say
+shows no access word. An entry row shows the strongest access among its signatures. The
+page's order is unchanged: newest first.
 
 ### Where it is written
 
@@ -213,21 +241,35 @@ never newer than the page it summarizes:
              "fixed": 1, "ours": 1, "ignored": 1, "unreadable": 1},
   "waiting": [
     {"signature": "0123456789ab", "process": "SampleApp", "reports": 4,
-     "grew_from": 2, "last": "2021-03-05T04:00:00+00:00"}
-  ]
+     "grew_from": 2, "last": "2021-03-05T04:00:00+00:00",
+     "size": "High", "severity": "High", "party": "third-party",
+     "party_label": "3rd-party", "error": "EXC_BAD_ACCESS / SIGSEGV"}
+  ],
+  "signatures": {"0123456789ab": 4},
+  "bursts": ["ba9876543210"],
+  "newest": {"0123456789ab": "2021-03-05T04:00:00+00:00"}
 }
 ```
 
 - `groups` holds every group's count but Simulated's and the two bucket groups', the
   page's own count, in the page's order; a burst is counted under `waiting` but never
   listed. A quiet or silent bucket holds runs their owners started, so the list counts
-  only what needs a look.
+  only what needs a look. `investigating` mirrors the page's *Investigating*, so it includes
+  the open leads with no report in the sweep.
 - `waiting` lists the newest 20 waiting signatures, newest first. `grew_from` is a grown
   lead's report count at its mark, else `null`; `last` is the newest report's capture time
   with its offset, or `null` when none parses.
+- `signatures` names every waiting signature with its report count, listed or not, and
+  `bursts` every waiting burst by id, so a client can keep each quiet until it changes.
+  `newest` gives each named signature's newest report, as `last` does, so a client can tell a new
+  crash from a count that dropped and rose; one whose time is not known has only its count. All
+  three were added within format 1: an older file has none of them.
 - `process` is shown and clipped as the page shows it (256 characters, hidden characters
   spelled out), and the file is ASCII, so it holds nothing the page would have hidden.
-- The whole file is at most 64 KiB: past it, rows go from the end until it fits.
+- The whole file is at most 64 KiB: past it, rows go from the end until it fits. The names
+  take the room the rows leave (about 2,400 fit), bursts dropped first, and the `newest` times
+  the room the names leave. A client can tell some
+  are missing, since the names then number fewer than `groups.waiting`.
 - It is `0600` and replaced atomically, like the page. It is refused (in `page` before the
   sweep, at exit 2; in `alert` before the page is built, as the `page not written` problem)
   when it is a link or not a regular file, or a file that does not begin as an earlier

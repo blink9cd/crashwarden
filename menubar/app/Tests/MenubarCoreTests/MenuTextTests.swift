@@ -21,51 +21,31 @@ import Testing
   #expect(MenuText.healthHeader == "HEALTH")
   #expect(MenuText.nothingWaiting == "None")
   #expect(MenuText.grew == "grew")
-  #expect(MenuText.countOverflow == "99+")
 }
 
 @Test func theActionsTitles() {
-  #expect(MenuText.openCrashReportPage == "Open crash report page")
+  #expect(MenuText.openCrashTriage == "Open triage…")
+  #expect(MenuText.openFullHTMLReport == "Open status page")
   #expect(MenuText.checkForCrashes == "Check for new crashes now")
   #expect(MenuText.quit == "Quit")
   #expect(MenuText.checkingTrailing == "Checking…")
 }
 
-@Test func theNotSetUpRows() {
+@Test func theNotSetUpRowsNameNoCommand() {
   #expect(
-    MenuText.noSettings
-      == "Not set up yet: from crashwarden's folder, run python menubar/menubar.py --mode install"
-  )
+    MenuText.noSettings == "Crashwarden is not set up yet. Open triage… to run Setup.")
   #expect(
     MenuText.badSettings("not the settings JSON")
-      == "The settings could not be read: not the settings JSON. From crashwarden's folder, "
-      + "run python menubar/menubar.py --mode install again.")
+      == "The settings could not be read: not the settings JSON. "
+      + "Open triage… to run Setup or reinstall Crashwarden.")
   #expect(MenuText.isLink == "the settings file is a link")
 }
 
 @Test func theCheckFailureLines() {
   #expect(
-    MenuText.checkFailed("the device pull took over 5 minutes")
-      == "Check for new crashes failed: the device pull took over 5 minutes")
-  #expect(
-    MenuText.checkFailed(.devicePull, "launchctl timed out")
-      == "Check for new crashes failed: the device pull: launchctl timed out")
-  #expect(
     MenuText.checkFailed(.alertAgent, "launchctl exited 5")
       == "Check for new crashes failed: the alert agent: launchctl exited 5")
-  #expect(MenuText.launchctlExited(5) == "launchctl exited 5")
-  #expect(MenuText.launchctlTimedOut == "launchctl timed out")
-  #expect(
-    MenuText.launchctlCouldNotStart("no such file") == "launchctl could not start: no such file")
   #expect(MenuText.notRegularFile == "not a regular file")
-}
-
-@Test func eachLightHasASpokenName() {
-  #expect(MenuText.lightName(.good) == "healthy")
-  #expect(MenuText.lightName(.attention) == "needs a look")
-  #expect(MenuText.lightName(.unknown) == MenuText.cannotJudge)
-  #expect(MenuText.lightName(.pending) == MenuText.checking)
-  #expect(MenuText.lightName(.off) == "switched off")
 }
 
 @Test func eachSwitchFailureHasItsWords() {
@@ -85,8 +65,8 @@ import Testing
   (BarState(count: nil, dot: nil), "Crashwarden: all clear"),
   (BarState(count: "3", dot: .attention), "Crashwarden: 3 need triage"),
   (BarState(count: "99+", dot: .attention), "Crashwarden: 99+ need triage"),
-  (BarState(count: nil, dot: .attention), "Crashwarden: something needs a look"),
-  (BarState(count: nil, dot: .unknown), "Crashwarden: something cannot be judged"),
+  (BarState(count: nil, dot: .attention), "Crashwarden: alert"),
+  (BarState(count: nil, dot: .unknown), "Crashwarden: status unknown"),
   (BarState(count: "1", dot: .attention), "Crashwarden: 1 needs triage"),
   (BarState(count: "3", dot: .finding), "Crashwarden: 3 need triage"),
   (BarState(count: "1", dot: .finding), "Crashwarden: 1 needs triage"),
@@ -99,4 +79,22 @@ func theBarLabelIsSpoken(state: BarState, spoken: String) {
 
 @Test func theBarsPhraseIsNeedsTriage() {
   #expect(MenuText.triagePhrase == CountPhrase(singular: "needs triage", plural: "need triage"))
+}
+
+@Test func waitingDetailFormatsTierErrorAndCount() {
+  #expect(MenuText.sizeLabel("critical") == "Critical")
+  #expect(MenuText.sizeLabel("High") == "High")
+  #expect(MenuText.sizeLabel("Medium") == "Medium")
+  #expect(MenuText.sizeLabel("low") == "Low")
+  #expect(MenuText.sizeLabel("large") == "Large")
+  #expect(MenuText.sizeLabel("small") == "Small")
+  #expect(MenuText.sizeLabel("other") == nil)
+  #expect(MenuText.sizeLabel(nil) == nil)
+  #expect(
+    MenuText.waitingDetail(size: "Critical", error: "heap-buffer-overflow", reports: 1)
+      == "Critical \u{00B7} heap-buffer-overflow \u{00B7} 1 crash")
+  #expect(
+    MenuText.waitingDetail(size: "Small", error: "", reports: 2)
+      == "Small \u{00B7} 2 crashes")
+  #expect(MenuText.waitingDetail(size: nil, error: nil, reports: 1) == "1 crash")
 }

@@ -1,13 +1,15 @@
-"""Collect reports from files and folders, and render a sweep as a table or as JSON.
+"""Sweep reports into signatures and bursts, and render them as a table or as JSON.
 
-The table is for a person: simulated dumps first, one line each, then new signatures, each
-with its reports, then each known signature on one line, then bursts, then anything
-unreadable. With a rules file (`cs_buckets`), each signature carries its bucket
-(`cs_bucketing`): the table lists new signatures under one heading per bucket, most visible
-first, a silent bucket as its heading line alone, and the JSON gives each signature a
-`bucket` object. With no rules, no claim file is read and both renderings are exactly as
-they were before buckets existed. The JSON carries every field
-for a script to read. A sweep narrowed to one signature or one burst
+`cs_collect` finds and reads the files; this groups, tags and shows them.
+
+The table is for a person: simulated dumps first, one line each, then new signatures, worst
+first by size and then access (`cs_size.triage_key`), each with its reports, then each known
+signature on one line, then bursts, then anything unreadable. With a rules file
+(`cs_buckets`), each signature carries its bucket (`cs_bucketing`): the table lists new
+signatures under one heading per bucket, most visible first, a silent bucket as its heading
+line alone, and the JSON gives each signature a `bucket` object. With no rules, no claim
+file is read and both renderings are exactly as they were before buckets existed. The JSON
+carries every field for a script to read. A sweep narrowed to one signature or one burst
 (`select_files`, `restrict`) has a detail view instead: every field of every report in it.
 
 Report fields are untrusted text, so both renderings are safe to print whatever a report
@@ -21,32 +23,33 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import cs_bucketing
 import cs_claims
 import stdio_utf8
 from cs_buckets import SILENT, WILD, Bucket, BucketsError, Rules
-from cs_dump_row import dump_row
+from cs_collect import DUMP_SUFFIX, HANG_SUFFIX
+from cs_collect import collect as collect
 from cs_group import DEFAULT_WINDOW, Burst, by_signature, find_bursts, signature_id
+from cs_kernel_dump import WindowsKernelDumpRow
 from cs_minidump import SIMULATED
-from cs_row import Row, SanitizerRow, Unreadable, capture_time, hang_row, read_row
-from cs_sanitizer import REPORT_SUFFIX, SIDECAR_SUFFIX, is_sanitizer_file, sanitizer_row
+from cs_panic import PanicRow
+from cs_party import party_label
+from cs_plugins import ReportParserPlugin
+from cs_row import COARSE_NOTE, Row, SanitizerRow, Unreadable, capture_time
+from cs_size import signature_triage, size_of, triage_key
 from cs_store import Store
 
-#: The report suffixes a walked folder yields; a file named directly is read whatever it is.
-SUFFIXES = (".ips", ".hang", ".dmp", REPORT_SUFFIX)
-#: A sanitizer report's sidecar name ends so; it is read through its report, never alone.
-_SIDECAR_END = REPORT_SUFFIX + SIDECAR_SUFFIX
 _INDENT = "    "
-_HANG = ".hang"
-_DUMP = ".dmp"
 #: The width of a detail view's field labels, so the values line up.
 _LABEL_WIDTH = 13
 #: Each report's source as the page names it, by the reader that read it.
 CRASH_REPORT = "Crash report"
 HANG_REPORT = "Hang report"
+KERNEL_DUMP = "Kernel dump"
+KERNEL_PANIC = "Kernel panic"
 MINIDUMP = "Minidump"
 SANITIZER = "Sanitizer"
 #: Between "Sanitizer" and a sidecar's producer: a middle dot with a space either side.
@@ -73,97 +76,37 @@ class Sweep:
     bad_claims: tuple[Unreadable, ...] = ()
 
 
-def _files(paths: Sequence[Path]) -> list[Path]:
-    """Every report file under `paths`: each folder walked and sorted, each file as named.
-
-    A file named directly is taken whatever its suffix, because the person asked for it;
-    a name that is neither a folder nor readable becomes Unreadable when it is read. A
-    sanitizer report's sidecar named directly stands for its report, since a sidecar is
-    never a report of its own; a walked folder never yields one (`.json` is no suffix).
-    """
-    found: list[Path] = []
-    for path in paths:
-        if path.is_dir():
-            found.extend(
-                sorted(
-                    p
-                    for p in path.rglob("*")
-                    if p.suffix.lower() in SUFFIXES and p.is_file()
-                )
-            )
-        elif path.name.lower().endswith(_SIDECAR_END):
-            found.append(path.with_name(path.name[: -len(SIDECAR_SUFFIX)]))
-        else:
-            found.append(path)
-    return found
-
-
-def _read(path: Path) -> Row | Unreadable:
-    """The row for one file, or why it could not be read.
-
-    A file of no known suffix is a sanitizer report when it starts like one, else `.ips`.
-    """
-    if path.suffix.lower() == _HANG:
-        try:
-            return hang_row(path)
-        except OSError as exc:
-            return Unreadable(str(path), str(exc))
-    if path.suffix.lower() == _DUMP:
-        return dump_row(path)
-    if is_sanitizer_file(path):
-        return sanitizer_row(path)
-    return read_row(path)
-
-
 def source_label(row: Row) -> str:
     """The page's name for the kind of report `row` was read from.
 
-    It follows `_read`: a sanitizer row by its class, never by its name (a sniffed one may
-    have any), a `.hang` or `.dmp` file by its suffix, and anything else was read as `.ips`.
+    It follows `cs_collect.read_report`: sanitizer, Windows kernel dump, and Apple kernel
+    panic rows by their class, never by their name alone; a `.hang` or `.dmp` file by its
+    suffix; and anything else was read as `.ips`.
     A sanitizer row names its sidecar's producer when it has one; that is untrusted text,
     left for the page to escape and cap.
     """
     if isinstance(row, SanitizerRow):
-        return (
-            SANITIZER + _PRODUCER_SEPARATOR + row.producer
-            if row.producer
-            else SANITIZER
-        )
+        producer = row.producer
+        return SANITIZER + _PRODUCER_SEPARATOR + producer if producer else SANITIZER
+    if isinstance(row, WindowsKernelDumpRow):
+        return KERNEL_DUMP
+    if isinstance(row, PanicRow):
+        return KERNEL_PANIC
     suffix = Path(row.file).suffix.lower()
-    if suffix == _HANG:
+    if suffix == HANG_SUFFIX:
         return HANG_REPORT
-    return MINIDUMP if suffix == _DUMP else CRASH_REPORT
-
-
-def collect(
-    paths: Sequence[Path], *, since: date | None
-) -> tuple[tuple[Row, ...], tuple[Unreadable, ...]]:
-    """Read every report under `paths`; keep rows captured on or after `since`.
-
-    A row whose capture time does not parse is kept: dropping it would hide a report the
-    person cannot date any other way.
-    """
-    rows: list[Row] = []
-    unreadable: list[Unreadable] = []
-    for path in _files(paths):
-        result = _read(path)
-        if isinstance(result, Unreadable):
-            unreadable.append(result)
-            continue
-        when = capture_time(result)
-        if since is None or when is None or when.date() >= since:
-            rows.append(result)
-    return tuple(rows), tuple(unreadable)
+    return MINIDUMP if suffix == DUMP_SUFFIX else CRASH_REPORT
 
 
 def _is_simulated(row: Row) -> bool:
     """Whether `row` is a simulated dump: the one place that rule is decided.
 
-    Only a dump can be: `_read` gives a `.dmp` file, and only one, to the dump reader, which
-    names the exception from a numeric code. An `.ips` report's exception type is untrusted
-    text, and one reading "simulated" would otherwise be set apart and never alert.
+    Only a dump can be: `cs_collect.read_report` gives a `.dmp` file, and only one, to the
+    dump reader, which names the exception from a numeric code, macOS's or Windows' own. An
+    `.ips` report's exception type is untrusted text, and one reading "simulated" would
+    otherwise be set apart and never alert.
     """
-    return Path(row.file).suffix.lower() == _DUMP and row.exception == SIMULATED
+    return Path(row.file).suffix.lower() == DUMP_SUFFIX and row.exception == SIMULATED
 
 
 def sweep(
@@ -172,13 +115,14 @@ def sweep(
     since: date | None,
     window: timedelta = DEFAULT_WINDOW,
     rules: Rules = NO_RULES,
+    parsers: Sequence[ReportParserPlugin] = (),
 ) -> Sweep:
     """Collect the reports, set simulated dumps apart, find the rest's bursts, and tag them.
 
     With no rules, no claim file is read and no signature is tagged: every one is wild.
     A claim that cannot be used is listed in `bad_claims` and the sweep goes on.
     """
-    collected, unreadable = collect(paths, since=since)
+    collected, unreadable = collect(paths, since=since, parsers=parsers)
     rows = tuple(r for r in collected if not _is_simulated(r))
     simulated = tuple(r for r in collected if _is_simulated(r))
     bursts = tuple(find_bursts(rows, window))
@@ -211,13 +155,24 @@ def only_bucket(result: Sweep, name: str, rules: Rules) -> Sweep:
 
 
 def _signature_line(signature: str, rows: list[Row]) -> str:
-    """A signature's summary: process, exception and signal, count, and top frame."""
+    """A signature's summary: size and access, process, exception and signal, count, top."""
     first = rows[0]
     top = first.frames[0] if first.frames else "?"
+    size, access, _party = signature_triage(rows)
     return (
-        f"{signature}  {first.process}  {first.exception}/{first.signal}  "
-        f"{len(rows)} report(s)  top: {top}"
+        f"{signature}  {size} {access}  {first.process}  "
+        f"{first.exception}/{first.signal}  {len(rows)} report(s)  top: {top}"
     )
+
+
+def _coarse_note(rows: Sequence[Row]) -> list[str]:
+    """The line under a coarse signature's own, nothing for any other."""
+    return [_INDENT + COARSE_NOTE] if rows[0].coarse else []
+
+
+def _ranked(new: Mapping[str, list[Row]]) -> list[tuple[str, list[Row]]]:
+    """*new*'s signatures worst first, by size then access; a tie keeps first-seen order."""
+    return sorted(new.items(), key=lambda item: triage_key(*signature_triage(item[1])))
 
 
 def _burst_line(burst: Burst) -> str:
@@ -252,7 +207,7 @@ def render_table(result: Sweep, store: Store) -> str:
     if result.buckets:
         lines.extend(_bucketed_new(result, new))
     else:
-        for signature, rows in new.items():
+        for signature, rows in _ranked(new):
             lines.extend(_new_block(signature, rows, ""))
     for signature, rows in groups.items():
         entry = store.lookup(signature)
@@ -260,6 +215,7 @@ def render_table(result: Sweep, store: Store) -> str:
             lines.append(
                 f"KNOWN  {signature}  {entry.slug} ({entry.verdict})  {len(rows)} report(s)"
             )
+            lines.extend(_coarse_note(rows))
     lines.extend(_burst_line(burst) for burst in result.bursts)
     unusable = (*result.unreadable, *result.bad_claims)
     lines.extend(f"UNREADABLE  {u.file}: {u.reason}" for u in unusable)
@@ -270,6 +226,7 @@ def _new_block(signature: str, rows: list[Row], link: str) -> list[str]:
     """A new signature's line, with a claim's link when it has one, then its reports."""
     shown_link = f"  link: {link}" if link else ""
     lines = [f"NEW    {_signature_line(signature, rows)}{shown_link}"]
+    lines.extend(_coarse_note(rows))
     lines.extend(f"{_INDENT}{row.time}  {row.file}" for row in rows)
     return lines
 
@@ -293,7 +250,7 @@ def _bucketed_new(result: Sweep, new: dict[str, list[Row]]) -> list[str]:
         lines.append(f"{key[1]}: {reports} report(s), {len(members)} signature(s)")
         if key[0] == SILENT:
             continue
-        for signature, rows in members.items():
+        for signature, rows in _ranked(members):
             lines.extend(_new_block(signature, rows, bucket_of(result, signature).link))
     return lines
 
@@ -301,40 +258,76 @@ def _bucketed_new(result: Sweep, new: dict[str, list[Row]]) -> list[str]:
 def _signature_record(
     signature: str, rows: list[Row], store: Store, result: Sweep
 ) -> dict[str, object]:
-    """One signature's JSON object: its ID, count, process, store entry and files.
+    """One signature's JSON object: ID, count, process, triage, store entry and files.
 
-    A tagged sweep adds the signature's bucket, so an untagged one keeps the shape it had
-    before buckets existed.
+    Its triage is `cs_size.signature_triage`'s size and access. A tagged sweep adds the
+    signature's bucket, so an untagged one keeps the shape it had before buckets existed.
     """
+    size, access, party = signature_triage(rows)
     entry = store.lookup(signature)
     known = None if entry is None else {"slug": entry.slug, "verdict": entry.verdict}
     record: dict[str, object] = {
         "id": signature,
         "count": len(rows),
         "process": rows[0].process,
+        "size": size,
+        "severity": size,
+        "party": party,
+        "party_label": party_label(party),
+        "access": access,
         "known": known,
         "files": [r.file for r in rows],
     }
     if result.buckets:
         record["bucket"] = asdict(bucket_of(result, signature))
+    if rows[0].coarse:
+        record |= {"coarse": True, "note": COARSE_NOTE}
     return record
+
+
+def _row_record(row: Row) -> dict[str, object]:
+    """One row's JSON object; `signed_extra` only when the row has any.
+
+    Few rows do, so every other one keeps the shape it had before the field existed.
+    """
+    record = asdict(row)
+    record["severity"] = size_of(row)
+    record["party_label"] = party_label(row.party)
+    if not row.signed_extra:
+        del record["signed_extra"]
+    return record
+
+
+def _newest_first(rows: Sequence[Row]) -> list[Row]:
+    """Return `rows` with parseable capture times newest-first, then untimed rows."""
+    timed: list[tuple[datetime, Row]] = []
+    untimed: list[Row] = []
+    for row in rows:
+        when = capture_time(row)
+        if when is None:
+            untimed.append(row)
+        else:
+            timed.append((when, row))
+    timed.sort(key=lambda pair: pair[0], reverse=True)
+    return [row for _, row in timed] + untimed
 
 
 def render_json(result: Sweep, store: Store) -> str:
     """The sweep as JSON: every row, signature, burst, unreadable file and simulated dump.
 
+    Rows are ordered newest-first so detail views showing `rows[0]` match the newest report.
     json.dumps escapes every non-ASCII character, a lone surrogate included, so the text
     is ASCII and any stream can carry it.
     """
     groups = by_signature(result.rows)
     document: dict[str, object] = {
-        "rows": [asdict(r) for r in result.rows],
+        "rows": [_row_record(r) for r in _newest_first(result.rows)],
         "signatures": [
             _signature_record(s, r, store, result) for s, r in groups.items()
         ],
         "bursts": [{**asdict(b), "suspect": b.suspect} for b in result.bursts],
         "unreadable": [asdict(u) for u in result.unreadable],
-        "simulated": [asdict(r) for r in result.simulated],
+        "simulated": [_row_record(r) for r in result.simulated],
     }
     if result.bad_claims:
         document["bad_claims"] = [asdict(u) for u in result.bad_claims]
@@ -373,17 +366,20 @@ def _report_block(row: Row) -> list[str]:
         ("path", row.path),
         ("parent", row.parent),
         ("responsible", row.responsible),
+        ("coalition", row.coalition),
         ("exception", row.exception),
         ("signal", row.signal),
         ("subtype", row.subtype),
+        ("access", row.access),
         ("termination", row.termination),
         ("thread", row.thread),
         ("build", row.build),
         ("producer", row.producer),
         ("target", row.target),
         ("link", row.link),
+        ("reason", row.reason),
+        ("also signed", " ".join(part for part in row.signed_extra if part)),
     ]
-    pairs.append(("reason", row.reason))
     pairs.extend(("abort", line) for line in row.abort)
     pairs.extend((f"frame {i}", frame) for i, frame in enumerate(row.frames))
     return [
@@ -406,14 +402,15 @@ def render_signature_detail(
     """One signature in full: its ID, process, count and store status, then each report.
 
     `rows` are the signature's own rows, at least one. `notes` follow the header line, one
-    each (the sourcewarden leads it may match, `cs_leads.confirm_lines`).
+    each (the sourcewarden leads it may match, `cs_leads.confirm_lines`), after the coarse
+    one when the signature is coarse.
     """
     entry = store.lookup(signature)
     status = "NEW" if entry is None else f"KNOWN {entry.slug} ({entry.verdict})"
     header = (
         f"SIGNATURE  {signature}  {rows[0].process}  {len(rows)} report(s)  {status}"
     )
-    return _detail(header, rows, notes)
+    return _detail(header, rows, (*_coarse_note(rows), *notes))
 
 
 def render_burst_detail(burst: Burst, rows: Sequence[Row]) -> str:

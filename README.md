@@ -1,186 +1,119 @@
 # crashwarden
 
-crashwarden keeps, triages, and scrubs macOS crash reports. macOS keeps only a few reports
-per process and deletes the oldest without notice; crashwarden copies each real crash out
-before that happens, groups the copies into known and new causes, and removes identifying
-data from a report before it is shared. Everything runs on your own Mac, and nothing it
-reads or writes is sent anywhere.
+**crashwarden** is a 100% local, zero-telemetry macOS crash preservation, deduplication, PII
+scrubbing, iOS/tvOS log pull, and native menu-bar triage suite. macOS keeps only a few crash
+reports per process and prunes the oldest without notice; crashwarden archives every real crash
+before it disappears, groups reports into signatures and bursts, scrubs identifying data before
+sharing, and lets you triage everything from a native menu-bar app or local browser page. On
+Windows, `crashkeep` and `crashsieve` archive, group, and announce crash dumps ([Windows](#windows)).
 
-It is a suite of five commands, one folder each:
+![Crashwarden interactive triage window](docs/triage-window.png)
 
-| Command | What it does | Its reference |
+![Crashwarden static sweep report page](docs/sweep-report.png)
+
+## How it works
+
+crashwarden is a suite of six commands, one folder each:
+
+| Command | What it does | Reference |
 | --- | --- | --- |
-| `crashkeep` | Copies each real crash report to an archive folder before macOS prunes it, from a LaunchAgent that runs whenever a report folder changes; also keeps the AddressSanitizer, UndefinedBehaviorSanitizer, and libFuzzer reports written into an optional inbox folder | [crashkeep/crashkeep.md](crashkeep/crashkeep.md) |
-| `devicepull` | Copies each configured device's crash logs, flat, into a folder crashkeep watches; an iPhone or iPad needs no Developer Mode with `route = "idevicecrashreport"` (libimobiledevice), and an Apple TV works when paired | [devicepull/devicepull.md](devicepull/devicepull.md) |
-| `crashsieve` | Reads crash reports, minidumps, and sanitizer reports; prints one row per report, grouped into signatures and bursts, marks the signatures your store already knows, records each verdict, freezes a signature's reports as evidence, notifies you about new signatures, and writes a local sweep page to read them in a browser | [crashsieve/crashsieve.md](crashsieve/crashsieve.md) |
-| `ips_scrub` | Scrubs an `.ips` report so it can be attached to a bug report, checks a scrubbed one, and writes a plain-text excerpt of it | [ips_scrub/ips_scrub.md](ips_scrub/ips_scrub.md) |
-| `menubar` | Builds, signs, and installs Crashwarden.app, a menu-bar app that shows how many crashes wait for a look and the health of crashkeep's, crashsieve's, and devicepull's agents, and starts it at login from a LaunchAgent; also checks it, and switches it off and on | [menubar/menubar.md](menubar/menubar.md) |
+| `crashkeep` | Copies macOS crash reports (`.ips`, `.hang`, `.dmp`) and optional sanitizer inbox logs to an archive via a LaunchAgent before macOS prunes them | [crashkeep/crashkeep.md](crashkeep/crashkeep.md) |
+| `devicepull` | Pulls crash logs from paired iPhones, iPads (`idevicecrashreport`, no Developer Mode), and Apple TVs (`xcrun devicectl`) into a folder `crashkeep` watches | [devicepull/devicepull.md](devicepull/devicepull.md) |
+| `crashsieve` | Deduplicates crash reports, minidumps, and sanitizer reports into signatures and bursts, tracks verdicts, alerts on new causes, and generates a local `sweep.html` page | [crashsieve/crashsieve.md](crashsieve/crashsieve.md) |
+| `ips_scrub` | Strips identifying data from `.ips` reports for bug filing, checks scrubbed files, and writes plain-text bug-report excerpts | [ips_scrub/ips_scrub.md](ips_scrub/ips_scrub.md) |
+| `menubar` | Builds, signs, and installs `Crashwarden.app`, a native macOS menu-bar app with an interactive triage window, native notifications, and agent health status | [menubar/menubar.md](menubar/menubar.md) |
+| `tray` | Installs and manages the Windows taskbar tray and interactive triage window via `tray_kit` | [tray/tray.md](tray/tray.md) |
 
-This page is the front door. Each command's reference covers its every option, file, and
-exit code.
+Every CLI argument is a named option, and each command's `--help` lists its options with their
+defaults.
+
+## Quick start (60-second dry run, zero install)
+
+Try crashwarden right now with Python 3.12 or newer (no LaunchAgents, no Inkscape, no
+codesigning setup, and no external packages required).
+
+Sweep the shipped sample reports in your terminal:
+
+```bash
+python3.12 crashsieve/crashsieve.py --mode sweep --path crashsieve/samples/reports
+```
+
+Or sweep your Mac's current crash reports directly (read-only):
+
+```bash
+python3.12 crashsieve/crashsieve.py --mode sweep --path ~/Library/Logs/DiagnosticReports
+```
+
+Render a local `sweep.html` triage page outside the repository and open it in your browser:
+
+```bash
+mkdir -p /tmp/crashwarden-demo
+python3.12 crashsieve/crashsieve.py --mode page --path crashsieve/samples/reports --to /tmp/crashwarden-demo/sweep.html
+open /tmp/crashwarden-demo/sweep.html
+```
+
+`--mode page` refuses a target inside a git checkout and also writes `waiting.json` beside the
+page file.
 
 ## Requirements
 
-- Python 3.12 or newer.
-- macOS for crashkeep, and for crashsieve's `install`, `uninstall`, `status`, `enable`,
-  `disable`, `alert`, and `page` modes, which load, switch, and read LaunchAgents through
-  `launchctl` and post notifications through `osascript`. crashsieve's other modes read
-  reports from any folder you name with `--path`, and ips_scrub reads and writes ordinary
-  files.
-- For devicepull, macOS, and each device's route: an iPhone or iPad copied through
-  `idevicecrashreport` needs libimobiledevice (`brew install libimobiledevice`) and no
-  Developer Mode; an Apple TV, copied through `xcrun devicectl`, needs Xcode installed and
-  the device paired with this Mac in Xcode.
-- For menubar, macOS 14 or newer and the Swift toolchain, from Xcode or its Command Line
-  Tools, which builds the app and runs its Swift tests. Its `install`, and
-  `build --sign`, also need `codesign`, which is part of macOS itself, and a codesign
-  identity (*The signing identity*, below).
-- For menubar's `build` and `install`, Inkscape 1.x, which renders Crashwarden.app's
-  icon, found through the `INKSCAPE` variable, then `PATH`, then the standard app bundle;
-  `sips` and `iconutil` are part of macOS.
-- git, for menubar's `install` and `build --sign`. Both ask git whether the signing file
-  sits inside a git checkout, and refuse one (*The signing identity*, below); `install`
-  also asks whether its own folder is a linked git worktree, and refuses one. A copy that
-  is not a git checkout at all, an unpacked archive for example, may run `install`: git's
-  own "not a git repository" answer counts as outside. Without git, both refuse.
-- Nothing else at run time: the commands use the standard library only.
+- **Python 3.12 or newer** (standard library only at run time).
+- **macOS** for `devicepull` and `menubar`; **macOS or Windows** for `crashkeep` and for
+  `crashsieve`'s agent and notification modes (`install`, `uninstall`, `status`, `enable`,
+  `disable`, `alert`, `page`). `crashsieve`'s offline sweep and triage modes and `ips_scrub`
+  operate on ordinary files on any platform.
+- **For `devicepull`**: `libimobiledevice` (`brew install libimobiledevice`) for iPhone or iPad
+  via `idevicecrashreport` (no Developer Mode required); Xcode with a paired device for Apple TV
+  via `xcrun devicectl`.
+- **For `menubar`**: macOS 14 or newer, the Swift toolchain (Xcode or Command Line Tools),
+  `codesign` (included with macOS), and `git` (used to verify signing config and checkout
+  location). `menubar/icon/AppIcon.icns` is shipped prebuilt; Inkscape 1.x (along with macOS's
+  `sips` and `iconutil`) is only needed if you regenerate the icon from the SVG sources.
 
 ## Install
 
-A bare `python3` is often older than 3.12 (macOS's own is 3.9). Check the interpreter you
-will use first:
+A bare `python3` on macOS is often older than 3.12 (macOS's system Python is 3.9). Check your
+interpreter first:
 
 ```bash
 python3.12 --version
 ```
 
-If that command is missing, or prints a release older than 3.12, install a newer Python
-(from python.org, or your package manager's `python3.12` or later) and use its name in
-place of `python3.12` below. Install into a virtual environment, because Homebrew and
-Debian Python refuse a system-wide `pip install`:
+Create a virtual environment and install the package metadata (Homebrew and Debian Python
+refuse a system-wide `pip install`):
 
 ```bash
 python3.12 -m venv .venv
-# shellcheck source=/dev/null # the activate script exists only once the line above has run
-source .venv/bin/activate
-pip install .
+.venv/bin/pip install .
 ```
 
-The `# shellcheck source=/dev/null` line is read only by ShellCheck, when it checks this
-page's shell snippets: it says the `activate` script cannot be followed before it exists.
-In your shell it is an ordinary comment, so copying it does nothing.
+Run commands with `.venv/bin/python`, or activate the environment in your shell
+(`. .venv/bin/activate`) to use bare `python` as shown below. Each script resolves its own
+modules from its own location, so commands work from the repository root or any other folder.
+All agents share a JSON status contract via `--mode status --format json`
+([cw_status/cw_status.md](cw_status/cw_status.md)), which `Crashwarden.app` and any external
+client can read.
 
-Inside the active virtual environment, `python` is that interpreter, which is the one every
-command below, and every command in each command's reference, uses. In a new shell, run
-`source .venv/bin/activate` again first. Installing adds no code to the environment and no
-command named after the suite: run each command by its script's path, such as
-`python crashsieve/crashsieve.py`.
-Each script finds its own modules and the shared libraries from its own location, so the
-commands below work from the repository's root folder, or from any other.
+## Full setup
 
-The commands import a few small libraries, each vendored whole at the top of this
-repository with its own tests and doc: `stdio_utf8`, `help_formatter`, `atomic_write`,
-`run_lock`, `bounded_run`, `os_schedule_gen`, and `launchd_agent`. `live_pid_guard` ships
-for `bounded_run`'s tests. Each has its reference beside it, for example
-[bounded_run/bounded_run.md](bounded_run/bounded_run.md) and
-[launchd_agent/launchd_agent.md](launchd_agent/launchd_agent.md). Beside the commands,
-`cw_launcher` decides how crashkeep's, crashsieve's, and devicepull's agents are started; a
-published copy always installs the direct form, in which the interpreter that ran install
-runs the script ([cw_launcher/cw_launcher.md](cw_launcher/cw_launcher.md)). `cw_status`,
-also beside the commands, is the shared status JSON that crashkeep, crashsieve, and
-devicepull print with `--mode status --format json`, and menubar prints in the same shape
-through `menubar_kit` ([cw_status/cw_status.md](cw_status/cw_status.md)). That JSON,
-crashsieve's `waiting.json`, and devicepull's `--mode set-device` are what the menu-bar app
-reads and runs, and any other client program may use them the same way.
+### 1. Archive macOS crashes (`crashkeep`)
 
-menubar builds its app with `signed_app`, which holds the steps to bundle, sign, verify,
-and install an app, and ships whole so the build runs here as it does at its source.
-`signed_app` imports the signing-setting reader and redaction from `swift_gate`, so
-`swift_gate` ships whole too; it is also the gate that runs the app's Swift tests at their
-coverage bar (*Tests*, below). With it come the libraries its modules import:
-`pyproject_config`, which reads its settings from `pyproject.toml`; `venv_prune`, which
-tells a virtual environment's folder apart from source; and `nested_checkout`, which
-finds the top of another git checkout. `tool_subdirs` ships because `pyproject_config`'s
-suite imports it. `inkscape_locate` ships because `signed_app`'s icon step imports it,
-and menubar's build runs Inkscape to render Crashwarden.app's icon. Each has its reference
-beside it, for example [signed_app/signed_app.md](signed_app/signed_app.md).
-
-menubar runs its build, install, status, and switch steps through `menubar_kit`, a small
-kit for a menu-bar app's command line, which ships whole with its tests, its doc, and its
-own Swift package, `menubar_kit/swift`, that the app's package depends on for its process
-runner, file watch, clock, and window fit
-([menubar_kit/menubar_kit.md](menubar_kit/menubar_kit.md)).
-
-### The signing identity
-
-menubar's `install`, and its `build` mode with `--sign`, sign Crashwarden.app with a
-codesign identity named in `~/.config/swift_gate/signing.toml`. `build` requires `--out`,
-the folder it assembles the app in, which must not already hold a Crashwarden.app:
-
-```bash
-python menubar/menubar.py --mode build --out "<build-folder>" --sign
-```
-
-The only other reader is swift_gate run with `--sign`, which, after a passing run, signs
-and verifies a copy of each executable the run built:
-
-```bash
-python swift_gate/swift_gate.py --path menubar/app --sign
-```
-
-The other commands, the samples, the tests (run as *Tests* below shows), and `build`
-without `--sign` need no identity. Without the file, `install` refuses and names the file
-to write.
-
-Any identity `codesign --sign` accepts works, and two need no paid Apple Developer
-membership: an Apple Development certificate, which Xcode makes for a free Apple
-account, and a self-made code-signing certificate, which Keychain Access's Certificate
-Assistant can create. A self-made certificate is not trusted until you say so: open it
-in Keychain Access, and under Trust set Code Signing to Always Trust, or the list below
-leaves it out (`-v` lists valid identities only). Make the folder, and list the
-identities in your keychain:
-
-```bash
-mkdir -p ~/.config/swift_gate
-security find-identity -v -p codesigning
-```
-
-Then write the file with one key, the identity's name as that list quotes it, or its
-40-character SHA-1 hash:
-
-```toml
-identity = "Apple Development: Example (ABCDE12345)"
-```
-
-`identity = "-"`, codesign's ad hoc signature, needs no certificate at all, but it ties
-the app to its exact bytes rather than to a certificate, so macOS may treat every
-rebuilt app as a new program. When launchd keys the login agent's launch constraint on
-the app's bytes rather than on its signing identity and team, `install` prints a warning
-that the next rebuild's app may not launch, and names the cure: a team signing identity,
-an Apple Development or Developer ID certificate, set before running `install` again. An
-ad hoc signature leaves the constraint keyed that way, and so may a self-made
-certificate, which carries no team. A one-word identity is never shown, so for `"-"` too
-`build --sign` reports `signed and verified with <identity>…`; to confirm an ad hoc
-signature, run `codesign -dv` on the bundle, which prints `Signature=adhoc` for one.
-
-The file must sit outside every git checkout: if your home folder or `~/.config` is
-itself one (a dotfiles repository, say), `install` refuses it. The identity is never
-printed in full. [swift_gate/swift_gate.md](swift_gate/swift_gate.md), *Signing*, has
-the file's full rules.
-
-## Quick start
-
-Keep every crash report from now on, in an archive folder you choose:
+Install `crashkeep`'s LaunchAgent to copy every new crash report into an archive folder you
+choose:
 
 ```bash
 python crashkeep/crashkeep.py --mode install --archive "<archive-folder>"
 python crashkeep/crashkeep.py --mode status
 ```
 
-Install bakes the script's resolved path and the interpreter that ran it into the agent,
-so install from a copy of crashwarden that stays where it is. Then triage what the archive
-holds, against a store of known signatures. An empty file is a valid store with no
-entries, so every signature reads as new until you record a verdict:
+`install` bakes the script's resolved path and interpreter into the LaunchAgent, so install from
+a copy of crashwarden that stays in place. Installed from Homebrew, it uses the formula's stable
+`opt` path, so the agent keeps working after `brew upgrade`.
+
+### 2. Track verdicts and alerts (`crashsieve`)
+
+Create a signature store (an empty file is valid; every signature reads as new until you record
+a verdict) and run a sweep over your archive:
 
 ```bash
 mkdir -p "<triage-folder>"
@@ -188,146 +121,202 @@ touch "<triage-folder>/signatures.toml"
 python crashsieve/crashsieve.py --mode sweep --store "<triage-folder>/signatures.toml"
 ```
 
-Name that store in crashsieve's config, `~/.config/crashwarden/crashsieve.toml`, so that
-recording a verdict refreshes the sweep page and the menu bar's count at once. Without it,
-`record` writes the store, leaves the page as it was, and says how to set this. Make the
-folder:
+Point `~/.config/crashwarden/crashsieve.toml` at your store so recording a verdict refreshes
+the sweep page and menu-bar count immediately:
 
 ```bash
 mkdir -p ~/.config/crashwarden
 ```
 
-Then write the file with one key, the store's full path:
-
 ```toml
 store = "<triage-folder>/signatures.toml"
 ```
 
-Without `--path`, a sweep reads crashkeep's archive. To sweep reports before crashkeep is
-installed, or any others, name a report file or folder with `--path`, once for each:
-
-```bash
-python crashsieve/crashsieve.py --mode sweep --path ~/Library/Logs/DiagnosticReports --store "<triage-folder>/signatures.toml"
-```
-
-To be notified when a new signature, a suspect burst, or an open lead (a signature you
-marked `open-lead`) with new reports appears, install crashsieve's alert agent. It needs
-the store file above to exist and crashkeep to be installed with its default state folder
-and to have run once (its agent runs at load), since it runs each time crashkeep finishes a
-run; like crashkeep's, install it from a copy that stays where it is:
+Install `crashsieve`'s alert agent so you are notified whenever a new signature, suspect burst,
+or grown `open-lead` appears (requires `crashkeep` installed and run at least once):
 
 ```bash
 python crashsieve/crashsieve.py --mode install --store "<triage-folder>/signatures.toml"
 python crashsieve/crashsieve.py --mode status
 ```
 
-To take in the crash logs of an iPhone, an iPad, or an Apple TV that never syncs with
-Finder, write devicepull's config (its reference gives the format: each device's identifier
-and the folder its logs land in, its `destination`, which must already exist, since
-devicepull never creates it). Then name each of those folders under `sources` in crashkeep's
-config, `~/.config/crashkeep/config.toml`, which its install wrote. That key replaces
-crashkeep's four default report folders rather than adding to them, so list those four
-again beside yours, as crashkeep's reference shows ("Reports from an iPhone or an Apple
-TV"), and run crashkeep's `--mode install` again, which needs no `--archive` now, so its
-agent watches the new list.
-Last, install devicepull's daily agent, again from a copy that stays where it is:
+### 3. Pull iPhone, iPad, or Apple TV crashes (`devicepull`)
+
+Connect an iPhone or iPad with a cable, unlock it, and tap Trust (pair an Apple TV in Xcode
+instead). Then choose **Add device…** below **Settings** in the menu-bar app (step 4), or run:
 
 ```bash
-python devicepull/devicepull.py --mode install
-python devicepull/devicepull.py --mode status
+python devicepull/devicepull.py --mode add-device
 ```
 
-To see the count of crashes waiting for a look, and each agent's health, in the menu bar,
-install the menu-bar app once the signing identity above is set. It shows the health of
-the agents above, so install them first:
+Either one finds the device, adds it to `devicepull`'s config, installs its daily LaunchAgent
+when it is not installed, and starts the first pull. `crashkeep` needs no change for a new
+device: its LaunchAgent already watches the folder these reports land in. (One installed
+before `crashkeep` watched that folder needs a single reinstall, which its `--mode status`
+asks for.)
+
+To rename, remove, or pull devices, use the app's Devices panel or the modes in
+[devicepull/devicepull.md](devicepull/devicepull.md), which also covers copying into a folder
+of your own.
+
+### 4. Menu-bar app (`Crashwarden.app`)
+
+Install `Crashwarden.app` after `crashkeep` and `crashsieve` so it monitors their agents:
 
 ```bash
 python menubar/menubar.py --mode install
 python menubar/menubar.py --mode status
 ```
 
-`install` builds Crashwarden.app from the Swift package under `menubar/app/`, signs and
-verifies it, puts it in `~/Library/Application Support/crashwarden/menubar/`, writes its
-settings beside it, and loads a LaunchAgent, labeled `local.crashwarden.menubar`, with its
-plist in `~/Library/LaunchAgents/`, that starts it at once and at every login. SwiftPM
-keeps its own caches in your user account, in `~/.swiftpm` and
-`~/Library/Caches/org.swift.swiftpm`, whatever `HOME` is set to, so a build reads and
-writes there too. It refuses to run unless crashkeep's and crashsieve's folders sit
-beside menubar's, as they do here, and it refuses a linked git worktree. Run it with the
-virtual environment active, from a copy that stays where it is: the app runs each
-agent's `--mode status --format json` under the interpreter `install` ran under, and its
-settings name each script by path. devicepull gets a health row only when its config exists at
-install. Quit keeps the app closed until the next login; `--mode disable` and
-`--mode enable` switch its login agent off and on, and `--mode uninstall` unloads the
-agent and keeps the app and its settings. The app itself opens no network connection;
-its "Check for new crashes now" action starts devicepull's agent, which reaches your
-devices as its daily run does.
-[menubar/menubar.md](menubar/menubar.md) covers every mode, the settings, and what the
-app shows.
+`install` builds `Crashwarden.app` from `menubar/app/`, signs and verifies it, installs it into
+`~/Applications/`, writes settings in `~/Library/Application Support/crashwarden/menubar/`, and
+loads LaunchAgent `local.crashwarden.menubar` to start it at login.
 
-To keep sanitizer reports too, name an `inbox` folder in crashkeep's config and install
-again; a sanitized program then needs no code of its own, only its sanitizer's `log_path`
-option pointing into the inbox, here for a program `mytool` and an inbox at
-`~/sanitizer_inbox`:
+What `Crashwarden.app` provides:
+
+- **Menu-bar status**: shows the count of signatures waiting for triage and the health of
+  `crashkeep`, `crashsieve`, and `devicepull` (once a device is added), plus toggles to switch
+  each agent or device off and on.
+- **Interactive triage window**: open waiting reports directly inside `Crashwarden.app` to
+  record verdicts into your signature store, scrub and copy bug-report excerpts, and approve
+  newly discovered Crashpad folders into `crashkeep`.
+- **Devices**: add, rename, remove, and pull iPhones, iPads, and Apple TVs in the window's
+  Devices panel, which says in plain words what to do when a copy fails.
+- **Native notifications**: alerts are delivered via `Crashwarden.app` using
+  `UNUserNotificationCenter` once notification permission is granted; clicking a notification
+  opens the in-app triage window directly.
+
+The app opens no network connections itself; its "Check for new crashes now" action triggers
+`devicepull`'s agent. Use `--mode disable` / `--mode enable` to toggle login startup, and
+`--mode uninstall` to unload the agent while keeping the app and its settings. See
+[menubar/menubar.md](menubar/menubar.md) for every mode and setting.
+
+#### Signing identity (optional)
+
+When `~/.config/swift_gate/signing.toml` is absent, `menubar` automatically falls back to an
+ad-hoc signature (`-`), so local builds and installs work out of the box with no certificate
+setup.
+
+Because an ad-hoc signature ties macOS launch constraints to the exact binary bytes, macOS may
+treat a future rebuild as a new program (`install` warns when this applies). For a persistent
+signing identity across rebuilds (using a free Apple Development certificate from Xcode, a
+Developer ID certificate, or a trusted self-made certificate from Keychain Access), list your
+identities and create `~/.config/swift_gate/signing.toml` outside any git checkout:
+
+```bash
+mkdir -p ~/.config/swift_gate
+security find-identity -v -p codesigning
+```
+
+```toml
+identity = "Apple Development: Example (ABCDE12345)"
+```
+
+To build and sign into a staging folder without installing, pass `--out` and `--sign`:
+
+```bash
+python menubar/menubar.py --mode build --out "<build-folder>" --sign
+```
+
+See [swift_gate/swift_gate.md](swift_gate/swift_gate.md) for the full signing rules.
+
+### 5. Keep sanitizer reports (optional)
+
+Set `inbox` in `~/.config/crashkeep/config.toml` and reinstall `crashkeep`, then point your
+sanitizer's `log_path` into that folder:
 
 ```bash
 ASAN_OPTIONS="log_path=$HOME/sanitizer_inbox/mytool" ./mytool
 ```
 
-crashsieve signs each report by a published rule
-([crashsieve/sanitizer-reports.md](crashsieve/sanitizer-reports.md)), so a producer that
-deduplicates its own findings can compute the same signature without this code.
-`crashsieve --mode capture` refuses a sanitizer report: it carries home-folder paths, and no
-scrubber reads it yet.
+`crashsieve` computes deterministic signatures for AddressSanitizer, UndefinedBehaviorSanitizer,
+and libFuzzer reports ([crashsieve/sanitizer-reports.md](crashsieve/sanitizer-reports.md)).
+`crashsieve --mode capture` refuses sanitizer reports because they contain home-folder paths and
+no sanitizer scrubber exists yet.
 
-Before attaching a report to a bug report, scrub it and check the result:
+### 6. Scrub before sharing (`ips_scrub`)
+
+Before attaching an `.ips` report to a bug report, scrub it and verify the result:
 
 ```bash
 python ips_scrub/ips_scrub.py --mode scrub --ips "<report>.ips" --out "<scrubbed>.ips"
 python ips_scrub/ips_scrub.py --mode check --ips "<scrubbed>.ips"
 ```
 
-Read the scrubbed output before filing it: free text in the fields the scrub keeps, such as
-an exception message or a thread name, is kept as it was written.
+Review the scrubbed file before filing: free-text fields that are kept (such as exception
+messages or thread names) remain as written.
 
-Every argument is a named option, and each command's `--help` lists its options with their
-defaults.
+## Windows
+
+`crashkeep` and `crashsieve` run as two Task Scheduler tasks, as you, with no administrator
+rights. In PowerShell, from a copy of crashwarden that stays in place:
+
+```powershell
+py -3 crashkeep\crashkeep.py --mode install
+New-Item -ItemType Directory "<triage-folder>"
+New-Item -ItemType File "<triage-folder>\signatures.toml"
+py -3 crashsieve\crashsieve.py --mode install --store "<triage-folder>\signatures.toml"
+```
+
+Both start a first run. After that `crashkeep` collects every hour, and `crashsieve` sorts and
+announces what is new once a day and after every run that kept something. Copies go to
+`%LOCALAPPDATA%\crashwarden\archive` unless you name another folder inside your profile with
+`--archive`. Nothing there is ever deleted for you.
+
+Windows saves few crash dumps until it is told to. This writes a script that tells it, and one
+that undoes it, and prints how to run them as administrator. crashwarden never runs either:
+
+```powershell
+py -3 crashkeep\crashkeep.py --mode windows-setup
+```
+
+Check on both tasks with `--mode status`, and remove one with `--mode uninstall`, which keeps the
+archive. Run the undo script first if you ran the setup script.
+
+What to know:
+
+- Only dumps (`.dmp`) are collected, whole up to 64 MiB: user-mode crash dumps, plus kernel
+  minidumps and live kernel dumps (`%SystemRoot%\Minidump` and `%SystemRoot%\LiveKernelReports`)
+  once `windows-setup` grants read access. Full kernel memory dumps (`%SystemRoot%\MEMORY.DMP`)
+  are excluded. A larger user-mode dump gives an excerpt with the exception, the modules, and the
+  crashing thread; hangs and programs that turn Windows Error Reporting off are not covered.
+- A dump holds memory of the program that crashed, and `ips_scrub` does not read dumps. Treat each
+  one as private.
+
+[crashkeep/crashkeep.md](crashkeep/crashkeep.md) (*On Windows*),
+[crashsieve/crashsieve.md](crashsieve/crashsieve.md) (*Alerts on Windows*), and
+[tray/tray.md](tray/tray.md) say the rest.
 
 ## Samples
 
-Each command ships a `samples/` folder of invented inputs, never real reports, with the
-commands to run on them from that command's folder and what they must print:
+Five of the six commands ship a `samples/` folder of invented inputs (never real reports) with
+runnable walkthroughs and expected output (`tray` manages Windows Task Scheduler registration
+and settings rather than transforming inputs; see
+[tray_kit/samples/README.md](tray_kit/samples/README.md) for the tray contract samples):
 
-- [crashkeep/samples/README.md](crashkeep/samples/README.md) runs crashkeep over six
-  reports and a five-file sanitizer inbox, keeping seven files and skipping four, without
-  touching the system's report folders or launchd.
-- [devicepull/samples/README.md](devicepull/samples/README.md) flattens an invented nested
-  copy of a device's crash logs into a folder, as a run does, without a device, `devicectl`,
-  or launchd, and switches two invented devices off in a copy of a config with
-  `--mode set-device`, keeping its comments.
-- [crashsieve/samples/README.md](crashsieve/samples/README.md) sweeps five reports and an
-  unreadable file against a one-entry store, regenerates a sample ledger, and runs the
-  session check. Its optional alert command posts one real macOS notification. It also
-  sweeps two minidumps it writes, reads a sanitizer report with its sidecar, and writes
-  the sweep page for invented inputs to a file you open in a browser.
-- [ips_scrub/samples/README.md](ips_scrub/samples/README.md) scrubs a demo report, writes
-  its excerpt, and checks the unscrubbed original.
-- [menubar/samples/README.md](menubar/samples/README.md) runs menubar's `status`, in both
-  forms, as a user who has never installed the app, without building, signing, or loading
-  anything, beside invented settings and waiting lists of the kind the app reads.
+- [crashkeep/samples/README.md](crashkeep/samples/README.md): archives sample crash and
+  sanitizer reports without touching system folders or launchd.
+- [devicepull/samples/README.md](devicepull/samples/README.md): flattens nested sample device
+  logs and toggles device entries without a real device or launchd.
+- [crashsieve/samples/README.md](crashsieve/samples/README.md): sweeps sample `.ips`, `.hang`,
+  `.dmp`, and sanitizer reports, builds a ledger, and renders the sample sweep page.
+- [crashsieve/samples/example_plugin/README.md](crashsieve/samples/example_plugin/README.md):
+  loads a custom `.example-crash` report parser via `--mode plugins` and `--mode sweep --plugin-dir`
+  (see [docs/plugins.md](docs/plugins.md)).
+- [ips_scrub/samples/README.md](ips_scrub/samples/README.md): scrubs a sample report, writes a
+  plain-text excerpt, and checks the unscrubbed original.
+- [menubar/samples/README.md](menubar/samples/README.md): runs `menubar` status against sample
+  settings and waiting lists without building or loading an agent.
 
 ## Tests
 
-Install the `test` extra into the same virtual environment, which adds the test-only
-tools: Hypothesis and the `mypy` type checker.
+Install the `test` extra into your virtual environment to add Hypothesis and `mypy`:
 
 ```bash
-pip install '.[test]'
+.venv/bin/pip install '.[test]'
 ```
 
-Each command's folder, and each vendored library's folder, has one test file that runs
-that folder's whole suite. This loop, run from the repository's root folder, runs them all
-and lists any that failed:
+Run every Python test suite from the repository root:
 
 ```bash
 failed=""
@@ -337,56 +326,30 @@ done
 echo "failed:${failed:- none}"
 ```
 
-Temporary folders stand in for the report folders, the archive, and the state, and
-launchd and the notifier are replaced, so no test reads your reports, loads an agent, or
-shows a notification. The few live tests that do are skipped unless you opt in, as each
-command's reference describes. Two other live tests run by default wherever their tools
-are found, each in a temporary folder: swift_gate's, skipped off macOS or without `swift`
-on `PATH`, builds and tests a small Swift package for real, so it reads and writes
-SwiftPM's caches (*Quick start*, above); and signed_app's icon test, skipped unless
-Inkscape (found as `inkscape_locate` finds it: the `INKSCAPE` variable, `PATH`, or
-`/Applications/Inkscape.app`), `sips`, and `iconutil` are all present, renders an icon
-with them, and Inkscape writes its own folders under `~/Library` as it runs.
+Tests run against temporary folders with launchd and notification seams mocked, so they never
+read your crash reports, load an agent, or post notifications. On macOS, `swift_gate`'s test
+builds a small temporary Swift package (using SwiftPM caches under `~/.swiftpm` and
+`~/Library/Caches/org.swift.swiftpm`), and `signed_app`'s icon test runs only when Inkscape,
+`sips`, and `iconutil` are installed.
 
-`pip install .` leaves `build/` and `crashwarden.egg-info/` beside the sources, and the
-tests and type checks on this page leave `.hypothesis/`, `.mypy_cache/`,
-`menubar/app/.build/`, and `menubar_kit/swift/.build/`. Each is safe to delete, and none
-changes what the test loop above or the mypy loop below reports.
-
-Some comments are markers read by the author's own linters and coverage setup, which do not
-ship here: `# reliability: ignore[...]`, `# pragma: only-on win32` or `posix`,
-`# fuzz-target`, and `# import-alone:`. Nothing in this repository reads them; the
-`# shellcheck source=/dev/null` line in the install steps is one too (*Install*, above).
-`.swiftlint.yml`, at the top, is the same kind of file: the SwiftLint rule set the author's
-Swift linter applies to menubar's app and the kit's package, which no command on this page
-runs.
-
-menubar's app and the kit each have their own tests, in Swift, run from their packages on
-macOS:
+Run the Swift test suites on macOS:
 
 ```bash
 (cd menubar/app && swift test)
 (cd menubar_kit/swift && swift test)
+(cd page_app_kit/app && swift test)
 ```
 
-`swift_gate` runs them with the bar the repository holds them to, 100% region coverage of
-the app's tested core, apart from its live layer and its executable:
+Or run them through `swift_gate` with coverage verification:
 
 ```bash
 python swift_gate/swift_gate.py --path menubar/app
-```
-
-and the kit's package to the same bar, apart from its views and live seams:
-
-```bash
 python swift_gate/swift_gate.py --path menubar_kit/swift
+python swift_gate/swift_gate.py --path page_app_kit/app
 ```
 
-To type-check, run mypy, which the `test` extra installs, over one top-level folder at a
-time from the repository's root folder. Never run it over the root itself: several
-vendored libraries ship test files of the same name, such as `_fixtures.py` and
-`test_cli.py`, so a run over the root refuses them as duplicate modules. Each folder with
-Python code has a `test_*.py` at its top, so this loop runs it over every one:
+Run `mypy` one top-level folder at a time (running over the repository root fails on duplicate
+test helper module names):
 
 ```bash
 failed=""
@@ -397,19 +360,12 @@ done
 echo "failed:${failed:- none}"
 ```
 
-## The export record
-
-`export-record.json` is written by the export tool that built this repository from its
-author's source tree. It records the name, the version, the source commit, and the SHA-256
-of every file, so the files here can be checked against what was built. Nothing reads it
-when a command runs. This command, run from the repository's root folder, names every file
-the record lists that is missing or differs from it:
-
-```bash
-python -c 'import hashlib, json, pathlib; files = json.loads(pathlib.Path("export-record.json").read_text())["files"]; bad = [n for n, h in files.items() if not pathlib.Path(n).is_file() or "sha256:" + hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest() != h]; print("files that differ:", " ".join(bad) or "none")'
-```
+Generated directories (`build/`, `crashwarden.egg-info/`, `.hypothesis/`, `.mypy_cache/`,
+`menubar/app/.build/`, `menubar_kit/swift/.build/`, and `page_app_kit/app/.build/`) are safe to
+delete at any time.
 
 ## License
 
-GNU Affero General Public License v3.0 or later; see `LICENSE`. The version is the one
-`pyproject.toml` names.
+GNU Affero General Public License v3.0 or later; see `LICENSE`. The release version is defined
+in `pyproject.toml`, and `export-record.json` records the version and SHA-256 checksum of every
+shipped file.

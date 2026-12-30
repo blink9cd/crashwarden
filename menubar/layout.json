@@ -1,14 +1,16 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "bundle_id": "local.crashwarden.menubar",
   "launchd_label": "local.crashwarden.menubar",
   "display_name": "Crashwarden",
   "app_name": "Crashwarden.app",
   "executable": "crashwarden-menubar",
   "data_dir": "Library/Application Support/crashwarden/menubar",
+  "app_dir": "Applications",
   "settings_file": "Library/Application Support/crashwarden/menubar/settings.json",
   "signing_config": ".config/swift_gate/signing.toml",
   "launch_agents_dir": "Library/LaunchAgents",
   "alert_label": "local.crashsieve.alert",
-  "devicepull_label": "local.devicepull"
+  "devicepull_label": "local.devicepull",
+  "crashkeep_label": "local.crashkeep"
 }

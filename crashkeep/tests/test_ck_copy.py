@@ -12,12 +12,16 @@ from pathlib import Path
 from unittest import mock
 
 import ck_copy
-from _ck_fixtures import crash_ips, write_file
+from _ck_fixtures import (
+    NEEDS_SYMLINKS,
+    NO_SYMLINKS,
+    assert_mode,
+    crash_ips,
+    write_file,
+)
 
 # 2021-03-04 05:06:07 local time, far from any month boundary in every time zone.
 MTIME = time.mktime((2021, 3, 4, 5, 6, 7, 0, 0, -1))
-#: Creating a symlink on Windows needs a privilege a test cannot assume.
-_NO_SYMLINKS = sys.platform == "win32"
 
 
 class ArchiveOneTest(unittest.TestCase):
@@ -41,22 +45,22 @@ class ArchiveOneTest(unittest.TestCase):
         self.assertEqual(result.outcome, ck_copy.COPIED)
         self.assertEqual(result.detail, str(copy))
         self.assertEqual(copy.read_bytes(), source.read_bytes())
-        self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
+        assert_mode(self, copy, 0o600)
         self.assertEqual(int(copy.stat().st_mtime), int(MTIME))
 
     def test_the_archive_and_month_folders_it_creates_are_private(self) -> None:
         source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
         ck_copy.archive_one(source, self.archive)
-        self.assertEqual(stat.S_IMODE(self.archive.stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE(self.month.stat().st_mode), 0o700)
+        assert_mode(self, self.archive, 0o700)
+        assert_mode(self, self.month, 0o700)
 
     def test_an_existing_archive_folder_keeps_its_own_mode(self) -> None:
         self.archive.mkdir(mode=0o755)
         self.archive.chmod(0o755)
         source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
         ck_copy.archive_one(source, self.archive)
-        self.assertEqual(stat.S_IMODE(self.archive.stat().st_mode), 0o755)
-        self.assertEqual(stat.S_IMODE(self.month.stat().st_mode), 0o700)
+        assert_mode(self, self.archive, 0o755)
+        assert_mode(self, self.month, 0o700)
 
     def test_an_identical_copy_already_there_is_left_alone(self) -> None:
         source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
@@ -83,30 +87,32 @@ class ArchiveOneTest(unittest.TestCase):
         self.assertEqual(result.outcome, ck_copy.COPIED)
         self.assertEqual((self.month / "a.1.ips").read_bytes(), crash_ips())
 
-    @unittest.skipIf(_NO_SYMLINKS, "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_dangling_link_at_the_name_is_passed_over_for_a_suffix(self) -> None:
         """A link to nothing is not a free name: the copy takes a suffix, the link stays."""
         self.month.mkdir(parents=True)
         link = self.month / "a.ips"
         link.symlink_to(self.month / "nowhere")
+        # Read back rather than spelled out: Windows adds its own prefix to a target.
+        target = link.readlink()
         source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
         result = ck_copy.archive_one(source, self.archive)
         self.assertEqual(result.outcome, ck_copy.COPIED)
         self.assertEqual((self.month / "a.1.ips").read_bytes(), crash_ips())
         self.assertTrue(link.is_symlink())
-        self.assertEqual(link.readlink(), self.month / "nowhere")
+        self.assertEqual(link.readlink(), target)
 
-    @unittest.skipIf(_NO_SYMLINKS, "symlinks need a privilege on Windows")
-    def test_a_live_link_to_the_same_content_reads_as_already_kept(self) -> None:
-        """A link to an identical file keeps its behavior: present, nothing written."""
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
+    def test_a_live_link_at_the_name_is_passed_over_for_a_suffix(self) -> None:
+        """A live link is never followed or treated as kept: the copy takes a suffix."""
         self.month.mkdir(parents=True)
         real = write_file(self.month, "real", crash_ips())
         (self.month / "a.ips").symlink_to(real)
         source = write_file(self.src, "a.ips", crash_ips(), mtime=MTIME)
         result = ck_copy.archive_one(source, self.archive)
-        self.assertEqual(result.outcome, ck_copy.PRESENT)
+        self.assertEqual(result.outcome, ck_copy.COPIED)
         self.assertTrue((self.month / "a.ips").is_symlink())
-        self.assertFalse((self.month / "a.1.ips").exists())
+        self.assertEqual((self.month / "a.1.ips").read_bytes(), crash_ips())
 
     def test_a_name_without_an_extension_gets_a_trailing_suffix(self) -> None:
         self.assertEqual(list(ck_copy.candidate_names("a"))[:2], ["a", "a.1"])
@@ -169,7 +175,7 @@ class ArchiveOneTest(unittest.TestCase):
         self.assertEqual(result.outcome, ck_copy.FAILED)
         self.assertFalse(self.archive.exists())
 
-    @unittest.skipIf(_NO_SYMLINKS, "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_link_swapped_in_after_listing_is_not_followed(self) -> None:
         # Listing leaves links out; one put at the name after that must still be refused,
         # or a link to /dev/zero is an endless read and one to any file copies it.

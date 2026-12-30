@@ -114,12 +114,14 @@ a {{ color: var(--accent-fg); }}
 .h1 .dot {{ background: var(--dot-warn); }}
 .h2 .dot {{ background: var(--dot-bad); }}
 .hoff .dot {{ background: var(--muted); }}
+.hwait .dot {{ background: var(--muted); }}
 .hname {{ font-weight: 600; }}
 .state {{ margin-left: auto; border-radius: 999px; {_PILL} }}
 .h0 .state {{ background: var(--ok-bg); color: var(--ok-fg); }}
 .h1 .state {{ background: var(--warn-bg); color: var(--warn-fg); }}
 .h2 .state {{ background: var(--bad-bg); color: var(--bad-fg); }}
 .hoff .state {{ background: var(--pill-bg); color: var(--muted); }}
+.hwait .state {{ background: var(--pill-bg); color: var(--muted); }}
 .hline {{ display: block; margin: 0.2rem 0 0 1rem; color: var(--muted);
   font-size: 0.8125rem; overflow-wrap: anywhere; }}
 .h > details > summary {{ display: flex; align-items: center; gap: 0.5rem;
@@ -167,9 +169,16 @@ pre.cmd {{ padding: 0.6rem 0.75rem; background: var(--code-bg); border-radius: 8
   border: 1px solid var(--border); font: 0.8125rem/1.5 {_MONO};
   white-space: pre-wrap; overflow-wrap: anywhere; }}
 .size {{ border-radius: 999px; {_PILL} }}
-.size-large {{ background: var(--bad-bg); color: var(--bad-fg); }}
+.size-critical {{ background: var(--bad-fg); color: var(--on-accent); }}
+.size-high {{ background: var(--bad-bg); color: var(--bad-fg); }}
 .size-medium {{ background: var(--warn-bg); color: var(--warn-fg); }}
-.size-small {{ background: var(--pill-bg); color: var(--muted); }}
+.size-low {{ background: var(--pill-bg); color: var(--muted); }}
+.party {{ border-radius: 999px; {_PILL} }}
+.party-first {{ background: var(--accent-bg); color: var(--accent-fg); }}
+.party-third {{ background: var(--pill-bg); color: var(--muted); }}
+.access {{ border-radius: 999px; {_PILL} }}
+.access-exec, .access-write {{ background: var(--bad-bg); color: var(--bad-fg); }}
+.access-read {{ background: var(--warn-bg); color: var(--warn-fg); }}
 .chip.launched {{ background: var(--pill-bg); color: var(--fg); }}
 .err {{ display: block; margin-top: 0.3rem; font: 0.8125rem/1.5 {_MONO};
   white-space: pre-wrap; overflow-wrap: anywhere; }}

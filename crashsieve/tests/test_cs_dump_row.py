@@ -27,6 +27,7 @@ from _cs_dump_fixtures import (  # noqa: E402 - as above
     SAMPLE_TIME,
     dump_bytes,
     header_only_dump,
+    windows_dump,
 )
 from cs_dump_row import dump_row, row_from_dump  # noqa: E402 - as above
 from cs_group import signature_id  # noqa: E402 - as above
@@ -43,6 +44,7 @@ _MODULE_LIST = 4
 #: How far the second load moves every image and the PC.
 _SHIFT = 0x1000_0000
 _DEFAULT_DUMP = dump_bytes()
+_WINDOWS_DUMP = windows_dump()
 
 
 class RowFromDumpTest(unittest.TestCase):
@@ -64,7 +66,7 @@ class RowFromDumpTest(unittest.TestCase):
     def test_fields_a_dump_cannot_give_are_empty(self) -> None:
         row = self.row()
         empty = (row.parent, row.responsible, row.termination, row.thread)
-        self.assertEqual(empty, ("", "", "", ""))
+        self.assertEqual(empty + (row.coalition,), ("", "", "", "", ""))
         self.assertEqual((row.abort, row.os_version), ((), ""))
 
     def test_no_modules_gives_no_path(self) -> None:
@@ -85,11 +87,14 @@ class RowFromDumpTest(unittest.TestCase):
         self.assertEqual(signature_id(a), signature_id(b))
 
     @given(
+        st.sampled_from((_DEFAULT_DUMP, _WINDOWS_DUMP)),
         st.binary(max_size=64),
-        st.integers(min_value=0, max_value=len(_DEFAULT_DUMP)),
+        st.integers(min_value=0, max_value=len(_WINDOWS_DUMP)),
     )
-    def test_any_parsed_dump_gives_a_row(self, noise: bytes, at: int) -> None:
-        data = bytearray(_DEFAULT_DUMP)
+    def test_any_parsed_dump_gives_a_row(
+        self, whole: bytes, noise: bytes, at: int
+    ) -> None:
+        data = bytearray(whole)
         data[at : at + len(noise)] = noise
         try:
             dump = parse_minidump(bytes(data))
@@ -131,6 +136,48 @@ class DumpRowTest(unittest.TestCase):
         path = self.write(data)
         with mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", len(data)):
             self.assertIsInstance(dump_row(path), Row)
+
+    def test_a_windows_dump_over_the_bound_is_read_from_its_start(self) -> None:
+        whole = windows_dump()
+        path = self.write(whole + bytes(1000))
+        with mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", len(whole)):
+            row = dump_row(path)
+        assert isinstance(row, Row)
+        self.assertEqual((row.process, row.pid), ("sample.exe", "4242"))
+
+    def test_the_start_of_a_large_dump_is_read_byte_for_byte(self) -> None:
+        # A text-mode read turns a CR LF pair into one LF and stops at 0x1A on Windows.
+        whole = windows_dump(pid=0x0A0D_1A0A)
+        path = self.write(whole + bytes(1000))
+        with mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", len(whole)):
+            row = dump_row(path)
+        assert isinstance(row, Row)
+        self.assertEqual(row.pid, str(0x0A0D_1A0A))
+
+    def test_a_large_dump_whose_start_lacks_the_fields_is_unreadable(self) -> None:
+        path = self.write(windows_dump())
+        with mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", 400):
+            self.assertEqual(dump_row(path), Unreadable(str(path), "over 400 bytes"))
+
+    def test_a_mac_dump_over_the_bound_stays_unreadable(self) -> None:
+        whole = dump_bytes()
+        path = self.write(whole + bytes(1000))
+        reason = f"over {len(whole)} bytes"
+        with mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", len(whole)):
+            self.assertEqual(dump_row(path), Unreadable(str(path), reason))
+
+    def test_a_large_dump_gone_before_its_start_is_read_is_unreadable(self) -> None:
+        path = self.write(windows_dump())
+        for outcome, reason in (
+            ({"return_value": None}, "not a regular file"),
+            ({"side_effect": OSError("gone")}, "gone"),
+        ):
+            with (
+                self.subTest(outcome=outcome),
+                mock.patch.object(cs_dump_row, "MAX_DUMP_BYTES", 10),
+                mock.patch.object(cs_dump_row, "read_head", **outcome),
+            ):
+                self.assertEqual(dump_row(path), Unreadable(str(path), reason))
 
     def test_missing_file_is_unreadable(self) -> None:
         path = self.root / "gone.dmp"

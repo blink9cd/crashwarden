@@ -30,10 +30,12 @@ import Testing
 
 @Test func theCapCountsTheSpelledForm() {
   // Each control spells as six scalars, so far fewer than the cap fill it.
+  // Clipping never splits an escape mid-token, so only whole escapes fit before the mark.
   let shown = Display.shown(String(repeating: "\u{07}", count: 100))
-  #expect(shown.unicodeScalars.count == Display.cap)
-  #expect(shown.hasSuffix(Display.truncated))
-  #expect(shown.hasPrefix("\\u0007\\u0007"))
+  #expect(shown.unicodeScalars.count <= Display.cap)
+  #expect(
+    shown == String(repeating: "\\u0007", count: (Display.cap - 1) / 6) + Display.truncated
+  )
 }
 
 /// Any string of scalars, controls and format characters included, comes out within the

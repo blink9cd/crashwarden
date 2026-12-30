@@ -9,7 +9,7 @@ import Testing
   #expect(board.rows.map(\.tool) == [.crashkeep, .crashsieve])
   // A tool the board does not hold reads as not yet asked, and recording it changes
   // nothing, so it can never light the dot.
-  #expect(board.row(for: .devicepull).light == .pending)
+  #expect(board.row(for: .devicepull).light == .waiting)
   board.record(HealthJudge.row(for: .devicepull, outcome: .timedOut))
   #expect(board.rows.map(\.tool) == [.crashkeep, .crashsieve])
   #expect(!board.needsAttention)
@@ -59,14 +59,6 @@ import Testing
   #expect(board.needsAttention)
 }
 
-@Test func aTimedOutCommandCannotJudge() {
-  let row = HealthJudge.row(for: .crashkeep, outcome: .timedOut)
-  #expect(row.light == .unknown)
-  #expect(row.detail == MenuText.cannotJudge)
-  #expect(row.problem == "the status command timed out")
-  #expect(row.report == nil)
-}
-
 @Test func aCommandThatCouldNotStartCannotJudge() {
   let row = HealthJudge.row(for: .crashkeep, outcome: .couldNotStart("no such file"))
   #expect(row.light == .unknown)
@@ -98,7 +90,7 @@ import Testing
 @Test func aNewBoardIsCheckingEveryTool() {
   let board = HealthBoard()
   #expect(board.rows.map(\.tool) == Tool.allCases)
-  #expect(board.rows.allSatisfy { $0.light == .pending && $0.detail == MenuText.checking })
+  #expect(board.rows.allSatisfy { $0.light == .waiting && $0.detail == MenuText.checking })
   // Not yet asked is not a problem: the dot stays off until an answer says otherwise.
   #expect(!board.needsAttention)
 }
@@ -113,26 +105,59 @@ import Testing
   let output = Sample.status("devicepull", exit: 1, summary: "no copy for 7 days")
   board.record(HealthJudge.row(for: .devicepull, outcome: .exited(code: 1, output: output)))
   #expect(board.needsAttention)
-  #expect(board.lights == [.good, .good, .attention])
+  #expect(board.rows.filter(\.isSetUp).map(\.light) == [.good, .good, .attention])
 }
 
 @Test func devicesArePulledFirstOnlyWhenDevicepullAnsweredSwitchedOn() {
-  #expect(Sample.board().pullsDevices)
-  #expect(!Sample.board(off: [.devicepull]).pullsDevices)
-  #expect(!HealthBoard().pullsDevices)
-  #expect(!HealthBoard(tools: [.crashkeep, .crashsieve]).pullsDevices)
+  #expect(Sample.board().checkSteps.contains(.devicePull))
+  #expect(!Sample.board(off: [.devicepull]).checkSteps.contains(.devicePull))
+  #expect(!HealthBoard().checkSteps.contains(.devicePull))
+  #expect(!HealthBoard(tools: [.crashkeep, .crashsieve]).checkSteps.contains(.devicePull))
   var board = Sample.board()
   board.record(HealthJudge.row(for: .devicepull, outcome: .timedOut))
-  #expect(!board.pullsDevices)
+  #expect(!board.checkSteps.contains(.devicePull))
   let output = Sample.status("devicepull", exit: 1, summary: "no copy for 7 days")
   board.record(HealthJudge.row(for: .devicepull, outcome: .exited(code: 1, output: output)))
-  #expect(board.pullsDevices)
+  #expect(board.checkSteps.contains(.devicePull))
 }
 
-@Test func eachLightDrawsAsTheKitsSharedLight() {
-  // Pending has no kit light of its own: it draws as the shared gray dot, and the row's
-  // own detail still says it is checking.
-  let lights: [MenubarCore.Light] = [.good, .attention, .unknown, .pending, .off]
-  let kit: [MenubarKitCore.Light] = [.good, .attention, .unknown, .unknown, .off]
-  #expect(lights.map(\.kitLight) == kit)
+// MARK: Nothing set up
+
+@Test(arguments: [Int32(0), 2])
+func aToolWithNothingSetUpIsQuiet(code: Int32) {
+  // devicepull with no config answers exit 2, and with a config naming no device exit 0.
+  let answer = Sample.status(
+    "devicepull", exit: Int(code), summary: "no devices are set up", rows: [["setup", "none"]])
+  let row = HealthJudge.row(for: .devicepull, outcome: .exited(code: code, output: answer))
+  #expect(!row.isSetUp)
+  #expect(!row.lightsDot)
+  var board = Sample.board()
+  board.record(row)
+  #expect(!board.needsAttention)
+  #expect(!board.checkSteps.contains(.devicePull))
+  #expect(board.rows.filter(\.isSetUp).map(\.light) == [.good, .good])
+}
+
+@Test func aDevicepullFailingForAnyOtherReasonStillShows() {
+  // Only the exact row means nothing is set up: any other answer, and no answer, is a
+  // tool with work to do, whose failure lights the dot.
+  let otherRows: [[[String]]] = [[], [["setup", "done"]], [["device none", "on usb"]]]
+  let answers = otherRows.map { rows in
+    CommandOutcome.exited(
+      code: 2,
+      output: Sample.status("devicepull", exit: 2, summary: "not installed", rows: rows))
+  }
+  for outcome in answers + [.couldNotStart("no such file")] {
+    let row = HealthJudge.row(for: .devicepull, outcome: outcome)
+    #expect(row.isSetUp)
+    #expect(row.lightsDot)
+    var board = Sample.board()
+    board.record(row)
+    #expect(board.needsAttention)
+    #expect(board.rows.filter(\.isSetUp).map(\.light) == [.good, .good, .unknown])
+  }
+}
+
+@Test func aToolNotYetAskedCountsAsSetUp() {
+  #expect(HealthJudge.checking(.devicepull).isSetUp)
 }

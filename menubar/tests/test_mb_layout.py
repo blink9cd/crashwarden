@@ -34,11 +34,13 @@ _KEYS = frozenset(
         "app_name",
         "executable",
         "data_dir",
+        "app_dir",
         "settings_file",
         "signing_config",
         "launch_agents_dir",
         "alert_label",
         "devicepull_label",
+        "crashkeep_label",
     }
 )
 #: An invented home; nothing is ever made under it.
@@ -75,17 +77,22 @@ class LayoutFileTest(unittest.TestCase):
     """The committed file holds the app's values, which the loader reads."""
 
     def test_the_layout_keys_are_the_files(self) -> None:
-        self.assertEqual(mk_layout.BASE_KEYS | mb_layout.NAME_KEYS, _KEYS)
+        self.assertEqual(
+            mk_layout.BASE_KEYS | mk_layout.OPTIONAL_KEYS | mb_layout.NAME_KEYS, _KEYS
+        )
         self.assertEqual(frozenset(_real_document()), _KEYS)
 
     def test_the_name_keys_are_the_trays(self) -> None:
         self.assertEqual(
-            mb_layout.NAME_KEYS, frozenset({"alert_label", "devicepull_label"})
+            mb_layout.NAME_KEYS,
+            frozenset({"alert_label", "crashkeep_label", "devicepull_label"}),
         )
 
     def test_the_extras_hold_the_two_labels(self) -> None:
         layout = mb_layout.load_layout()
-        self.assertEqual(set(layout.extras), {"alert_label", "devicepull_label"})
+        self.assertEqual(
+            set(layout.extras), {"alert_label", "crashkeep_label", "devicepull_label"}
+        )
 
     def test_the_version_is_the_projects(self) -> None:
         # The app ships with crashwarden, so its version is the project's, read from the
@@ -103,13 +110,19 @@ class LayoutFileTest(unittest.TestCase):
         self.assertEqual(layout.executable, "crashwarden-menubar")
         self.assertEqual(layout.extras["alert_label"], "local.crashsieve.alert")
         self.assertEqual(layout.extras["devicepull_label"], "local.devicepull")
+        self.assertEqual(layout.extras["crashkeep_label"], "local.crashkeep")
 
     def test_every_path_is_under_the_home(self) -> None:
-        paths = mb_layout.load_layout().paths(_HOME)
+        layout = mb_layout.load_layout()
+        self.assertEqual(layout.app_dir, "Applications")
+        paths = layout.paths(_HOME)
         data = _HOME / "Library/Application Support/crashwarden/menubar"
+        apps = _HOME / "Applications"
         self.assertEqual(paths.data_dir, data)
+        self.assertEqual(paths.app_dir, apps)
         self.assertEqual(paths.settings_file, data / "settings.json")
-        self.assertEqual(paths.app_bundle, data / "Crashwarden.app")
+        self.assertEqual(paths.app_bundle, apps / "Crashwarden.app")
+        self.assertEqual(paths.legacy_bundle, data / "Crashwarden.app")
         self.assertEqual(paths.logs_dir, data / "logs")
         self.assertEqual(paths.out_log, data / "logs" / "out.log")
         self.assertEqual(paths.err_log, data / "logs" / "err.log")
@@ -144,7 +157,7 @@ class LayoutRefusalTest(unittest.TestCase):
         self.assertIn("unknown key(s): invented", self.refused(document))
 
     def test_a_name_that_is_not_one_part(self) -> None:
-        for key in ("app_name", "alert_label", "devicepull_label"):
+        for key in ("app_name", "alert_label", "crashkeep_label", "devicepull_label"):
             for value in ("a/b", ".", ".."):
                 with self.subTest(key=key, value=value):
                     text = self.refused({**_real_document(), key: value})

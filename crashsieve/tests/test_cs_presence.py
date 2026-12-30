@@ -22,7 +22,8 @@ import cs_presence  # noqa: E402 - needs the library path installed above
 from cs_row import Row  # noqa: E402 - as above
 
 HOME = Path("/nonexistent-home")
-ARCHIVE = Path("/invented/archive")
+#: Absolute on the host running the test: a rooted path with no drive is not, on Windows.
+ARCHIVE = Path("/invented/archive").absolute()
 
 
 def _row(file: str) -> Row:
@@ -65,9 +66,10 @@ class PresencePathTests(unittest.TestCase):
     """Locating crashkeep's presence.json from XDG_STATE_HOME or home."""
 
     def test_uses_absolute_xdg_state_home(self) -> None:
+        state = Path("/var/state").absolute()
         self.assertEqual(
-            cs_presence.presence_path({"XDG_STATE_HOME": "/var/state"}, HOME),
-            Path("/var/state/crashkeep/presence.json"),
+            cs_presence.presence_path({"XDG_STATE_HOME": str(state)}, HOME),
+            state / "crashkeep" / "presence.json",
         )
 
     def test_ignores_relative_xdg_state_home(self) -> None:
@@ -239,14 +241,32 @@ class ClassifyAndCountTests(unittest.TestCase):
         self.presence = cs_presence.Presence(
             archive=self.archive,
             complete=True,
-            active=frozenset({"2026-12/active.ips", "2026-12/live.hang"}),
-            retired=frozenset({"2026-11/old.ips", "2026-11/old.dmp"}),
+            active=frozenset(
+                {
+                    "2026-12/active.ips",
+                    "2026-12/live.hang",
+                    "2026-12/live.panic",
+                }
+            ),
+            retired=frozenset(
+                {
+                    "2026-11/old.ips",
+                    "2026-11/old.dmp",
+                    "2026-11/old.panic",
+                }
+            ),
         )
 
     def test_classify_file_states(self) -> None:
         self.assertEqual(
             cs_presence.classify_file(
                 self.archive / "2026-12/active.ips", self.presence
+            ),
+            "",
+        )
+        self.assertEqual(
+            cs_presence.classify_file(
+                self.archive / "2026-12/live.panic", self.presence
             ),
             "",
         )
@@ -259,12 +279,36 @@ class ClassifyAndCountTests(unittest.TestCase):
             "retired",
         )
         self.assertEqual(
+            cs_presence.classify_file(
+                self.archive / "2026-11/old.panic", self.presence
+            ),
+            "retired",
+        )
+        self.assertEqual(
             cs_presence.classify_file(self.archive / "2026-10/gone.ips", self.presence),
             "deleted",
         )
         self.assertEqual(
             cs_presence.classify_file(
                 self.archive / "2026-10/gone.hang", self.presence
+            ),
+            "deleted",
+        )
+        self.assertEqual(
+            cs_presence.classify_file(
+                self.archive / "2026-10/gone.panic", self.presence
+            ),
+            "deleted",
+        )
+        self.assertEqual(
+            cs_presence.classify_file(
+                self.archive / "2026-10/CRASH.DMP", self.presence
+            ),
+            "deleted",
+        )
+        self.assertEqual(
+            cs_presence.classify_file(
+                self.archive / "2026-10/REPORT.IPS", self.presence
             ),
             "deleted",
         )
@@ -321,15 +365,18 @@ class ClassifyAndCountTests(unittest.TestCase):
         rows = (
             _row(str(self.archive / "2026-12/active.ips")),
             _row(str(self.archive / "2026-11/old.ips")),
+            _row(str(self.archive / "2026-11/old.panic")),
             _row(str(self.archive / "2026-10/gone.ips")),
             _row(str(self.archive / "2026-10/gone2.dmp")),
+            _row(str(self.archive / "2026-10/GONE4.DMP")),
+            _row(str(self.archive / "2026-10/gone3.panic")),
             _row(str(self.archive / "inbox/run.sanitizer")),
             _row(str(self.archive / "inbox/run.json")),
             _row(str(self.other / "2026-10/other.ips")),
         )
         counts = cs_presence.archive_counts(rows, (str(self.archive),), self.presence)
         self.assertEqual(
-            counts, cs_presence.ArchivePresence(total=4, retired=1, deleted=2)
+            counts, cs_presence.ArchivePresence(total=7, retired=2, deleted=4)
         )
 
     def test_archive_counts_incomplete_sets_deleted_none(self) -> None:

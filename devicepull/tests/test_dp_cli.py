@@ -27,10 +27,12 @@ from _dp_cli_case import (
     SCRIPT,
     CliCase,
     FakeDevicectl,
+    answers,
     devicepull,
 )
 
-import cw_launcher  # this and the two below are findable only once dp_agent is imported
+import cw_devices  # this and the three below are findable only once dp_agent is imported
+import cw_launcher
 import launchd_agent
 import run_lock
 
@@ -91,6 +93,20 @@ class CliTest(CliCase):
         self.assertEqual((self.dest / "a.ips").read_bytes(), b"invented")
         self.assertIn("device-one: copied, 1 new", self.out.getvalue())
 
+    def test_run_wakes_crashkeep_for_a_device_in_the_shared_folder(self) -> None:
+        self.dest = cw_devices.ensure_root(self.home) / "one"
+        self.write_config()
+        self.assertEqual(self.main("--mode", "run"), 0, self.err.getvalue())
+        self.assertTrue(cw_devices.marker_path(self.home).is_file())
+
+    def test_a_config_with_no_device_runs_and_is_healthy(self) -> None:
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("stale_days = 7\n", encoding="utf-8", newline="\n")
+        self.assertEqual(self.main("--mode", "run"), 0)
+        self.assertEqual((self.out.getvalue(), self.err.getvalue()), ("", ""))
+        self.assertEqual(self.status(), 0)
+        self.assertEqual(self.out.getvalue(), "devicepull: no devices are set up\n")
+
     def test_an_unreachable_device_is_not_a_failure(self) -> None:
         self.write_config()
         self.host = dataclasses.replace(
@@ -118,10 +134,11 @@ class CliTest(CliCase):
         self.assertEqual(self.main("--mode", "run"), 2)
         self.assertIn("no config at", self.err.getvalue())
 
-    def test_run_with_a_missing_destination_is_exit_2(self) -> None:
+    def test_run_with_a_missing_destination_fails_that_device(self) -> None:
         self.write_config(make_dest=False)
-        self.assertEqual(self.main("--mode", "run"), 2)
-        self.assertIn("not a folder", self.err.getvalue())
+        self.assertEqual(self.main("--mode", "run"), 1)
+        self.assertIn(f"{self.dest}, is missing", self.err.getvalue())
+        self.assertFalse(self.dest.exists())
 
     def test_a_run_finding_the_lock_held_exits_0(self) -> None:
         self.write_config()
@@ -199,6 +216,17 @@ class CliTest(CliCase):
         install.assert_not_called()
         self.assertFalse(self.state.exists())
 
+    def test_install_routes_tmpdir_where_the_scratch_volume_is_configured(self) -> None:
+        self.write_config()
+        root = self.home / "workspace_files" / "scratch"
+        self.host.fstab.write_text(
+            f"UUID=0000-1111 {root} apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        code, install = self.install_with(None)
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        self.assertEqual(plist["EnvironmentVariables"], {"TMPDIR": str(root / "tmp")})
+
     def test_install_without_a_config_is_refused(self) -> None:
         code, install = self.install_with(None)
         self.assertEqual(code, 2)
@@ -238,7 +266,7 @@ class CliTest(CliCase):
 
     def status(self, agent: launchd_agent.AgentState = LOADED) -> int:
         """Run status with launchd answering `agent`."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+        with answers(agent):
             return self.main("--mode", "status")
 
     def test_status_without_a_config_cannot_judge(self) -> None:

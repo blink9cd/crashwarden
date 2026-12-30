@@ -35,8 +35,8 @@ the second's existing line is rewritten, and every comment and blank line stays.
 ```bash
 mkdir -p samples/out
 cp samples/set-device/before.toml samples/out/devicepull.toml
-python devicepull.py --mode set-device --config samples/out/devicepull.toml --id sample-tv --enabled false
-python devicepull.py --mode set-device --config samples/out/devicepull.toml --id sample-phone --enabled false
+python devicepull.py --mode set-device --config samples/out/devicepull.toml --state samples/out/state --id sample-tv --enabled false
+python devicepull.py --mode set-device --config samples/out/devicepull.toml --state samples/out/state --id sample-phone --enabled false
 diff samples/set-device/after.toml samples/out/devicepull.toml
 ```
 

@@ -8,7 +8,6 @@ fixed clock.
 
 from __future__ import annotations
 
-import stat
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -19,7 +18,7 @@ import ck_copy
 import ck_inbox
 import ck_run
 import ck_state
-from _ck_fixtures import write_file
+from _ck_fixtures import allow_macos_lock, assert_mode, write_file
 from ck_config import Config
 
 #: The shared library ck_inbox reads through, reached through it: it is on `sys.path` only
@@ -74,7 +73,7 @@ class ClaimArchiveTest(unittest.TestCase):
         run = self.run_inbox()
         kept = self.archive / "2021-01" / "run.claim.json"
         self.assertEqual(kept.read_bytes(), CLAIM)
-        self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
+        assert_mode(self, kept, 0o600)
         self.assertEqual(
             (self.archive / "2021-02" / "a.sanitizer.json").read_bytes(), b"{}"
         )
@@ -161,6 +160,7 @@ class ClaimRunTest(unittest.TestCase):
     """A claim through ck_run.run_once counts as a copy, as any kept file does."""
 
     def test_a_claim_counts_as_new_then_already_kept(self) -> None:
+        allow_macos_lock(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -170,7 +170,9 @@ class ClaimRunTest(unittest.TestCase):
         )
         records: list[ck_state.RunRecord] = []
         for _ in range(2):
-            record = ck_run.run_once(config, root / "state", now=lambda: NOW)
+            record = ck_run.run_once(
+                config, root / "state", now=lambda: NOW, platform="darwin"
+            )
             assert record is not None
             records.append(record)
         first, second = records

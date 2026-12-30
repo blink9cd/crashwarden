@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from cs_access import UNKNOWN, access_of
+from cs_party import THIRD_PARTY, classify_party
 from cs_read import OverCap, read_capped, read_head
 from ips_parse import MAX_BYTES as MAX_IPS_BYTES
 from ips_parse import IpsError, parse_report
@@ -47,6 +49,9 @@ HANG = "hang"
 _HANG_STEM = re.compile(r"(.+?)_[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(?:_.*)?", re.DOTALL)
 #: A parent written with its process ID, `name [pid]`.
 _PARENT_PID = re.compile(r"(.+?) \[[0-9]+\]", re.DOTALL)
+
+#: What every listing of a coarse signature says of it.
+COARSE_NOTE = "many bugs can share this location; may group more than one bug"
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,24 @@ class Row:
     #: The uncaught exception's `name: composed_message` (an Objective-C or C++ abort),
     #: capped at `MAX_REASON_CHARS`; shown and never signed, empty when the body has none.
     reason: str = ""
+    #: The `.ips` body's `coalitionName`: the launchd label of the job the process ran
+    #: under, empty when the report states none. A bucket rule may match it, so a job a
+    #: shared launcher started can be told from the launcher's other jobs (`cs_buckets`).
+    coalition: str = ""
+    #: The access that faulted (`cs_access`): read, write, exec, or unknown. Only an `.ips`
+    #: bad access with an ARM64 syndrome or a Windows access violation can say; every other
+    #: report reads unknown. Shown and ranked, never signed.
+    access: str = UNKNOWN
+    #: What the signature takes beyond the usual fields, for a Windows crash whose location
+    #: many bugs can share (`cs_windows.discriminator`); empty for every other report.
+    signed_extra: tuple[str, ...] = ()
+    #: First-party vendor vs third-party classification (`cs_party`), never signed.
+    party: str = THIRD_PARTY
+
+    @property
+    def coarse(self) -> bool:
+        """Whether the signature may group more than one bug (`COARSE_NOTE`)."""
+        return bool(self.signed_extra)
 
 
 @dataclass(frozen=True)
@@ -91,6 +114,27 @@ class SanitizerRow(Row):
     Its own class, so grouping can tell it from an `.ips` row by what read it, never by a
     field the report's own text could forge.
     """
+
+    #: Richer per-frame display lines (symbol, source location, basename+offset, up to 8
+    #: frames) shown on the page without changing `frames` / `signature_id`.
+    display_frames: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class WindowsDumpRow(Row):
+    """A row read from a Windows minidump: the same fields, and two only it has.
+
+    Its own class, so twin dumps are looked for among these alone
+    (`cs_group.drop_twin_dumps`) and these are sized by Windows' rules (`cs_size`), told by
+    what read them and never by a field. The two fields are here and not in `Row`, so every
+    other report's JSON keeps its shape.
+    """
+
+    #: The exception's parameters in hex, as text since a JSON reader may round a large
+    #: number. An access violation's second is the fault address.
+    parameters: tuple[str, ...] = ()
+    #: When the crashed process started, in seconds since the epoch; empty when not stated.
+    created: str = ""
 
 
 @dataclass(frozen=True)
@@ -204,17 +248,24 @@ def _build(body: dict[str, object], process: str) -> str:
 # fuzz-target
 def row_from_body(file: str, body: dict[str, object], header: object = None) -> Row:
     """Build a row from a parsed body and header line; never raises, whatever they hold."""
+    if isinstance(header, dict):
+        from cs_panic import is_panic_header, panic_row_from_body
+
+        if is_panic_header(header):
+            return panic_row_from_body(file, body, header)
     images = _list(body, "usedImages")
     thread = _triggered_thread(body)
     kept = _list(thread, "frames")[:TOP_FRAMES]
     frames = tuple(_frame(f, images) for f in kept)
     exception = _get(body, "exception")
     process = _text(body, "procName")
+    proc_path = _text(body, "procPath")
+    bundle_id = _text(_get(body, "bundleInfo"), "CFBundleIdentifier")
     return Row(
         file=file,
         time=_text(body, "captureTime"),
         process=process,
-        path=_text(body, "procPath"),
+        path=proc_path,
         parent=_text(body, "parentProc"),
         responsible=_text(body, "responsibleProc"),
         exception=_text(exception, "type"),
@@ -229,6 +280,9 @@ def row_from_body(file: str, body: dict[str, object], header: object = None) -> 
         symbols=tuple(_text(f, "symbol") for f in kept),
         pid=_text(body, "pid"),
         reason=_reason(body),
+        coalition=_text(body, "coalitionName"),
+        access=access_of(exception, thread),
+        party=classify_party(proc_path=proc_path, bundle_id=bundle_id),
     )
 
 
@@ -307,7 +361,7 @@ def _hang_time(stated: str, path: Path) -> str:
     try:
         datetime.strptime(stated, CAPTURE_FORMAT)
     except ValueError:
-        return modified_text(os.stat(path).st_mtime)
+        return modified_text(os.lstat(path).st_mtime)
     return stated
 
 
@@ -325,11 +379,12 @@ def hang_row(path: Path) -> Row:
     if head is None:
         raise OSError(f"{path.name} is not a regular file")
     header = hang_header(head)
+    proc_path = header.get(_HANG_PATH, "")
     return Row(
         file=str(path),
         time=_hang_time(header.get(_HANG_TIME, ""), path),
         process=header.get(_HANG_COMMAND) or process_from_stem(path.stem),
-        path=header.get(_HANG_PATH, ""),
+        path=proc_path,
         parent=parent_without_pid(header.get(_HANG_PARENT, "")),
         responsible="",
         exception=HANG,
@@ -343,6 +398,9 @@ def hang_row(path: Path) -> Row:
         os_version=header.get(_HANG_OS, ""),
         symbols=(),
         reason="",
+        coalition="",
+        access=UNKNOWN,
+        party=classify_party(proc_path=proc_path),
     )
 
 

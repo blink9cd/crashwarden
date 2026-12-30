@@ -12,11 +12,10 @@ import dataclasses
 import json
 import unittest
 from datetime import timedelta
-from unittest import mock
 
 import dp_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import dp_state
-from _dp_cli_case import LOADED, NOW, CliCase
+from _dp_cli_case import LOADED, NOW, CliCase, answers
 
 import cw_status  # this and the one below are findable only once dp_agent is imported
 import launchd_agent
@@ -48,7 +47,7 @@ class DeviceSwitchCliTest(CliCase):
         self, agent: launchd_agent.AgentState = LOADED
     ) -> tuple[int, dict[str, object]]:
         """Run status as JSON: its exit code and the object it printed."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+        with answers(agent):
             code = self.main("--mode", "status", "--format", "json")
         return code, json.loads(self.out.getvalue())
 
@@ -78,7 +77,7 @@ class DeviceSwitchCliTest(CliCase):
 
     def test_a_stale_switched_off_device_is_never_judged(self) -> None:
         self.record_two_stale()
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             self.assertEqual(self.main("--mode", "status"), 0, self.out.getvalue())
         self.assertNotIn("device-two", self.out.getvalue())
 
@@ -117,7 +116,7 @@ class DeviceSwitchCliTest(CliCase):
     def test_a_switched_off_device_s_missing_folder_is_no_problem(self) -> None:
         (self.root / "dest-two").rmdir()
         self.record_two_stale()
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             self.assertEqual(self.main("--mode", "status"), 0, self.out.getvalue())
         self.assertEqual(self.main("--mode", "run"), 0, self.err.getvalue())
         self.assertIn("devicepull: device-one: copied", self.out.getvalue())
@@ -132,7 +131,7 @@ class DeviceSwitchCliTest(CliCase):
             encoding="utf-8",
             newline="\n",
         )
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             self.assertEqual(self.main("--mode", "status"), 0, self.err.getvalue())
         self.assertEqual(self.out.getvalue(), "devicepull: healthy\n")
 
@@ -157,7 +156,7 @@ class DeviceSwitchCliTest(CliCase):
         self.config.unlink()
         code, made = self.status_json()
         self.assertEqual(code, 2)
-        self.assertEqual(made["rows"], [])
+        self.assertEqual(made["rows"], [["setup", "none"]])
 
 
 if __name__ == "__main__":

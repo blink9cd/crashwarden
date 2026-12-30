@@ -10,8 +10,8 @@ import MenubarCore
 import MenubarKitViews
 import SwiftUI
 
-/// The headed groups of switches: AGENTS, DEVICES (only when there is a device), and
-/// CRASHWARDEN (Start at login). Without settings every switch draws disabled.
+/// The headed groups of switches: AGENTS, DEVICES, and CRASHWARDEN (Start at login), each
+/// left out when it has none. Without settings every switch draws disabled.
 struct SettingsView: View {
   let section: SettingsSection
   /// Observed, so a row's pending state and failure line redraw as they change, even when

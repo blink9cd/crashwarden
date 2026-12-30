@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_cli
-from _fixtures import StagedRunner, another_uid, owned_as
+from _fixtures import StagedRunner, another_uid, owned_as, unrouted
 
 import swgate_scratch
 import swgate_stages
@@ -179,6 +179,7 @@ class DefaultBaseTests(test_cli._CliCase):
             mock.patch.object(swift_gate, "_run_swift", runner),
             mock.patch.object(swift_gate, "locate_swift", return_value="swift"),
             mock.patch.object(swift_gate, "default_scratch_base", return_value=base),
+            unrouted(),
             redirect_stdout(io.StringIO()),
         ):
             code = swift_gate.main(argv)
@@ -203,6 +204,11 @@ class PortableScratchTests(unittest.TestCase):
         base = Path("base")
         with self.assertRaises(ValueError):
             swgate_scratch.prepare_scratch(Path("other") / "pkg", base)
+
+    def test_prepare_scratch_rejects_mismatched_package_key(self) -> None:
+        base = Path("base")
+        with self.assertRaises(ValueError):
+            swgate_scratch.prepare_scratch(base / "wrong_name", base, package_key="pkg")
 
     def test_scratch_for_wraps_resolve_errors(self) -> None:
         for exc in (OSError("boom"), RuntimeError("loop")):

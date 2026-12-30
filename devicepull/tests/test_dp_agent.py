@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import plistlib
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from unittest import mock
 import dp_agent
 import dp_config
 import launchd_agent
+import scratch_layout
 
 HOME = Path("/nonexistent-home")
 # The tray this agent belongs to, found from this file and read as text, never imported.
@@ -66,7 +68,7 @@ class PlistTest(unittest.TestCase):
             ],
             "RunAtLoad": True,
             "StartCalendarInterval": {"Hour": 12, "Minute": 40},
-            "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+            "ProcessType": launchd_agent.PROCESS_TYPE_STANDARD,
             "StandardOutPath": "/state/agent.log",
             "StandardErrorPath": "/state/agent.log",
             "AssociatedBundleIdentifiers": [dp_agent.APP_BUNDLE_ID],
@@ -114,11 +116,33 @@ class PlistTest(unittest.TestCase):
 
 
 class ScratchEnvironmentTest(unittest.TestCase):
-    """scratch_environment: this layout routes nothing, whatever fstab is named."""
+    """scratch_environment, against an invented home and fstab, never the real ones."""
 
-    def test_nothing_is_routed(self) -> None:
-        self.assertEqual(dp_agent.scratch_environment(HOME, Path("/etc/fstab")), {})
-        self.assertIsNone(dp_agent.LIVE_FSTAB)
+    def setUp(self) -> None:
+        """A temporary home and the path of an fstab beside it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        self.fstab = Path(tmp.name) / "fstab"
+
+    def test_a_configured_scratch_volume_routes_tmpdir(self) -> None:
+        root = self.home / "workspace_files" / "scratch"
+        self.fstab.write_text(
+            f"UUID=0000-1111 {root} apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(
+            dp_agent.scratch_environment(self.home, self.fstab),
+            {"TMPDIR": str(root / "tmp")},
+        )
+
+    def test_no_fstab_named_reads_nothing_and_routes_nothing(self) -> None:
+        with mock.patch.object(
+            scratch_layout, "launchd_environment", side_effect=AssertionError("read")
+        ):
+            self.assertEqual(dp_agent.scratch_environment(self.home, None), {})
+
+    def test_the_live_fstab_is_the_systems(self) -> None:
+        self.assertEqual(dp_agent.LIVE_FSTAB, scratch_layout.DEFAULT_FSTAB)
 
 
 def _config(daily_at: dict[str, int] | None = None) -> dp_config.Config:
@@ -168,6 +192,29 @@ class DriftTest(unittest.TestCase):
 
 class InstallTest(unittest.TestCase):
     """install, uninstall and state hand the library the right arguments."""
+
+    def test_a_homebrew_install_stores_the_paths_an_upgrade_keeps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp).resolve()
+            keg = prefix / "Cellar" / "crashwarden" / "1.0.0"
+            keg.mkdir(parents=True)
+            opt = prefix / "opt" / "crashwarden"
+            opt.parent.mkdir()
+            opt.symlink_to(keg, target_is_directory=True)
+            spec = _spec(
+                python=str(keg / "libexec" / "venv" / "bin" / "python"),
+                script=keg / "libexec" / "devicepull.py",
+            )
+            with mock.patch.object(launchd_agent, "install_agent") as install:
+                dp_agent.install(spec, mock.sentinel.ctl)
+        program = plistlib.loads(install.call_args.kwargs["plist"])["ProgramArguments"]
+        self.assertEqual(
+            program[:2],
+            [
+                str(opt / "libexec" / "venv" / "bin" / "python"),
+                str(opt / "libexec" / "devicepull.py"),
+            ],
+        )
 
     def test_install_hands_the_rendered_plist_to_the_library(self) -> None:
         ctl = mock.sentinel.ctl

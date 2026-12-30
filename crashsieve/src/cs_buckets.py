@@ -18,8 +18,12 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+import atomic_write
 import cs_store
 from cs_row import Row
+
+#: Far above any bucket-rules file; a larger file is refused before decoding.
+MAX_BUCKETS_BYTES = 1024 * 1024
 
 #: On the session line, in notifications, and under the page's Needs triage.
 HEADLINE = "headline"
@@ -38,8 +42,9 @@ _RULE_KEYS = (
     "parent",
     "responsible",
     "claimed",
+    "coalition",
 )
-_NAME = re.compile(r"[a-z][a-z-]*\Z")
+_NAME = re.compile(r"[a-z][a-z-]{0,63}\Z")
 _RESERVED = "wild"
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
@@ -72,6 +77,9 @@ class Rule:
     parent: str | None = None
     responsible: tuple[str, ...] | None = None
     claimed: bool | None = None
+    #: Globs on the report's coalition: a launchd job's label, which only a crash
+    #: report (`.ips`) states.
+    coalition: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +157,7 @@ def _rule(raw: object) -> Rule:
         _text(raw, "parent"),
         _names(raw, "responsible"),
         claimed,
+        _names(raw, "coalition"),
     )
 
 
@@ -207,10 +216,11 @@ def load_buckets(path: Path | None) -> Rules:
     if path is None:
         return Rules()
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = atomic_write.read_bytes_nofollow(path, max_bytes=MAX_BUCKETS_BYTES).data
+        text = raw.decode("utf-8")
     except FileNotFoundError:
         return Rules()
-    except (OSError, UnicodeDecodeError) as error:
+    except (atomic_write.ReadRefused, OSError, UnicodeDecodeError) as error:
         raise BucketsError(f"cannot read {path}: {error}") from None
     return parse_buckets(text)
 
@@ -223,8 +233,19 @@ def _matches(rule: Rule, row: Row, claim_bucket: str | None) -> bool:
         rule.parent is None or row.parent == rule.parent,
         rule.responsible is None or row.responsible in rule.responsible,
         rule.claimed is None or rule.claimed == (claim_bucket is not None),
+        rule.coalition is None or _coalition_matches(row.coalition, rule.coalition),
     )
     return all(checks)
+
+
+def _coalition_matches(coalition: str, globs: tuple[str, ...]) -> bool:
+    """Whether any glob matches `coalition`, case-sensitively, as `process` is matched.
+
+    A report that states no coalition (a hang, a dump, a sanitizer report, or an `.ips`
+    without the field) matches no glob, not even `*`: the rule asks for a launchd job,
+    and such a report names none.
+    """
+    return bool(coalition) and any(fnmatch.fnmatchcase(coalition, g) for g in globs)
 
 
 def assign(row: Row, rules: Rules, *, claim_bucket: str | None) -> Bucket:

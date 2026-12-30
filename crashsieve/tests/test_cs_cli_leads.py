@@ -33,6 +33,7 @@ REPORT_BEFORE_LEADS = (
     "    exception    EXC_BAD_ACCESS",
     "    signal       SIGSEGV",
     "    subtype      KERN_INVALID_ADDRESS",
+    "    access       unknown",
     "    termination  Segmentation fault: 11",
     "    thread       worker",
     "    build        00000000-0000-0000-0000-00000000000a",
@@ -110,7 +111,7 @@ class LeadsCliTest(PageStubbedCase):
         self.write_leads()
         self.assertEqual(self.main("--mode", "alert", "--path", str(self.reports)), 0)
         ((_, message),) = self.notifier.shown
-        self.assertIn("may match sourcewarden lead sample_unref", message)
+        self.assertIn('may match sourcewarden lead "sample_unref"', message)
         self.assertNotIn("confirm", message)
 
     def test_the_alert_with_a_missing_leads_file_exits_1_after_announcing(self) -> None:
@@ -119,10 +120,10 @@ class LeadsCliTest(PageStubbedCase):
         self.assertIn("the sourcewarden leads file", self.err.getvalue())
 
     def test_a_page_problem_and_a_leads_problem_both_reach_stderr(self) -> None:
-        def refuse(ctl: object, label: str) -> launchd_agent.AgentState:
+        def refuse(ctl: object, label: str) -> launchd_agent.ServicePrint:
             raise launchd_agent.LaunchdError("an invented launchd refusal")
 
-        with mock.patch.object(launchd_agent, "agent_state", refuse):
+        with mock.patch.object(launchd_agent, "print_service", refuse):
             self.assertEqual(
                 self.main("--mode", "alert", "--path", str(self.reports)), 1
             )

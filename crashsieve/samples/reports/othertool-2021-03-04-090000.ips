@@ -39,7 +39,13 @@
           "symbol": "main"
         }
       ],
-      "triggered": true
+      "triggered": true,
+      "threadState": {
+        "esr": {
+          "value": 2449473606,
+          "description": "(Data Abort) byte write Translation fault"
+        }
+      }
     }
   ],
   "usedImages": [

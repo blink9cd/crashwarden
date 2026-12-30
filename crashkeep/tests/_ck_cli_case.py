@@ -19,9 +19,10 @@ from unittest import mock
 import ck_agent  # puts the shared libraries on sys.path, so it comes first
 import ck_config
 import ck_state
+import cw_devices
 import cw_launcher
 import launchd_agent
-from _ck_fixtures import write_file
+from _ck_fixtures import allow_macos_lock, at, toml_path, write_file
 
 SCRIPT = Path(__file__).resolve().parents[1] / "crashkeep.py"
 _SPEC = importlib.util.spec_from_file_location("crashkeep_cli", SCRIPT)
@@ -32,11 +33,18 @@ sys.modules[_SPEC.name] = crashkeep
 _SPEC.loader.exec_module(crashkeep)
 
 NOW = datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
-PYTHON = "/opt/py/bin/python3"
+PYTHON = at("/opt/py/bin/python3")
 LOADED = launchd_agent.AgentState.LOADED
 #: The library's own reader, kept before any case replaces it, for the cases that script
 #: launchctl itself rather than replacing the library's calls.
 REAL_IS_DISABLED = launchd_agent.is_disabled
+REAL_CAPPED = launchd_agent.capped
+
+
+def answers(state: launchd_agent.AgentState) -> mock._patch[mock.MagicMock]:
+    """A patch that has launchd answer `state` about the agent."""
+    reading = launchd_agent.ServicePrint(state, "", "")
+    return mock.patch.object(launchd_agent, "print_service", return_value=reading)
 
 
 class CliCase(unittest.TestCase):
@@ -52,6 +60,8 @@ class CliCase(unittest.TestCase):
         self.archive = self.root / "archive"
         self.state = self.root / "state"
         self.config = self.root / "conf" / "config.toml"
+        #: The shared devices folder, which every install watches last.
+        self.devices = str(cw_devices.devices_root(self.home))
         self.out, self.err = io.StringIO(), io.StringIO()
         self.host = crashkeep.Host(
             env={},
@@ -65,9 +75,25 @@ class CliCase(unittest.TestCase):
             # Absent until a test writes it, so no test reads the system's fstab.
             fstab=self.root / "fstab",
             # Not a virtual environment, so the launcher form keeps PYTHON as given.
-            prefix="/opt/py",
-            base_prefix="/opt/py",
+            prefix=at("/opt/py"),
+            base_prefix=at("/opt/py"),
+            # The suite is about the macOS agent; a Windows case replaces this.
+            platform="darwin",
+            # Never the real registry: a Windows case hands in its own keys.
+            dump_keys=lambda: (),
+            account_sid=lambda: "",
+            windows_folder=Path,
+            # Only Windows has a scheduler and an awake clock to ask.
+            scheduler=mock.Mock(side_effect=AssertionError("Task Scheduler")),
+            awake_s=lambda: None,
         )
+        allow_macos_lock(self)
+        if sys.platform == "win32":
+            # Install makes the shared devices folder private, which cw_devices refuses on
+            # Windows for want of POSIX modes; its own suite covers that refusal.
+            no_modes = mock.patch.object(cw_devices, "_make_private")
+            no_modes.start()
+            self.addCleanup(no_modes.stop)
         # No launcher in this tree unless a test gives one, so no case loads a client.
         no_launcher = mock.patch.object(
             cw_launcher, "launcher_client", return_value=None
@@ -80,6 +106,10 @@ class CliCase(unittest.TestCase):
         )
         switched_on.start()
         self.addCleanup(switched_on.stop)
+        # The fake Host's launchctl is a sentinel, which has no calls to put a cap on.
+        uncapped = mock.patch.object(launchd_agent, "capped", lambda ctl, _limit: ctl)
+        uncapped.start()
+        self.addCleanup(uncapped.stop)
         # The default sources include absolute system folders that exist on a Mac; every
         # test replaces them with temporary ones, a present and a missing one.
         defaults = mock.patch.object(
@@ -97,7 +127,10 @@ class CliCase(unittest.TestCase):
 
     def write_config(self, extra: str = "") -> None:
         """Write a config naming this test's archive and its one temporary source."""
-        text = f'archive = "{self.archive}"\nsources = ["{self.src}"]\n{extra}'
+        text = (
+            f"archive = {toml_path(self.archive)}\n"
+            f"sources = [{toml_path(self.src)}]\n{extra}"
+        )
         write_file(self.config.parent, self.config.name, text.encode())
 
     def install_plist(self, data: bytes = b"an installed plist") -> None:

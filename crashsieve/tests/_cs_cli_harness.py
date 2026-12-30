@@ -25,11 +25,11 @@ import cs_libs
 # first, through the same bounded lookup the tool runs.
 cs_libs.install(Path(cs_libs.__file__))
 
-import cs_agent  # noqa: E402 - import follows the library install above
-import cs_group  # noqa: E402 - as above
+import cs_group  # noqa: E402 - import follows the library install above
 import cs_row  # noqa: E402 - as above
 import cs_store  # noqa: E402 - as above
 import cw_launcher  # noqa: E402 - as above
+import launchd_agent  # noqa: E402 - as above
 from _cs_alert_fixtures import FakeNotifier  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
 
@@ -54,6 +54,16 @@ OTHER_FRAMES = (("libsample.dylib", "sample_alloc"),)
 HOME_PATH = "/" + "Users/someone/x"
 INTRO = "# Invented ledger\n\nHand-written prose.\n\n"
 OUTRO = "\n## After\n\nMore prose.\n"
+
+
+#: The library's own cap, kept before any case replaces it.
+REAL_CAPPED = launchd_agent.capped
+
+
+def answers(state: launchd_agent.AgentState) -> mock._patch[mock.MagicMock]:
+    """A patch that has launchd answer `state` about the agent."""
+    reading = launchd_agent.ServicePrint(state, "", "")
+    return mock.patch.object(launchd_agent, "print_service", return_value=reading)
 
 
 def signature_of(**kwargs: object) -> str:
@@ -98,6 +108,9 @@ class CliCase(unittest.TestCase):
             # Not a virtual environment, so the launcher form keeps PYTHON as given.
             prefix="/opt/py",
             base_prefix="/opt/py",
+            platform="darwin",
+            scheduler=mock.Mock(side_effect=AssertionError("Task Scheduler")),
+            awake_s=lambda: None,
         )
         # No launcher in this tree unless a test gives one, so no case loads a client.
         no_launcher = mock.patch.object(
@@ -108,9 +121,15 @@ class CliCase(unittest.TestCase):
         # The alert agent reads as switched on unless a test says otherwise, so status
         # never asks the fake Host's launchctl, which is no Launchctl at all. A test that
         # hands the Host a real Launchctl stops this, to read the switch through it.
-        self.switched_on = mock.patch.object(cs_agent, "disabled", return_value=False)
+        self.switched_on = mock.patch.object(
+            launchd_agent, "is_disabled", return_value=False
+        )
         self.switched_on.start()
         self.addCleanup(self.switched_on.stop)
+        # Nor has that launchctl any calls to put a cap on.
+        uncapped = mock.patch.object(launchd_agent, "capped", lambda ctl, _limit: ctl)
+        uncapped.start()
+        self.addCleanup(uncapped.stop)
         write_report(self.reports, "a.ips", report_bytes(time=T0))
         write_report(self.reports, "b.ips", report_bytes(time=T1))
         write_report(

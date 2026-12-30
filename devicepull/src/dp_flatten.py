@@ -108,12 +108,27 @@ def _walk(root: Path) -> _Walk:
     for folder, dirs, names in os.walk(root, onerror=record_error, followlinks=False):
         here = Path(folder)
         # A link to a folder is listed among the folders and never descended: count it.
-        links = [name for name in dirs if (here / name).is_symlink()]
-        skipped += len(links)
-        dirs[:] = sorted(name for name in dirs if name not in links)
+        kept_dirs: list[str] = []
+        for name in sorted(dirs):
+            candidate = here / name
+            try:
+                is_link = candidate.is_symlink()
+            except OSError as exc:
+                record_error(exc)
+                continue
+            if is_link:
+                skipped += 1
+            else:
+                kept_dirs.append(name)
+        dirs[:] = kept_dirs
         for name in sorted(names):
             path = here / name
-            if _is_regular(path):
+            try:
+                regular = _is_regular(path)
+            except OSError as exc:
+                record_error(exc)
+                continue
+            if regular:
                 files.append(path)
             else:
                 skipped += 1

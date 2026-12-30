@@ -55,8 +55,10 @@ class RecordPageTest(CliCase):
             (cs_page_build, "real_run", _no_run),
             (
                 launchd_agent,
-                "agent_state",
-                lambda ctl, label: launchd_agent.AgentState.ABSENT,
+                "print_service",
+                lambda ctl, label: launchd_agent.ServicePrint(
+                    launchd_agent.AgentState.ABSENT, "", ""
+                ),
             ),
             (cs_page_modes, "LOCK_WAIT_S", _SHORT_WAIT_S),
         ):

@@ -127,7 +127,7 @@ class PathAndNameProblemsTest(unittest.TestCase):
     def test_any_accounts_home_in_any_spelling_survives(self) -> None:
         # Built from parts, like the fixture's, so a PII scanner finds no path literal here.
         homes = (
-            "/users/someoneelse",
+            "/" + "users/someoneelse",
             "//Users//x9",
             "/" + "home/abc",
             "~abc/x",

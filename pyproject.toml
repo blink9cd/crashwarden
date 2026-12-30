@@ -8,8 +8,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crashwarden"
-version = "0.5.0"
-description = "Keep, triage, and scrub macOS crash reports."
+version = "0.5.1"
+description = "Keep, triage, and scrub macOS crash reports, and keep and triage Windows crash dumps."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 # The oldest interpreter the suite is written and type-checked for, not the newest one on
@@ -74,11 +74,26 @@ mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent",
   "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
+  # Optional scratch-volume TMPDIR routing (stdlib-only; no-op without a matching fstab).
+  "$MYPY_CONFIG_FILE_DIR/scratch_layout",
+  # crashsieve posts fallback desktop notifications through it.
+  "$MYPY_CONFIG_FILE_DIR/desktop_notify",
+  # The Windows scheduled tasks, each with the src/ it puts on sys.path at load time.
+  "$MYPY_CONFIG_FILE_DIR/schtasks_agent",
+  "$MYPY_CONFIG_FILE_DIR/schtasks_agent/src",
+  "$MYPY_CONFIG_FILE_DIR/agent_scheduler",
+  "$MYPY_CONFIG_FILE_DIR/agent_scheduler/src",
   # The launcher loader crashkeep's, crashsieve's and devicepull's agents ask, found
   # beside them.
   "$MYPY_CONFIG_FILE_DIR/cw_launcher",
   # The shared status report the three commands print as JSON, found beside them.
   "$MYPY_CONFIG_FILE_DIR/cw_status",
+  # What the three statuses ask launchd about an agent, found beside them.
+  "$MYPY_CONFIG_FILE_DIR/cw_agent",
+  # What crashkeep's and crashsieve's Windows tasks share, found beside them.
+  "$MYPY_CONFIG_FILE_DIR/cw_windows",
+  # Where added devices' crash logs live, found beside crashkeep and devicepull.
+  "$MYPY_CONFIG_FILE_DIR/cw_devices",
   # Each command's private src/, which its entry point and its suites put on sys.path,
   # and its tests/, whose shared fixtures its suites import the same way. crashsieve also
   # imports ips_parse from ips_scrub's src/.
@@ -107,6 +122,7 @@ mypy_path = [
   # the three libraries its modules put on sys.path.
   "$MYPY_CONFIG_FILE_DIR/swift_gate/src",
   "$MYPY_CONFIG_FILE_DIR/pyproject_config",
+  "$MYPY_CONFIG_FILE_DIR/pyproject_config/src",
   "$MYPY_CONFIG_FILE_DIR/venv_prune",
   "$MYPY_CONFIG_FILE_DIR/nested_checkout",
   # The subdirectory conventions pyproject_config's suite imports.
@@ -115,7 +131,17 @@ mypy_path = [
   # there in turn, and its tests/, whose shared fixtures menubar's fixtures import.
   "$MYPY_CONFIG_FILE_DIR/menubar_kit",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/status_report",
   "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/tray_kit",
+  "$MYPY_CONFIG_FILE_DIR/tray_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/tray_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/tray",
+  "$MYPY_CONFIG_FILE_DIR/tray/src",
+  "$MYPY_CONFIG_FILE_DIR/tray/tests",
 ]
 
 # menubar's Swift package and the kit's are gated by swift_gate, which ships here: run
@@ -135,4 +161,7 @@ exclude = [
   # file-watch, clock, and window seams. They hold no logic a test could reach, and its
   # MenubarKitViewsSmokeTests prove the live seams instead.
   "menubar_kit/swift/Sources/MenubarKitViews",
+  # page_app_kit's live AppKit/WebKit layer and standalone executable.
+  "page_app_kit/app/Sources/PageAppLive",
+  "page_app_kit/app/Sources/page-app",
 ]

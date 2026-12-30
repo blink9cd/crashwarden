@@ -18,7 +18,7 @@ from unittest import mock
 
 import ck_agent
 import launchd_agent
-from _ck_cli_case import LOADED, REAL_IS_DISABLED, CliCase
+from _ck_cli_case import LOADED, REAL_IS_DISABLED, CliCase, answers
 from _ck_fixtures import write_file
 
 UID = 501
@@ -135,10 +135,12 @@ class OffStatusTest(SwitchCase):
             f"{ck_agent.LABEL}: launchctl print-disabled failed",
             lines,
         )
+        # Under its heading, which a reader of the text takes for a partial answer.
+        self.assertIn("crashkeep: Could not read:", lines)
         # The other checks still ran: the failed run is its own line.
-        self.assertTrue(any("failed to keep 1" in line for line in lines), lines)
+        self.assertTrue(any("failed to keep a report" in line for line in lines), lines)
 
-    def test_an_unreadable_switch_is_kept_ahead_of_an_exit_2_line(self) -> None:
+    def test_an_unreadable_switch_is_kept_beside_an_exit_2_line(self) -> None:
         unread = ("print-disabled",)
         for loaded, last in ((False, "the launchd agent is not installed"), (True, "")):
             with self.subTest(loaded=loaded):
@@ -152,9 +154,10 @@ class OffStatusTest(SwitchCase):
                 self.assertEqual(
                     self.out.getvalue().splitlines(),
                     [
+                        f"crashkeep: {last or 'no recorded run yet'}",
+                        "crashkeep: Could not read:",
                         "crashkeep: launchd's switch for the agent cannot be read: "
                         f"{ck_agent.LABEL}: launchctl print-disabled failed",
-                        f"crashkeep: {last or 'no recorded run yet'}",
                     ],
                 )
 
@@ -163,7 +166,7 @@ class OffStatusTest(SwitchCase):
         self.write_config()
         write_file(self.state, "last.json", b"not json")
         self.assertEqual(self.main("--mode", "status"), 1)
-        self.assertEqual(len(self.out.getvalue().splitlines()), 2)
+        self.assertEqual(len(self.out.getvalue().splitlines()), 3)
 
 
 class DriftStatusTest(CliCase):
@@ -171,7 +174,7 @@ class DriftStatusTest(CliCase):
 
     def status(self) -> int:
         """Run status with launchd answering that the agent is loaded."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             return self.main("--mode", "status")
 
     def test_a_changed_time_needs_attention(self) -> None:
@@ -216,7 +219,7 @@ class DriftStatusTest(CliCase):
         refused = PermissionError("denied")
         with (
             mock.patch.object(launchd_agent, "installed_plist", side_effect=refused),
-            mock.patch.object(launchd_agent, "agent_state", return_value=LOADED),
+            answers(LOADED),
         ):
             code = self.main("--mode", "status", "--format", "json")
         self.assertEqual(code, 1)

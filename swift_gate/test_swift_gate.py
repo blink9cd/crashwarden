@@ -33,9 +33,10 @@ sys.path.insert(0, str(_HERE))
 # Restated, not derived: a floor computed from discovery would compare discovery against
 # itself and pass for an empty suite, which is the defect this guard exists to catch.
 _MIN_TESTS_BY_FILE: dict[str, int] = {
-    "test_cli.py": 18,
+    "test_cli.py": 20,
     "test_coverage.py": 18,
     "test_git_rules.py": 5,
+    "test_hardening.py": 16,
     "test_live.py": 2,
     "test_manifest.py": 25,
     "test_os_errors.py": 5,
@@ -44,6 +45,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_redaction_bounds.py": 5,
     "test_redaction_shapes.py": 37,
     "test_scratch_base.py": 13,
+    "test_scratch_prune.py": 27,
     "test_scratch_trust.py": 14,
     "test_signing.py": 32,
     "test_signing_file.py": 16,

@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from typing import Final
 from urllib.parse import quote, urlsplit
 
+from cs_access import ACCESSES, UNKNOWN
 from cs_error import short_error
 from cs_page_model import (
     BurstView,
@@ -37,7 +38,9 @@ from cs_page_text import (
     shown_over,
     text,
 )
+from cs_party import is_first_party, party_label
 from cs_presence import DELETED, RETIRED
+from cs_row import COARSE_NOTE
 from cs_store import Entry
 
 #: The most signatures one burst row lists; the rest are counted, so one row's cost is
@@ -48,6 +51,10 @@ _SPACE: Final = Markup(" ")
 _COMMA: Final = Markup(", ")
 #: The muted lines' separator, a middle dot, and the arrow from a first time to a last.
 DOT: Final = plain(f" {chr(0xB7)} ")
+#: What stands where an entry's counts would, on an open lead with no report in the sweep:
+#: one that holds no signature, and one whose signatures' reports are not kept.
+NO_SIGNATURE: Final = "no crash signature"
+NO_REPORT: Final = "no kept report"
 _ARROW: Final = f" {chr(0x2192)} "
 _WEB_SCHEMES: Final = ("http", "https")
 #: The URL characters an href keeps as they are; everything else is percent-encoded.
@@ -97,8 +104,21 @@ def _link(link: str) -> Markup:
 
 
 def _size(size: str) -> Markup:
-    """The size word, as a pill whose class follows it; the word, not the color, tells."""
+    """The severity word, as a pill whose class follows it; the word, not the color, tells."""
     return _span(f"size size-{size.lower()}", plain(size))
+
+
+def _party(party: str) -> Markup:
+    """The 1st-party / 3rd-party label as a pill beside the severity."""
+    cls = "party party-first" if is_first_party(party) else "party party-third"
+    return _span(cls, plain(party_label(party)))
+
+
+def _access(access: str) -> list[Markup]:
+    """A known access as a pill beside the size, else nothing; the word, not the color."""
+    if access == UNKNOWN or access not in ACCESSES:
+        return []
+    return [_span(f"access access-{access}", plain(access))]
 
 
 def _error(view: SignatureView) -> list[Markup]:
@@ -211,9 +231,11 @@ def _report(view: ReportView) -> Markup:
 
 
 def _headline(view: SignatureView) -> Markup:
-    """A signature's first line: size, source, process, count, presence, label, launcher."""
+    """A signature's first line: severity, party, access, source, process, count, tags."""
     parts = [
         _size(view.size),
+        _party(view.party),
+        *_access(view.access),
         *_source(view.sources),
         _span("proc", text(view.process)),
         _span("pill", plain(plural(view.count, "report"))),
@@ -237,6 +259,11 @@ def _subline(view: SignatureView) -> Markup:
         _span("seen", join((*seen, text(view.last_seen)))),
     )
     return _span("line2", join(parts, DOT))
+
+
+def _coarse(view: SignatureView) -> list[Markup]:
+    """A coarse signature's muted note; nothing for any other."""
+    return [_span("line2", plain(COARSE_NOTE))] if view.coarse else []
 
 
 def _growth(view: SignatureView) -> str:
@@ -284,7 +311,8 @@ def signature_row(
 
     A *waiting* row shows its next step, worded for the row's *group*.
     """
-    summary = element("summary", join((_headline(view), *_error(view), _subline(view))))
+    lines = (_headline(view), *_error(view), _subline(view), *_coarse(view))
+    summary = element("summary", join(lines))
     parts = [summary, *_entry_text(view.entry), *_claim_link(view.bucket_link)]
     if waiting:
         parts += _triage(view, group)
@@ -304,6 +332,9 @@ def _signature_item(view: SignatureView) -> Markup:
             (
                 _size(view.size),
                 _SPACE,
+                _party(view.party),
+                *[part for pill in _access(view.access) for part in (_SPACE, pill)],
+                _SPACE,
                 *source,
                 _span("proc", text(view.process)),
                 _SPACE,
@@ -313,6 +344,8 @@ def _signature_item(view: SignatureView) -> Markup:
         text(short_error(view.exception, view.signal)),
         join((plain("last seen "), text(view.last_seen))),
     ]
+    if view.coarse:
+        parts.append(plain(COARSE_NOTE))
     return element("li", join(parts, DOT))
 
 
@@ -332,10 +365,29 @@ def _entry_signatures(row: EntryView) -> list[Markup]:
     return parts
 
 
+def _unseen_row(entry: Entry) -> Markup:
+    """An open lead with no report in the sweep: its label and day, then its own text."""
+    missing = NO_REPORT if entry.signatures else NO_SIGNATURE
+    seen = join((plain(missing), DOT, plain("first seen "), text(entry.first_seen)))
+    lines = (
+        _span("line1", _span("proc", inline(entry.label))),
+        _span("line2", seen),
+    )
+    parts = [element("summary", join(lines)), *_entry_text(entry)]
+    return element("details", join(parts, _NL), cls="sig entry")
+
+
 def entry_row(row: EntryView) -> Markup:
     """One store entry's row on one OS: label, counts, newest error, then its signatures."""
+    if row.newest is None:
+        return _unseen_row(row.entry)
     head = join(
-        (_size(row.size), _span("proc", inline(row.entry.label))),
+        (
+            _size(row.size),
+            _party(row.party),
+            *_access(row.access),
+            _span("proc", inline(row.entry.label)),
+        ),
         _SPACE,
     )
     counts = (

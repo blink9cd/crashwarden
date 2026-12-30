@@ -25,6 +25,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2] / "crashkeep" / "src"))
 
 import ck_config  # noqa: E402 - found only through the sys.path append above
 import ck_state  # noqa: E402 - as above
+import ck_windows  # noqa: E402 - as above
 
 HOME = Path("/nonexistent-home")
 
@@ -37,9 +38,10 @@ class SieveConfigTest(unittest.TestCase):
         self.path = self.folder / "crashsieve.toml"
 
     def test_default_path_uses_xdg_else_dot_config(self) -> None:
+        xdg = Path("/x").resolve()
         self.assertEqual(
-            cs_config.default_config_path({"XDG_CONFIG_HOME": "/x"}, HOME),
-            Path("/x/crashwarden/crashsieve.toml"),
+            cs_config.default_config_path({"XDG_CONFIG_HOME": str(xdg)}, HOME),
+            xdg / "crashwarden" / "crashsieve.toml",
         )
         self.assertEqual(
             cs_config.default_config_path({}, HOME),
@@ -50,6 +52,23 @@ class SieveConfigTest(unittest.TestCase):
         self.assertEqual(
             cs_config.default_config_path({"XDG_CONFIG_HOME": ""}, HOME),
             HOME / ".config" / "crashwarden" / "crashsieve.toml",
+        )
+
+    def test_relative_or_driveless_xdg_falls_back_to_dot_config(self) -> None:
+        fallback = HOME / ".config" / "crashwarden" / "crashsieve.toml"
+        self.assertEqual(
+            cs_config.default_config_path({"XDG_CONFIG_HOME": "relative/cfg"}, HOME),
+            fallback,
+        )
+        driveless = "/driveless/cfg"
+        expected = (
+            Path(driveless) / "crashwarden" / "crashsieve.toml"
+            if Path(driveless).is_absolute()
+            else fallback
+        )
+        self.assertEqual(
+            cs_config.default_config_path({"XDG_CONFIG_HOME": driveless}, HOME),
+            expected,
         )
 
     def test_a_missing_optional_config_is_empty(self) -> None:
@@ -212,11 +231,11 @@ class CrashkeepArchiveTest(unittest.TestCase):
 
     def test_reads_the_archive_key_of_crashkeeps_config(self) -> None:
         self._write('archive = "kept"\n')
-        got = cs_config.crashkeep_archive(self.env, HOME)
+        got = cs_config.crashkeep_archive(self.env, HOME, "darwin")
         self.assertEqual(got, self.xdg / "crashkeep" / "kept")
 
     def test_no_or_unusable_crashkeep_config_is_none(self) -> None:
-        self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME))
+        self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME, "darwin"))
         for text in (
             "archive = 3\n",
             'archive = ""\n',
@@ -227,7 +246,7 @@ class CrashkeepArchiveTest(unittest.TestCase):
         ):
             with self.subTest(text=text[:40]):
                 self._write(text)
-                self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME))
+                self.assertIsNone(cs_config.crashkeep_archive(self.env, HOME, "darwin"))
 
     def test_without_xdg_it_reads_under_the_home_dot_config(self) -> None:
         home = self.xdg / "home"
@@ -235,16 +254,78 @@ class CrashkeepArchiveTest(unittest.TestCase):
         (home / ".config" / "crashkeep" / "config.toml").write_text(
             'archive = "~/kept"\n', encoding="utf-8", newline="\n"
         )
-        self.assertEqual(cs_config.crashkeep_archive({}, home), home / "kept")
+        self.assertEqual(cs_config.crashkeep_archive({}, home, "darwin"), home / "kept")
+
+
+class TwoReadersTest(unittest.TestCase):
+    """crashsieve's reading of crashkeep's config beside crashkeep's own, on each system."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Resolved, since a short temporary path on Windows is another spelling of it.
+        self.home = Path(tmp.name).resolve() / "home"
+        self.local = self.home / "AppData" / "Local"
+        self.config = self.home / ".config" / "crashkeep" / "config.toml"
+        self.config.parent.mkdir(parents=True)
+        self.env = {
+            "LOCALAPPDATA": str(self.local),
+            "APPDATA": str(self.home / "AppData" / "Roaming"),
+            "SystemRoot": str(self.home.parent / "Windows"),
+        }
+
+    def crashkeeps(self, platform: str) -> Path | None:
+        """The archive crashkeep would use, None when it refuses the config."""
+        rules = ck_windows.config_rules(platform, self.env)
+        try:
+            return ck_config.load_config(
+                self.config, home=self.home, windows=rules
+            ).archive
+        except ck_config.ConfigError:
+            return None
+
+    def test_both_find_the_same_archive_or_none(self) -> None:
+        default = self.local / "crashwarden" / "archive"
+        kept, beside = self.home / "kept", self.config.parent / "kept"
+        for text, on_windows, on_macos in (
+            ("", default, None),
+            ('lab_programs = ["sample.exe"]\n', default, None),
+            ("warn_size_mb = 9\n", default, None),
+            ('archive = "~/kept"\n', kept, kept),
+            ('archive = "kept"\n', beside, beside),
+            ('archive = ""\n', None, None),
+            ("archive = 3\n", None, None),
+            ('archive = "a\\u0000"\n', None, None),
+            ("archive = \n", None, None),
+        ):
+            self.config.write_text(text, encoding="utf-8", newline="\n")
+            for platform, expected in (("win32", on_windows), ("darwin", on_macos)):
+                with self.subTest(text=text, platform=platform):
+                    self.assertEqual(self.crashkeeps(platform), expected)
+                    self.assertEqual(
+                        cs_config.crashkeep_archive(self.env, self.home, platform),
+                        expected,
+                    )
+
+    def test_with_no_config_or_no_profile_folder_there_is_none(self) -> None:
+        self.assertIsNone(self.crashkeeps("win32"))
+        self.assertIsNone(cs_config.crashkeep_archive(self.env, self.home, "win32"))
+        self.config.write_text("", encoding="utf-8", newline="\n")
+        for local in ({}, {"LOCALAPPDATA": ""}, {"LOCALAPPDATA": "relative"}):
+            with self.subTest(local=local):
+                self.assertIsNone(
+                    cs_config.crashkeep_archive(local, self.home, "win32")
+                )
 
 
 class StatePathsTest(unittest.TestCase):
     """crashsieve's own state folder, and where crashkeep records its last run."""
 
     def test_the_state_folder_follows_xdg_state_home(self) -> None:
+        xdg = Path("/xs").resolve()
         self.assertEqual(
-            cs_config.default_state_dir({"XDG_STATE_HOME": "/xs"}, HOME),
-            Path("/xs/crashwarden"),
+            cs_config.default_state_dir({"XDG_STATE_HOME": str(xdg)}, HOME),
+            xdg / "crashwarden",
         )
 
     def test_the_state_folder_falls_back_under_the_home_folder(self) -> None:
@@ -256,9 +337,10 @@ class StatePathsTest(unittest.TestCase):
                 )
 
     def test_crashkeeps_run_record_is_in_its_own_state_folder(self) -> None:
+        xdg = Path("/xs").resolve()
         self.assertEqual(
-            cs_config.crashkeep_last_run({"XDG_STATE_HOME": "/xs"}, HOME),
-            Path("/xs/crashkeep/last.json"),
+            cs_config.crashkeep_last_run({"XDG_STATE_HOME": str(xdg)}, HOME),
+            xdg / "crashkeep" / "last.json",
         )
         self.assertEqual(
             cs_config.crashkeep_last_run({}, HOME),
@@ -266,7 +348,8 @@ class StatePathsTest(unittest.TestCase):
         )
 
     def test_crashkeeps_run_record_matches_crashkeeps_own_rule(self) -> None:
-        for env in ({"XDG_STATE_HOME": "/xs"}, {}):
+        xdg = Path("/xs").resolve()
+        for env in ({"XDG_STATE_HOME": str(xdg)}, {}):
             with self.subTest(env=env):
                 self.assertEqual(
                     cs_config.crashkeep_last_run(env, HOME),

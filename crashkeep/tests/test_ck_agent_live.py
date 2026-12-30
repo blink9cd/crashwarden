@@ -17,7 +17,7 @@ from pathlib import Path
 import ck_agent
 import ck_config
 import launchd_agent
-from _ck_fixtures import crash_ips, write_file
+from _ck_fixtures import crash_ips, toml_path, write_file
 
 #: The explicit opt-in for the one test that mutates the real launchd.
 _LIVE = os.environ.get("CRASHKEEP_LIVE") == "1"
@@ -34,7 +34,10 @@ def _live_config_text(archive: Path, src: Path) -> str:
     Discovery is off: the real agent would otherwise scan the real Application Support
     and copy real dumps into the test's temporary archive.
     """
-    return f'archive = "{archive}"\nsources = ["{src}"]\ndiscover_crashpad = false\n'
+    return (
+        f"archive = {toml_path(archive)}\nsources = [{toml_path(src)}]\n"
+        "discover_crashpad = false\n"
+    )
 
 
 class LiveConfigTest(unittest.TestCase):
@@ -82,6 +85,9 @@ class LiveAgentTest(unittest.TestCase):  # pragma: no cover - an explicit opt-in
             state_dir=state,
             watch=(src,),
             label=_LABEL,
+            # The run reads the shared devices folder under its home, so it gets an empty
+            # one: real devices' reports must not be copied into the test's archive.
+            scratch={"HOME": str(self.root / "home")},
         )
 
     def test_a_report_written_to_a_watched_folder_is_archived(self) -> None:
@@ -106,7 +112,9 @@ class LiveAgentTest(unittest.TestCase):  # pragma: no cover - an explicit opt-in
             self.assertTrue(list(archive.rglob("livecrash-*.ips")), _agent_log(state))
         finally:
             ck_agent.uninstall(Path.home(), ctl, label=_LABEL, plist_at=plist)
-        self.assertIs(ck_agent.state(ctl, _LABEL), launchd_agent.AgentState.ABSENT)
+        self.assertIs(
+            launchd_agent.agent_state(ctl, _LABEL), launchd_agent.AgentState.ABSENT
+        )
         self.assertFalse(plist.exists())
 
 

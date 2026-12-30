@@ -63,7 +63,8 @@ class OffAndDriftTest(unittest.TestCase):
         self.assertFalse(_judge(agent=AgentState.ABSENT).off)
 
     def test_drift_alone_needs_attention(self) -> None:
-        self.assertEqual(_judge(drift=(DRIFT,)), cs_alert_status.Verdict(1, (DRIFT,)))
+        verdict = _judge(drift=(DRIFT,))
+        self.assertEqual((verdict.code, verdict.lines), (1, (DRIFT,)))
 
     def test_drift_joins_a_malformed_record_and_a_recorded_problem(self) -> None:
         malformed = _judge(AlertRecord(), state=READ_MALFORMED, drift=(DRIFT,))
@@ -74,7 +75,10 @@ class OffAndDriftTest(unittest.TestCase):
             AlertRecord(finished=GOOD.finished, problem="the store is missing"),
             drift=(DRIFT,),
         )
-        self.assertEqual(problem.lines, (DRIFT, "the store is missing"))
+        self.assertEqual(
+            problem.lines,
+            (DRIFT, "the last alert run failed: the store is missing"),
+        )
 
 
 class JudgeTest(unittest.TestCase):
@@ -111,7 +115,8 @@ class JudgeTest(unittest.TestCase):
     def test_an_unknown_launchd_answer_needs_attention(self) -> None:
         verdict = _judge(agent=AgentState.UNKNOWN)
         self.assertEqual(verdict.code, 1)
-        self.assertIn("unknown", verdict.lines[0])
+        self.assertEqual(verdict.lines, ())
+        self.assertIn("unknown", verdict.unread[0])
 
     def test_a_recorded_problem_is_its_own_line(self) -> None:
         verdict = _judge(
@@ -119,9 +124,9 @@ class JudgeTest(unittest.TestCase):
                 finished=GOOD.finished, problem="the store /opt/s.toml is missing"
             )
         )
-        self.assertEqual(
-            (verdict.code, verdict.lines), (1, ("the store /opt/s.toml is missing",))
-        )
+        line = "the last alert run failed: the store /opt/s.toml is missing"
+        self.assertEqual((verdict.code, verdict.lines), (1, (line,)))
+        self.assertEqual(verdict.notes, (f"the last alert run was at {GOOD.finished}",))
 
     def test_a_stale_run_needs_attention(self) -> None:
         old = (NOW - cs_alert_status.STALE_AFTER - timedelta(seconds=1)).isoformat()

@@ -344,6 +344,9 @@ class PageBuildPresenceTests(unittest.TestCase):
             fstab=None,
             prefix="/opt/py",
             base_prefix="/opt/py",
+            platform="darwin",
+            scheduler=mock.Mock(side_effect=AssertionError("Task Scheduler")),
+            awake_s=lambda: None,
         )
         result = sweep_folder(archive)
         with mock.patch.object(cs_page_build, "page_health", return_value=HEALTH):

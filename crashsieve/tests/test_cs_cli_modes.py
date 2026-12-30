@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import stat
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,6 +28,22 @@ from _cs_cli_harness import (  # noqa: E402 - as above
 )
 from _cs_dump_fixtures import dump_bytes  # noqa: E402 - as above
 from _cs_fixtures import report_bytes, write_report  # noqa: E402 - as above
+
+
+def _can_symlink() -> bool:
+    """Return whether creating a symbolic link works on this host."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        try:
+            (root / "link").symlink_to(root / "target")
+        except OSError:
+            return False
+        return True
+
+
+_NEEDS_SYMLINKS = unittest.skipUnless(
+    _can_symlink(), "symlinks require privilege on this host"
+)
 
 
 class RecordModeTest(CliCase):
@@ -215,6 +232,52 @@ class LedgerModeTest(CliCase):
         self.ledger.write_bytes(b"\xff\xfe" + self.old.encode())
         self.assertEqual(self.ledger_mode(), 2)
         self.assertIn("UTF-8", self.err.getvalue())
+
+    def test_an_oversized_ledger_is_refused(self) -> None:
+        with mock.patch.object(crashsieve, "_MAX_LEDGER_BYTES", 8):
+            self.assertEqual(self.ledger_mode(), 2)
+        self.assertIn("cannot read", self.err.getvalue())
+
+    @_NEEDS_SYMLINKS
+    def test_a_symlink_ledger_or_parent_is_refused(self) -> None:
+        real = self.root / "real-ledger.md"
+        real.write_bytes(self.old.encode())
+        self.ledger.unlink()
+        self.ledger.symlink_to(real)
+        self.assertEqual(self.ledger_mode(), 2)
+        self.assertIn("symlink", self.err.getvalue())
+        self.assertEqual(real.read_bytes(), self.old.encode())
+        real_dir = self.root / "real-dir"
+        real_dir.mkdir()
+        (real_dir / "ledger.md").write_bytes(self.old.encode())
+        link_dir = self.root / "link-dir"
+        link_dir.symlink_to(real_dir, target_is_directory=True)
+        self.ledger = link_dir / "ledger.md"
+        self.err.seek(0)
+        self.err.truncate()
+        self.assertEqual(self.ledger_mode(), 2)
+        self.assertIn("symlink directory", self.err.getvalue())
+        self.assertEqual((real_dir / "ledger.md").read_bytes(), self.old.encode())
+
+    def test_a_linked_ledger_or_parent_is_refused_on_any_host(self) -> None:
+        for linked, needle in (
+            (self.ledger, "symlink"),
+            (self.ledger.parent, "symlink directory"),
+        ):
+            self.err.seek(0)
+            self.err.truncate()
+            with (
+                self.subTest(linked=linked.name),
+                mock.patch.object(
+                    Path,
+                    "is_symlink",
+                    autospec=True,
+                    side_effect=lambda path, linked=linked: path == linked,
+                ),
+            ):
+                self.assertEqual(self.ledger_mode(), 2)
+                self.assertIn(needle, self.err.getvalue())
+                self.assertEqual(self.ledger.read_bytes(), self.old.encode())
 
     def test_two_entries_are_counted_as_entries(self) -> None:
         self.main(

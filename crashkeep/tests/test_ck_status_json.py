@@ -13,7 +13,7 @@ from unittest import mock
 import ck_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import ck_state
 import launchd_agent
-from _ck_cli_case import LOADED, NOW, CliCase
+from _ck_cli_case import LOADED, NOW, CliCase, answers
 
 
 class StatusJsonTest(CliCase):
@@ -22,7 +22,7 @@ class StatusJsonTest(CliCase):
     def status_json(self) -> tuple[str, object, object]:
         """Run status as JSON afresh: its verdict, summary and rows; exit_code is its own."""
         self.out.seek(0), self.out.truncate()
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             code = self.main("--mode", "status", "--format", "json")
         (line,) = self.out.getvalue().splitlines()
         made = json.loads(line)
@@ -40,6 +40,21 @@ class StatusJsonTest(CliCase):
         (self.state / ck_state.LAST_RUN_NAME).rmdir()
         self.write_record()
         self.assertEqual(self.status_json()[:2], ("healthy", "healthy"))
+
+    def test_an_answer_that_judged_no_run_says_it_is_partial(self) -> None:
+        def partial() -> bool:
+            self.status_json()
+            return json.loads(self.out.getvalue()).get("partial", False) is True
+
+        self.assertTrue(partial())
+        self.write_config(extra="surprise = 1\n")
+        self.assertTrue(partial())
+        self.write_config()
+        (self.state / ck_state.LAST_RUN_NAME).mkdir(parents=True)
+        self.assertTrue(partial())
+        (self.state / ck_state.LAST_RUN_NAME).rmdir()
+        self.write_record()
+        self.assertFalse(partial())
 
     def test_format_json_with_any_other_mode_is_a_usage_error(self) -> None:
         self.assertEqual(self.main("--mode", "run", "--format", "json"), 2)

@@ -93,6 +93,11 @@ final class FakeRunner: CommandRunner {
     waiting.append((command, done))
   }
 
+  /// Whether a command whose argument line contains `marker` waits for an answer.
+  func isWaiting(containing marker: String) -> Bool {
+    waiting.contains { $0.0.arguments.joined(separator: " ").contains(marker) }
+  }
+
   /// How many commands still wait for an answer.
   var pendingCount: Int { waiting.count }
 
@@ -140,6 +145,22 @@ final class FakeFileReader: FileReader {
 
   func exists(_ path: String) -> Bool {
     present.contains(path)
+  }
+}
+
+/// A store that keeps what it is given in memory, and counts the saves.
+@MainActor
+final class FakeAcknowledgmentStore: AcknowledgmentStore {
+  /// What is kept now, as a restarted app would find it.
+  private(set) var kept = Acknowledgments()
+  /// How many times something was kept.
+  private(set) var saves = 0
+
+  func load() -> Acknowledgments { kept }
+
+  func save(_ acknowledgments: Acknowledgments) {
+    kept = acknowledgments
+    saves += 1
   }
 }
 
@@ -312,6 +333,14 @@ extension MenuModel {
     build(
       version: version, waiting: waiting, board: board, settings: settings, loginOn: loginOn,
       at: WallTime(now: Sample.now, calendar: Sample.calendar))
+  }
+}
+
+extension HealthJudge {
+  /// The row `outcome` makes on its own, a slow one (which only `HealthMonitor` can date)
+  /// reading as waiting.
+  static func row(for tool: Tool, outcome: CommandOutcome) -> HealthRow {
+    answer(for: tool, outcome: outcome) ?? row(for: tool, standing: .waiting) { _ in "" }
   }
 }
 

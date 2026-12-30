@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import plistlib
-import stat
 import sys
 import subprocess
 import unittest
@@ -21,16 +20,24 @@ from unittest import mock
 
 import ck_agent
 import ck_config
+import ck_install_modes
 import ck_run
 import ck_state
 import cw_launcher
 import launchd_agent
 import run_lock
-from _ck_cli_case import LOADED, NOW, PYTHON, SCRIPT, CliCase, crashkeep
-from _ck_fixtures import crash_ips, write_file
+from _ck_cli_case import LOADED, NOW, PYTHON, SCRIPT, CliCase, crashkeep, answers
+from _ck_fixtures import (
+    NEEDS_SYMLINKS,
+    NO_SYMLINKS,
+    assert_mode,
+    at,
+    crash_ips,
+    write_file,
+)
 
 #: An invented launcher executable, as a healthy launcher reports it.
-LAUNCHER = "/opt/example/Example Launcher.app/Contents/MacOS/launcher"
+LAUNCHER = at("/opt/example/Example Launcher.app/Contents/MacOS/launcher")
 
 
 class FakeClient:
@@ -185,7 +192,7 @@ class CliTest(CliCase):
         install.assert_not_called()
         self.assertIn("nothing to watch", self.err.getvalue())
         self.assertTrue(self.config.is_file())
-        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
+        assert_mode(self, self.config, 0o600)
         loaded = ck_config.load_config(self.config, home=self.home)
         self.assertEqual(loaded.archive, self.archive)
 
@@ -200,7 +207,7 @@ class CliTest(CliCase):
         # The interpreter running install is baked in, and only existing sources watched.
         self.assertEqual(plist["ProgramArguments"][0], PYTHON)
         self.assertEqual(plist["ProgramArguments"][1], str(SCRIPT))
-        self.assertEqual(plist["WatchPaths"], [str(self.src)])
+        self.assertEqual(plist["WatchPaths"], [str(self.src), self.devices])
         # The injected fstab is absent, so nothing is routed.
         self.assertNotIn("EnvironmentVariables", plist)
         self.assertTrue(self.archive.is_dir())
@@ -214,7 +221,21 @@ class CliTest(CliCase):
             code = self.main("--mode", "install", "--archive", str(self.archive))
         self.assertEqual(code, 0, self.err.getvalue())
         plist = plistlib.loads(install.call_args.kwargs["plist"])
-        self.assertEqual(plist["WatchPaths"], [str(self.src), str(folder)])
+        self.assertEqual(
+            plist["WatchPaths"], [str(self.src), str(folder), self.devices]
+        )
+
+    def test_install_routes_tmpdir_where_the_scratch_volume_is_configured(
+        self,
+    ) -> None:
+        self.src.mkdir()
+        root = self.home / "workspace_files" / "scratch"
+        write_file(self.root, "fstab", f"UUID=0000-1111 {root} apfs rw\n".encode())
+        with mock.patch.object(launchd_agent, "install_agent") as install:
+            code = self.main("--mode", "install", "--archive", str(self.archive))
+        self.assertEqual(code, 0, self.err.getvalue())
+        plist = plistlib.loads(install.call_args.kwargs["plist"])
+        self.assertEqual(plist["EnvironmentVariables"], {"TMPDIR": str(root / "tmp")})
 
     # --- install through the signed launcher -----------------------------------------
 
@@ -244,11 +265,11 @@ class CliTest(CliCase):
         self.assertEqual(client.calls, [(str(SCRIPT), args, PYTHON, f"0:{LAUNCHER}")])
 
     def test_a_venv_install_registers_its_bin_python(self) -> None:
-        self.host = dataclasses.replace(self.host, prefix="/opt/venv")
+        self.host = dataclasses.replace(self.host, prefix=at("/opt/venv"))
         code, install = self.install_with(FakeClient(LAUNCHER))
         self.assertEqual(code, 0, self.err.getvalue())
         plist = plistlib.loads(install.call_args.kwargs["plist"])
-        self.assertEqual(plist["ProgramArguments"][2], "/opt/venv/bin/python")
+        self.assertEqual(plist["ProgramArguments"][2], f"{at('/opt/venv')}/bin/python")
 
     def test_no_launcher_answered_installs_the_direct_form(self) -> None:
         code, install = self.install_with(FakeClient(None))
@@ -339,7 +360,7 @@ class CliTest(CliCase):
         self.assertEqual(code, 0, self.err.getvalue())
         plist = plistlib.loads(install.call_args.kwargs["plist"])
         watched = [Path(path).resolve() for path in plist["WatchPaths"]]
-        self.assertEqual(watched, [self.src.resolve()])
+        self.assertEqual(watched, [self.src.resolve(), Path(self.devices).resolve()])
         args = plist["ProgramArguments"]
         self.assertEqual(Path(args[args.index("--state") + 1]), self.state.resolve())
 
@@ -351,11 +372,32 @@ class CliTest(CliCase):
             self.assertEqual(self.main("--mode", "install"), 2)
         self.assertIn("launchd did not settle", self.err.getvalue())
 
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
+    def test_install_refuses_dangling_symlink_and_symlink_parent_config(self) -> None:
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.symlink_to(self.root / "missing.toml")
+        code = self.main("--mode", "install", "--archive", str(self.archive))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read", self.err.getvalue())
+        self.assertTrue(self.config.is_symlink())
+        with self.assertRaisesRegex(ck_config.ConfigError, "refusing to overwrite"):
+            ck_install_modes._write_new_config(self.config, self.archive, self.host)
+        real_dir = self.root / "real-cfg"
+        real_dir.mkdir()
+        link_dir = self.root / "link-cfg"
+        link_dir.symlink_to(real_dir, target_is_directory=True)
+        self.config = link_dir / "config.toml"
+        self.err.seek(0)
+        self.err.truncate()
+        code = self.main("--mode", "install", "--archive", str(self.archive))
+        self.assertEqual(code, 2)
+        self.assertIn("symlink directory", self.err.getvalue())
+
     # --- status ------------------------------------------------------------------------
 
     def status(self, agent: launchd_agent.AgentState = LOADED) -> int:
         """Run status with launchd answering `agent`."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+        with answers(agent):
             return self.main("--mode", "status")
 
     def test_status_of_a_fresh_install_is_unjudged(self) -> None:
@@ -371,6 +413,13 @@ class CliTest(CliCase):
         self.write_config(extra="surprise = 1\n")
         self.assertEqual(self.status(), 1)
         self.assertIn("unknown key", self.out.getvalue())
+
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
+    def test_status_with_a_dangling_symlink_config_needs_attention(self) -> None:
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.symlink_to(self.root / "missing.toml")
+        self.assertEqual(self.status(), 1)
+        self.assertIn("the config needs attention", self.out.getvalue())
 
     def test_status_after_a_good_run_is_healthy(self) -> None:
         self.write_config()

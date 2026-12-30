@@ -23,6 +23,8 @@ MAX_LINE_BYTES: Final = 4096
 MAX_STACK: Final = 256
 #: Frames signed, at most.
 SIGNED_FRAMES: Final = 3
+#: Frames kept for page display, at most (matches `.ips`'s `TOP_FRAMES`).
+DISPLAY_FRAMES: Final = 8
 #: The frame that ends a fuzzer's stack, itself kept.
 HARNESS: Final = "LLVMFuzzerTestOneInput"
 #: Prefixes of the runtime frames dropped from the top of a stack, case-sensitive.
@@ -82,11 +84,13 @@ _OFFSET: Final = re.compile(r"\+0x[0-9a-fA-F]+\Z", _FLAGS)
 
 @dataclass(frozen=True)
 class Parsed:
-    """What a report's text gives: the tool (shown), the kind and the signed frames."""
+    """What a report's text gives: tool, kind, signed frames, display frames, headline."""
 
     tool: str
     kind: str
     frames: tuple[str, ...]
+    display_frames: tuple[str, ...] = ()
+    headline: str = ""
 
 
 def holds_start_line(text: str) -> bool:
@@ -188,6 +192,69 @@ def cut_frames(frames: Sequence[str]) -> tuple[str, ...]:
     return tuple(signed)
 
 
+def _is_absolute_path(token: str) -> bool:
+    r"""True for POSIX `/...`, Windows drive `C:\...`/`C:/...`, or UNC `\\...` paths."""
+    if token.startswith(("/", "\\\\")):
+        return True
+    return (
+        len(token) >= 3 and token[0].isalpha() and token[1] == ":" and token[2] in "/\\"
+    )
+
+
+def _path_basename(text: str) -> str:
+    r"""Return the final component of `text`, splitting on both `/` and `\`."""
+    sep = max(text.rfind("/"), text.rfind("\\"))
+    return text[sep + 1 :] if sep >= 0 else text
+
+
+def _short_location(text: str) -> str:
+    """Shorten a trailing absolute location token to its basename."""
+    token_start = len(text)
+    while token_start > 0 and text[token_start - 1] not in WHITESPACE:
+        token_start -= 1
+    token = text[token_start:]
+    if (
+        token_start == 0
+        or not _is_absolute_path(token)
+        or not _LOCATION_TOKEN.fullmatch(token)
+    ):
+        return text
+    return f"{text[:token_start]}{_path_basename(token)}"
+
+
+def _display_frame(text: str) -> str:
+    """One raw frame line for display: keeps symbol, source location and basename+offset."""
+    start = text.strip(WHITESPACE)
+    rest, module = _strip_module(start)
+    short_rest = _short_location(rest)
+    if module is None:
+        return short_rest
+    # Keep the basename and offset from `(<path>+0x<hex>)` without leaking host paths.
+    opening = start.rfind("(", 0, len(start) - 1)
+    inside = start[opening + 1 : -1]
+    short_mod = _path_basename(inside)
+    return f"{short_rest} ({short_mod})" if short_rest else short_mod
+
+
+def cut_display_frames(
+    raw_frames: Sequence[str], normalized: Sequence[str]
+) -> tuple[str, ...]:
+    """Up to `DISPLAY_FRAMES` display frames, dropping leading runtime/abort frames."""
+    first = 0
+    while first < len(normalized) and _is_dropped_on_top(normalized[first]):
+        first += 1
+    kept: list[str] = []
+    for raw_frame, norm in zip(
+        raw_frames[first : first + DISPLAY_FRAMES],
+        normalized[first : first + DISPLAY_FRAMES],
+        strict=True,
+    ):
+        kept.append(_display_frame(raw_frame))
+        if norm == HARNESS:
+            break
+    return tuple(kept)
+
+
 def _start_index(lines: Sequence[str]) -> int | None:
     """The index of the first line holding a start pattern, or None."""
     return next((i for i, line in enumerate(lines) if holds_start_line(line)), None)
@@ -240,5 +307,8 @@ def parse_report(data: bytes) -> Parsed | str:
     stack = _stack(after)
     if stack is None:
         return TOO_MANY_FRAMES
-    frames = cut_frames([normalize_frame(text) for text in stack])
-    return Parsed(summary[0], summary[1], frames)
+    normalized = [normalize_frame(text) for text in stack]
+    frames = cut_frames(normalized)
+    display_frames = cut_display_frames(stack, normalized)
+    headline = lines[start].strip(WHITESPACE)
+    return Parsed(summary[0], summary[1], frames, display_frames, headline)

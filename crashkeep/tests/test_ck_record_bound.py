@@ -22,7 +22,7 @@ import ck_run
 import ck_state
 import ck_status
 from _ck_cli_case import CliCase
-from _ck_fixtures import write_file
+from _ck_fixtures import allow_macos_lock, toml_path, write_file
 from ck_config import Config
 from launchd_agent import AgentState
 
@@ -57,6 +57,7 @@ class UnreadableCapTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """A config whose sources are all planted, discovered crash folders."""
+        allow_macos_lock(self)
         self.root = _temp_folder(self)
         sources = _planted_sources(self.root)
         self.config = Config(self.root / "archive", sources, 500, discovered=sources)
@@ -65,7 +66,9 @@ class UnreadableCapTest(unittest.TestCase):
     def _run(self) -> ck_state.RunRecord:
         """One run with every source's listing refused."""
         with mock.patch.object(ck_run, "_regular_files", _refuse_listing):
-            record = ck_run.run_once(self.config, self.state, now=lambda: NOW)
+            record = ck_run.run_once(
+                self.config, self.state, now=lambda: NOW, platform="darwin"
+            )
         assert record is not None
         return record
 
@@ -150,8 +153,8 @@ class RunCliTest(CliCase):
             str(write_file(self.root / "plain", f"source-{index:02d}", b""))
             for index in range(count)
         ]
-        names = ", ".join(f'"{source}"' for source in sources)
-        text = f'archive = "{self.archive}"\nsources = [{names}]\n'
+        names = ", ".join(toml_path(source) for source in sources)
+        text = f"archive = {toml_path(self.archive)}\nsources = [{names}]\n"
         write_file(self.config.parent, self.config.name, text.encode())
 
     def test_run_prints_how_many_more_sources_could_not_be_read(self) -> None:

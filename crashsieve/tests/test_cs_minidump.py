@@ -16,11 +16,13 @@ from _cs_dump_fixtures import (
     SAMPLE_TIME,
     dump_bytes,
     header_only_dump,
+    windows_dump,
 )
 from cs_minidump import (
     EXCEPTION_STREAM_BYTES,
     MAX_MODULES,
     MAX_NAME_BYTES,
+    MAX_PARAMETERS,
     MAX_STREAMS,
     SIMULATED,
     SIMULATED_CODE,
@@ -32,7 +34,7 @@ from cs_minidump import (
 )
 
 #: Stream types, as the builder writes them.
-_MODULE_LIST, _EXCEPTION, _SYSTEM_INFO = 4, 6, 7
+_MODULE_LIST, _EXCEPTION, _SYSTEM_INFO, _MISC_INFO = 4, 6, 7, 15
 #: Offsets inside the exception stream (the thread context's size and location) and inside a
 #: module record (its name's location), from Breakpad's minidump_format.h.
 _CONTEXT_LOCATION_AT = 160
@@ -79,6 +81,7 @@ def _name_at(data: bytes | bytearray, index: int = 0) -> int:
 
 #: The default dump, whose whole length the mutation property may reach.
 _DEFAULT_DUMP = dump_bytes()
+_WINDOWS_DUMP = windows_dump()
 
 
 class ParseMinidumpTest(unittest.TestCase):
@@ -135,6 +138,63 @@ class ParseMinidumpTest(unittest.TestCase):
         names = [(f"/{index:03d}" + "x" * 2000, index << 32, 1) for index in range(8)]
         dump = parse_minidump(dump_bytes(modules=names))
         self.assertEqual([m.name for m in dump.modules], [n for n, _, _ in names])
+
+
+class WindowsFieldsTest(unittest.TestCase):
+    """The fields Windows signing takes: the platform, address, parameters, pid, stamps."""
+
+    def test_reads_every_field(self) -> None:
+        dump = parse_minidump(windows_dump(address=0x77, stamps=(5, 6)))
+        self.assertEqual((dump.platform, dump.address, dump.pid), (2, 0x77, 4242))
+        self.assertEqual(dump.parameters, (0, 0x10))
+        self.assertEqual([m.stamp for m in dump.modules], [5, 6, 0])
+
+    def test_the_most_parameters_a_record_holds_are_read(self) -> None:
+        values = tuple(range(MAX_PARAMETERS))
+        dump = parse_minidump(windows_dump(parameters=values))
+        self.assertEqual(dump.parameters, values)
+
+    def test_a_mac_dump_stating_too_many_parameters_still_parses(self) -> None:
+        # The count is refused for a Windows dump only: a macOS one that parsed before
+        # Windows signing existed must keep its row and its signature.
+        dump = parse_minidump(dump_bytes(parameters=(0,) * 16))
+        self.assertEqual(dump.parameters, ())
+
+    def test_no_misc_info_or_no_id_flag_gives_no_pid(self) -> None:
+        self.assertIsNone(parse_minidump(windows_dump(pid=None)).pid)
+        data = bytearray(windows_dump())
+        _, at = _stream(data, _MISC_INFO)
+        struct.pack_into("<I", data, at + 4, 0b10)
+        self.assertIsNone(parse_minidump(bytes(data)).pid)
+
+    def test_the_create_time_is_read_only_when_its_flag_is_set(self) -> None:
+        self.assertEqual(parse_minidump(windows_dump(created=77)).created, 77)
+        # The field is there either way; without the flag it holds nothing.
+        data = bytearray(windows_dump(created=77))
+        _, at = _stream(data, _MISC_INFO)
+        struct.pack_into("<I", data, at + 4, 0b1)
+        dump = parse_minidump(bytes(data))
+        self.assertEqual((dump.pid, dump.created), (4242, None))
+        self.assertIsNone(parse_minidump(windows_dump(pid=None)).created)
+
+    def test_a_stream_stated_too_short_gives_nothing(self) -> None:
+        # Reading past the stated size would take another stream's bytes.
+        for kind, size, field in (
+            (_SYSTEM_INFO, 23, "platform"),
+            (_MISC_INFO, 7, "pid"),
+            (_MISC_INFO, 11, "pid"),
+            (_MISC_INFO, 15, "created"),
+        ):
+            with self.subTest(kind=kind, size=size):
+                data = bytearray(windows_dump(created=77))
+                struct.pack_into("<I", data, _entry_at(data, kind) + 4, size)
+                self.assertIsNone(getattr(parse_minidump(bytes(data)), field))
+
+    def test_an_optional_field_past_the_end_of_the_file_gives_nothing(self) -> None:
+        # The misc-info stream is the file's last, so the cut takes only its process ID.
+        data = windows_dump()
+        _, at = _stream(data, _MISC_INFO)
+        self.assertIsNone(parse_minidump(data[: at + 10]).pid)
 
 
 class RefusalTest(unittest.TestCase):
@@ -221,6 +281,11 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual(_stream(data, _EXCEPTION)[0], EXCEPTION_STREAM_BYTES)
         parse_minidump(data)
 
+    def test_too_many_parameters(self) -> None:
+        self.assert_refused(
+            windows_dump(parameters=(0,) * 16), "16 exception parameters, over 15"
+        )
+
     def test_truncated_system_info(self) -> None:
         # The system-info stream comes first in the file, so cutting the file there would
         # cut the exception stream too; point its directory entry at the last byte instead.
@@ -292,15 +357,23 @@ class FuzzTest(unittest.TestCase):
             return
         crash_frame(dump)
         process_name(dump)
+        self.assertLessEqual(len(dump.parameters), MAX_PARAMETERS)
 
     @given(
+        st.sampled_from((_DEFAULT_DUMP, _WINDOWS_DUMP)),
         st.binary(max_size=64),
-        st.integers(min_value=0, max_value=len(_DEFAULT_DUMP)),
+        st.integers(min_value=0, max_value=len(_WINDOWS_DUMP)),
     )
-    def test_mutated_dump_parses_or_is_refused(self, noise: bytes, at: int) -> None:
-        data = bytearray(_DEFAULT_DUMP)
+    def test_mutated_dump_parses_or_is_refused(
+        self, whole: bytes, noise: bytes, at: int
+    ) -> None:
+        data = bytearray(whole)
         data[at : at + len(noise)] = noise
         try:
-            parse_minidump(bytes(data))
+            dump = parse_minidump(bytes(data))
         except MinidumpError:
-            pass
+            return
+        self.assertLessEqual(len(dump.parameters), MAX_PARAMETERS)
+        # Every optional field comes from a stream, whole, as unsigned 32-bit values.
+        for value in (dump.platform, dump.pid, dump.created):
+            self.assertTrue(value is None or 0 <= value < 1 << 32)

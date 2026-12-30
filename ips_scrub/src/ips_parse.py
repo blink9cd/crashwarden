@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,10 +141,26 @@ def parse_report(data: bytes) -> Report:
 
 
 def read_report(path: Path, max_bytes: int = MAX_BYTES) -> Report:
-    """Read *path* once, refusing more than *max_bytes*, and parse it."""
+    """Read *path* once without following symlinks, refusing more than *max_bytes*, and parse it."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
-        with path.open("rb") as handle:
-            data = handle.read(max_bytes + 1)
+        if path.is_symlink():
+            raise OSError("symbolic link is not allowed")
+        descriptor = os.open(path, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError("not a regular file")
+            with os.fdopen(descriptor, "rb") as handle:
+                descriptor = -1
+                data = handle.read(max_bytes + 1)
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
     except OSError as exc:
         raise ReadError(f"could not read: {exc.strerror or exc}") from exc
     if len(data) > max_bytes:

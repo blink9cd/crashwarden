@@ -10,7 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from cs_access import UNKNOWN
 from cs_error import OTHER_OS
+from cs_party import THIRD_PARTY
 from cs_presence import ArchivePresence
 from cs_row import Unreadable
 from cs_size import MEDIUM
@@ -59,6 +61,10 @@ class SignatureView:
     os: str = OTHER_OS
     #: How much the newest report is worth a look (`cs_size.size_of`).
     size: str = MEDIUM
+    #: First-party vendor vs third-party classification (`cs_party`).
+    party: str = THIRD_PARTY
+    #: The strongest access among all its reports (`cs_access.strongest`).
+    access: str = UNKNOWN
     #: The newest report's error detail (`cs_error.error_detail`), empty when none.
     detail: str = ""
     #: The newest report's sample stack (`cs_error.sample_stack`).
@@ -77,6 +83,8 @@ class SignatureView:
     bucket: str = ""
     #: The link a claim lent its bucket, "" for none.
     bucket_link: str = ""
+    #: Whether it may group more than one bug (`cs_row.Row.coarse`).
+    coarse: bool = False
     #: Counts of retired and deleted source reports across all rows of this signature.
     deleted_count: int = 0
     retired_count: int = 0
@@ -87,19 +95,25 @@ class EntryView:
     """One store entry's signatures on one OS: a row of a verdict group.
 
     Its signatures carry no reports (an entry row lists none), newest last-seen first, at
-    most the cap; the rest are counted in `signatures_hidden`.
+    most the cap; the rest are counted in `signatures_hidden`. An open lead with no
+    report in the sweep is a row too, with no OS, no size, no signatures and no `newest`.
     """
 
     entry: Entry
     os: str
-    #: The largest size among all its signatures on this OS, listed or not.
+    #: The largest size among all its signatures on this OS, listed or not; "" for none.
     size: str
     #: Reports across all its signatures on this OS.
     count: int
-    #: Its newest signature, whose error line and sample stack the row shows.
-    newest: SignatureView
+    #: Its newest signature, whose error line and sample stack the row shows; None for a
+    #: lead with no report in the sweep.
+    newest: SignatureView | None
     signatures: tuple[SignatureView, ...]
     signatures_hidden: int = 0
+    #: The strongest access among all its signatures on this OS, listed or not.
+    access: str = UNKNOWN
+    #: Highest-priority party among its signatures on this OS; "" for unseen leads.
+    party: str = ""
 
     @property
     def signature_count(self) -> int:
@@ -108,8 +122,8 @@ class EntryView:
 
     @property
     def last_seen(self) -> str:
-        """When the entry was last seen on this OS: its newest signature's last seen."""
-        return self.newest.last_seen
+        """When the entry was last seen on this OS: its newest signature's, "" for none."""
+        return "" if self.newest is None else self.newest.last_seen
 
 
 @dataclass(frozen=True)
@@ -160,6 +174,10 @@ class Group:
     unreadable_hidden: int = 0
     #: Rows counted but not listed: past `GROUP_ROWS`, or dropped for size.
     rows_hidden: int = 0
+    #: Each hidden signature with its report count and its last report's instant, then each
+    #: hidden burst's id: the page only counts them, and the waiting list names them.
+    hidden_signatures: tuple[tuple[str, int, datetime | None], ...] = ()
+    hidden_bursts: tuple[str, ...] = ()
     entries: tuple[EntryView, ...] = ()
     #: Simulated dumps, newest first, at most the cap; the rest are counted.
     simulated: tuple[SimulatedView, ...] = ()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from dataclasses import asdict
@@ -62,6 +63,7 @@ def _is_complete(row: Row) -> bool:
         row.path,
         row.parent,
         row.responsible,
+        row.coalition,
         row.exception,
         row.signal,
         row.subtype,
@@ -96,6 +98,7 @@ _BODY_KEYS = st.sampled_from(
         "asi",
         "termination",
         "exceptionReason",
+        "coalitionName",
     ]
 )
 
@@ -386,9 +389,20 @@ class ReadTest(unittest.TestCase):
         # A volume can store an mtime past year 9999, which datetime cannot hold.
         data = b"Command: SampleApp\nDate/Time: yesterday\n"
         path = write_report(self.folder, HANG_NAME, data)
-        with mock.patch.object(
-            cs_row.os, "stat", return_value=mock.Mock(st_mtime=_PAST_CALENDAR)
-        ):
+        real = os.lstat
+
+        def past(target: Path, *args: object, **how: object) -> object:
+            info = real(target)
+            return mock.Mock(
+                st_mode=info.st_mode,
+                st_ino=info.st_ino,
+                st_dev=info.st_dev,
+                st_size=info.st_size,
+                st_file_attributes=getattr(info, "st_file_attributes", 0),
+                st_mtime=_PAST_CALENDAR,
+            )
+
+        with mock.patch.object(cs_row.os, "lstat", past):
             row = cs_row.hang_row(path)
         self.assertEqual((row.process, row.time), ("SampleApp", ""))
         self.assertIsNone(cs_row.capture_time(row))

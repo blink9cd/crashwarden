@@ -39,6 +39,52 @@ private func instant(_ text: String) -> Date {
   #expect(snapshot.waitingTotal == 2)
 }
 
+@Test func optionalSizeAndErrorReadAndValidate() {
+  let row =
+    "{\"signature\": \"0123456789ab\", \"process\": \"fz_target\", \"reports\": 1,"
+    + " \"grew_from\": null, \"last\": null, \"size\": \"Large\","
+    + " \"severity\": \"Critical\", \"party\": \"first-party-apple\","
+    + " \"party_label\": \"1st-party (Apple)\","
+    + " \"error\": \"heap-buffer-overflow\"}"
+  guard case .ready(let snapshot) = read(Sample.waiting(total: "1", rows: [row])) else {
+    Issue.record("the file was refused")
+    return
+  }
+  #expect(snapshot.rows.first?.size == "Large")
+  #expect(snapshot.rows.first?.severity == "Critical")
+  #expect(snapshot.rows.first?.party == "first-party-apple")
+  #expect(snapshot.rows.first?.partyLabel == "1st-party (Apple)")
+  #expect(snapshot.rows.first?.error == "heap-buffer-overflow")
+
+  let nullOpt =
+    "{\"signature\": \"0123456789ab\", \"process\": \"fz_target\", \"reports\": 1,"
+    + " \"grew_from\": null, \"last\": null, \"size\": null, \"severity\": null,"
+    + " \"party\": null, \"party_label\": null, \"error\": null}"
+  guard case .ready(let nullSnap) = read(Sample.waiting(total: "1", rows: [nullOpt])) else {
+    Issue.record("the file with null optionals was refused")
+    return
+  }
+  #expect(nullSnap.rows.first?.size == nil)
+  #expect(nullSnap.rows.first?.severity == nil)
+  #expect(nullSnap.rows.first?.party == nil)
+  #expect(nullSnap.rows.first?.partyLabel == nil)
+  #expect(nullSnap.rows.first?.error == nil)
+
+  let badSize =
+    "{\"signature\": \"0123456789ab\", \"process\": \"fz_target\", \"reports\": 1,"
+    + " \"grew_from\": null, \"last\": null, \"size\": 7}"
+  #expect(
+    read(Sample.waiting(total: "1", rows: [badSize]))
+      == .unjudged("waiting.json has no usable waiting[0].size"))
+
+  let badSeverity =
+    "{\"signature\": \"0123456789ab\", \"process\": \"fz_target\", \"reports\": 1,"
+    + " \"grew_from\": null, \"last\": null, \"severity\": 7}"
+  #expect(
+    read(Sample.waiting(total: "1", rows: [badSeverity]))
+      == .unjudged("waiting.json has no usable waiting[0].severity"))
+}
+
 @Test func instantsWithFractionsAndOtherOffsetsRead() throws {
   let data = Sample.waiting(
     rows: [Sample.row(last: "\"2021-03-05T04:00:00.250-05:00\"")],

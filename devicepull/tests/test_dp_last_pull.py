@@ -10,7 +10,7 @@ from pathlib import Path
 
 import dp_config
 import dp_state
-import dp_status
+import dp_status_rows
 
 #: Two copy times in different offsets: the first is the later instant (13:00 UTC).
 _LATER = "2021-03-09T08:00:00-05:00"
@@ -40,8 +40,8 @@ class LastPullTest(unittest.TestCase):
         self, devices: tuple[dp_config.Device, ...], record: dp_state.RunRecord | None
     ) -> tuple[str, str]:
         """The row, checked to be labeled `last pull`."""
-        row = dp_status.last_pull_row(devices, record)
-        self.assertEqual(row[0], dp_status.LAST_PULL_LABEL)
+        row = dp_status_rows.last_pull_row(devices, record)
+        self.assertEqual(row[0], dp_status_rows.LAST_PULL_LABEL)
         self.assertEqual(row[0], "last pull")
         return row
 
@@ -65,7 +65,7 @@ class LastPullTest(unittest.TestCase):
 
     def test_never_when_no_device_was_copied(self) -> None:
         row = self.row((_device("AAAA"), _device("BBBB")), _record(AAAA=None))
-        self.assertEqual(row[1], dp_status.NEVER_PULLED)
+        self.assertEqual(row[1], dp_status_rows.NEVER_PULLED)
         self.assertEqual(row[1], "never")
 
     def test_never_without_configured_devices(self) -> None:

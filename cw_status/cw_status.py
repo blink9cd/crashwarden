@@ -1,143 +1,252 @@
 """The status report crashkeep, crashsieve and devicepull each print as JSON.
 
-A report holds a tool's rows and its reasons, or is marked off: an agent the user switched
-off reports exit 0 with the verdict `off` and no reasons (`off_report`). A `Reason` is
-"needs attention" or "cannot judge", and a report's exit code follows its worst reason: 2
-when any cannot judge, else 1 when any needs attention, else 0. `report_json` prints the
-report as the one JSON object `--mode status --format json` writes, for a program (a client
-such as a menu-bar app) rather than a person: one line of ASCII, its keys always in the same order.
-`report_from_lines` maps a tool's existing text verdict, its exit code and the lines it
-printed, onto a report, so a tool can answer in JSON before it gathers rows of its own; any
-notes it printed after them, which never change its code, become `discovery` rows.
+The report itself is `status_report`'s, re-exported here: a tool's rows and its reasons,
+printed as the one JSON object `--mode status --format json` writes, for a program (a client
+such as a menu-bar app) rather than a person. This module adds `report_from_lines`, which
+maps a tool's text verdict, its exit code and the lines it printed, onto a report. Reads
+that only ran out of time are given apart from the verdict's own lines, and exit 75 when
+they are all that is wrong. Any notes the tool printed after its lines, which never change
+its code, become `discovery` rows.
 
-Entry point assumptions: imported only, with this folder on `sys.path`, as each command's
-bounded library lookup puts it there. Standard library only.
+`marked_json` prints a report with what a tray needs to keep a seen problem quiet: each
+reason's `cause`, which names the failure and nothing that moves by itself, and whether the
+answer is `partial`, so a problem it leaves out is not taken for one that went away.
+
+`text_lines` orders the text form: the lines, then failed launchd reads, late reads, and
+notes, each under a heading, since a reader takes any other line of a failing status for a reason it fails.
+Such a reader knows a failure by its line alone, so a line that sums up several is printed as
+one for each.
+
+Entry point assumptions: imported only, with this folder and `status_report`'s on
+`sys.path`, as each command's bounded library lookup puts them there.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
-#: The version of the status JSON object `report_json` builds.
-JSON_FORMAT: Final = 1
-NEEDS_ATTENTION: Final = "needs attention"
-CANNOT_JUDGE: Final = "cannot judge"
-EXIT_HEALTHY, EXIT_ATTENTION, EXIT_CANNOT_JUDGE = 0, 1, 2
-#: The verdict each exit code prints as; a reason's kind is the verdict of its code.
-_VERDICTS: Final = {
-    EXIT_HEALTHY: "healthy",
-    EXIT_ATTENTION: NEEDS_ATTENTION,
-    EXIT_CANNOT_JUDGE: CANNOT_JUDGE,
-}
-#: The verdict and summary of an agent the user switched off; its exit code is 0.
-OFF_VERDICT: Final = "off"
-OFF_SUMMARY: Final = "off (switched off)"
+from status_report import (
+    CANNOT_JUDGE,
+    EXIT_ATTENTION,
+    EXIT_CANNOT_JUDGE,
+    EXIT_HEALTHY,
+    EXIT_TIMED_OUT,
+    JSON_FORMAT,
+    NEEDS_ATTENTION,
+    OFF_SUMMARY,
+    OFF_VERDICT,
+    Reason,
+    Row,
+    StatusReport,
+    off_report,
+    report_json,
+)
+
+__all__ = [
+    "CANNOT_JUDGE",
+    "EXIT_ATTENTION",
+    "EXIT_CANNOT_JUDGE",
+    "EXIT_HEALTHY",
+    "EXIT_TIMED_OUT",
+    "JSON_FORMAT",
+    "NEEDS_ATTENTION",
+    "NOTE_LABEL",
+    "OFF_SUMMARY",
+    "OFF_VERDICT",
+    "STATUS_LABEL",
+    "TRAY_REINSTALL",
+    "UNREAD_HEADING",
+    "UNREAD_ONLY",
+    "LATE_HEADING",
+    "Mark",
+    "NOTES_HEADING",
+    "Reason",
+    "Row",
+    "StatusReport",
+    "headline",
+    "marked_json",
+    "off_report",
+    "report_from_lines",
+    "report_json",
+    "steady_error",
+    "text_lines",
+]
+
 #: The row label a healthy text verdict's lines are shown under.
 STATUS_LABEL: Final = "status"
 #: The row label each note given to `report_from_lines` is shown under.
 NOTE_LABEL: Final = "discovery"
+#: The reason kind each failing exit code's lines become.
+_KINDS: Final = {
+    EXIT_ATTENTION: NEEDS_ATTENTION,
+    EXIT_CANNOT_JUDGE: CANNOT_JUDGE,
+    EXIT_TIMED_OUT: CANNOT_JUDGE,
+}
+#: The text form's headings over what is no reason: launchd reads that failed, reads that ran
+#: out of time, and notes. Readers of the text know each by these exact words, and take either
+#: kind of read for a partial answer (`agent_status`).
+UNREAD_HEADING: Final = "Could not read:"
+LATE_HEADING: Final = "Ran out of time:"
+NOTES_HEADING: Final = "Notes:"
+_HEADINGS: Final = (UNREAD_HEADING, LATE_HEADING, NOTES_HEADING)
+#: The reason printed ahead of a failed launchd read that is all that is wrong.
+UNREAD_ONLY: Final = "launchd could not be read"
+#: The random part of an `atomic_write` staging file's name, which an error may quote.
+_STAGING_TOKEN: Final = re.compile(r"\.[0-9a-f]{16}(?=\.partial)")
 
-Row = tuple[str, str]
+#: How a line's end says the agent must be installed again, for a person at a command line.
+_REINSTALL: Final = re.compile(
+    r"(?:run --mode install again(?: to start the clock)?|reinstall it)$"
+)
+#: The same for a tray, whose user is never sent to a terminal.
+TRAY_REINSTALL: Final = "open Setup in Crashwarden to reinstall it"
 
 
 @dataclass(frozen=True)
-class Reason:
-    """One thing wrong: its kind (`NEEDS_ATTENTION` or `CANNOT_JUDGE`) and its text."""
+class Mark:
+    """What a program is told about one reason beside its text.
 
-    kind: str
-    text: str
-
-    def __post_init__(self) -> None:
-        """Refuse any kind the JSON does not name."""
-        if self.kind not in (NEEDS_ATTENTION, CANNOT_JUDGE):
-            raise ValueError(f"reason kind must be one of two, not {self.kind!r}")
-
-
-@dataclass(frozen=True)
-class StatusReport:
-    """What a tool's status shows: whose it is, the rows, the reasons, and whether off.
-
-    `off` marks an agent the user switched off on purpose: it exits 0 with the verdict
-    `off`, and carries no reasons, since nothing is wrong with a choice.
+    `cause` names the failure: the same words while the same thing is wrong, so it holds no
+    age, no size, and no random name, and different words when something else is.
     """
 
-    tool: str
-    rows: tuple[Row, ...]
-    reasons: tuple[Reason, ...]
-    off: bool = False
-
-    def __post_init__(self) -> None:
-        """Refuse an off report with reasons: its exit code would contradict its verdict."""
-        if self.off and self.reasons:
-            raise ValueError("an off report carries no reasons")
-
-    @property
-    def exit_code(self) -> int:
-        """2 when any reason cannot judge, else 1 when any needs attention, else 0."""
-        kinds = {reason.kind for reason in self.reasons}
-        if CANNOT_JUDGE in kinds:
-            return EXIT_CANNOT_JUDGE
-        return EXIT_ATTENTION if kinds else EXIT_HEALTHY
-
-    @property
-    def verdict(self) -> str:
-        """``off`` for a switched-off agent, else the verdict its exit code names."""
-        return OFF_VERDICT if self.off else _VERDICTS[self.exit_code]
+    cause: str
+    #: The cause of each failure a line sums up, when there are several: a client keeps each
+    #: quiet on its own, so one that clears never brings back the rest. Empty for one failure.
+    causes: tuple[str, ...] = ()
+    #: The id of the device whose own snooze clears the reason, else empty.
+    snooze: str = ""
+    #: What the text form prints in place of a line that sums up several failures: a line for
+    #: each. Empty to print the line itself.
+    lines: tuple[str, ...] = ()
 
 
-def off_report(tool: str, rows: tuple[Row, ...] = ()) -> StatusReport:
-    """The report of an agent the user switched off: exit 0, verdict ``off``."""
-    return StatusReport(tool, rows, (), off=True)
+def text_lines(
+    lines: Sequence[str],
+    *,
+    marks: Mapping[str, Mark] = MappingProxyType({}),
+    unread: Sequence[str] = (),
+    late: Sequence[str] = (),
+    notes: Sequence[str] = (),
+) -> tuple[str, ...]:
+    """`lines`, then `unread`, `late` and `notes`, each under its heading when it has any.
 
-
-def _summary(report: StatusReport) -> str:
-    """`OFF_SUMMARY` when off, else the first reason's text, else the verdict."""
-    if report.off:
-        return OFF_SUMMARY
-    return report.reasons[0].text if report.reasons else report.verdict
-
-
-def report_json(report: StatusReport) -> str:
-    """`report` as one line of ASCII JSON; the summary is the first reason, or the verdict.
-
-    An off report's summary is `OFF_SUMMARY`. ASCII escapes keep any text's line breaks
-    and non-ASCII letters inside the one line.
+    A line whose mark in `marks` has `lines` is printed as those. `unread` lines are launchd reads that failed. They fail the status, so with no other
+    line `UNREAD_ONLY` leads them.
     """
-    reasons = [{"kind": reason.kind, "text": reason.text} for reason in report.reasons]
-    made = {
-        "format": JSON_FORMAT,
-        "tool": report.tool,
-        "exit_code": report.exit_code,
-        "verdict": report.verdict,
-        "summary": _summary(report),
-        "rows": [[label, value] for label, value in report.rows],
-        "reasons": reasons,
-    }
+    said = [
+        each
+        for line in lines
+        for each in (marks[line].lines if line in marks else ()) or (line,)
+    ]
+    if unread and not said:
+        said = [UNREAD_ONLY]
+    for heading, group in zip(_HEADINGS, (unread, late, notes), strict=True):
+        if group:
+            said += [heading, *group]
+    return tuple(said)
+
+
+def _is_heading(line: str) -> bool:
+    """Whether `line` is a bare heading or `<tool>: <heading>`."""
+    if line in _HEADINGS:
+        return True
+    prefix, sep, rest = line.partition(": ")
+    return bool(sep and prefix and rest in _HEADINGS)
+
+
+def headline(text: str) -> str:
+    """The first line of a tool's printed status that is not one of the headings, or ""."""
+    lines = text.splitlines()
+    return next(
+        (line for line in lines if not _is_heading(line)),
+        "",
+    )
+
+
+def steady_error(text: str) -> str:
+    """`text`, an error's words, without the random part of a staging file's name."""
+    return _STAGING_TOKEN.sub("", text)
+
+
+def _for_tray(text: str) -> str:
+    """`text` with its command for a reinstall in a tray's words."""
+    return _REINSTALL.sub(TRAY_REINSTALL, text)
+
+
+def marked_json(
+    report: StatusReport,
+    marks: Mapping[str, Mark] = MappingProxyType({}),
+    *,
+    partial: bool = False,
+    unreachable: Sequence[str] = (),
+) -> str:
+    """`report_json`'s object with each reason's cause added, for a tray.
+
+    `marks` gives the mark of a reason by its text; one with none is its own cause. A
+    timed-out reason has no cause and is `late` instead, since slowness is no failure. The
+    object is `partial` when `partial` says so or any reason is late: some check behind it
+    was not made, so nothing may be read into a reason that is missing. `unreachable` names
+    the devices whose last attempt did not reach them: that much and no more was not looked
+    at, so only a missing reason of one of theirs says nothing. A line that asks for a
+    reinstall says where to do it in the app, not which command does.
+    """
+    made = json.loads(report_json(report))
+    made["summary"] = _for_tray(made["summary"])
+    for entry, reason in zip(made["reasons"], report.reasons, strict=True):
+        entry["text"] = _for_tray(reason.text)
+        if reason.timed_out:
+            entry["late"] = True
+            continue
+        mark = marks.get(reason.text, Mark(reason.text))
+        entry["cause"] = mark.cause
+        if mark.causes:
+            entry["causes"] = list(mark.causes)
+        if mark.snooze:
+            entry["snooze"] = mark.snooze
+    if partial or any(reason.timed_out for reason in report.reasons):
+        made["partial"] = True
+    if unreachable:
+        made["unreachable"] = list(unreachable)
     return json.dumps(made, ensure_ascii=True)
 
 
 # fuzz-target
 def report_from_lines(
-    tool: str, code: int, lines: Sequence[str], *, notes: Sequence[str] = ()
+    tool: str,
+    code: int,
+    lines: Sequence[str],
+    *,
+    notes: Sequence[str] = (),
+    late: Sequence[str] = (),
 ) -> StatusReport:
     """A tool's text verdict, exit `code`, printed `lines` and `notes`, as a report.
 
     Code 0 shows each line as a `status` row; code 1 makes each a needs-attention reason,
-    and code 2 a cannot-judge one. A failing code with no lines gets one reason naming the
-    code, so the report's exit code is always the tool's. Each note is a `NOTE_LABEL` row,
-    after any `status` rows, whatever the code.
+    code 2 a cannot-judge one, and code 75 a timed-out one. Each `late` line is a timed-out
+    reason after them, which never decides a code of 1 or 2. A failing code with no lines
+    gets one reason naming the code, so the report's exit code is always the tool's. Each
+    note is a `NOTE_LABEL` row, after any `status` rows, whatever the code.
 
-    :raises ValueError: `code` is not 0, 1 or 2.
+    :raises ValueError: `code` is not 0, 1, 2 or 75, or it is 0 beside a late line.
     """
-    if code not in _VERDICTS:
-        raise ValueError(f"status exit code must be 0, 1 or 2, not {code}")
     noted = tuple((NOTE_LABEL, note) for note in notes)
     if code == EXIT_HEALTHY:
+        if late:
+            raise ValueError("a healthy status has no late reads")
         status = tuple((STATUS_LABEL, line) for line in lines)
         return StatusReport(tool, status + noted, ())
-    texts = list(lines) or [f"status gave exit {code} with no reason printed"]
-    kind = _VERDICTS[code]
-    return StatusReport(tool, noted, tuple(Reason(kind, text) for text in texts))
+    if code not in _KINDS:
+        raise ValueError(f"status exit code must be 0, 1, 2 or 75, not {code}")
+    slow = code == EXIT_TIMED_OUT
+    texts = list(lines)
+    if not texts and not (slow and late):
+        texts = [f"status gave exit {code} with no reason printed"]
+    decided = [Reason(_KINDS[code], text, timed_out=slow) for text in texts]
+    waited = [Reason(CANNOT_JUDGE, text, timed_out=True) for text in late]
+    return StatusReport(tool, noted, (*decided, *waited))

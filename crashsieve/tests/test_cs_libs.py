@@ -15,7 +15,7 @@ import cs_libs
 from cs_libs import Libraries
 
 #: The entries found from the suite folder, beside crashsieve, rather than at the root.
-SIBLINGS = ("ips_parse", "cw_launcher", "cw_status")
+SIBLINGS = ("ips_parse", "cw_launcher", "cw_status", "cw_agent", "cw_windows")
 
 
 def _start(root: Path) -> Path:
@@ -195,7 +195,15 @@ class LibrariesTableTest(unittest.TestCase):
                 "os_schedule_gen",
                 "cw_launcher",
                 "cw_status",
+                "cw_agent",
+                "cw_windows",
+                "status_report",
                 "launchd_agent",
+                "scratch_layout",
+                "desktop_notify",
+                "schtasks_agent",
+                "agent_scheduler",
+                "tray_kit",
             ],
         )
 

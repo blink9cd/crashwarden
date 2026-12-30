@@ -3,6 +3,7 @@ import Testing
 
 import struct MenubarKitCore.Command
 import enum MenubarKitCore.CommandOutcome
+import enum MenubarKitCore.Light
 
 @testable import MenubarCore
 
@@ -14,7 +15,9 @@ private struct MonitorRig {
   let monitor: HealthMonitor
 
   init(settings: MenubarSettings = Sample.settings()) {
-    monitor = HealthMonitor(settings: settings, runner: runner, clock: clock)
+    monitor = HealthMonitor(
+      settings: settings, runner: runner, clock: clock, wallClock: { Sample.now },
+      calendar: Sample.calendar)
   }
 }
 
@@ -87,12 +90,12 @@ private func goodAnswer(_ tool: Tool) -> CommandOutcome {
   var changes = 0
   rig.monitor.onChange = { changes += 1 }
   rig.monitor.start()
-  rig.runner.answer(containing: "crashkeep", with: .timedOut)
+  rig.runner.answer(containing: "crashkeep", with: .couldNotStart("gone"))
   #expect(changes == 0)  // held for the recheck
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
-  rig.runner.answer(containing: "crashkeep", with: .timedOut)
+  rig.runner.answer(containing: "crashkeep", with: .couldNotStart("gone"))
   #expect(changes == 1)
-  #expect(rig.monitor.board.row(for: .crashkeep).problem == "the status command timed out")
+  #expect(rig.monitor.board.row(for: .crashkeep).problem?.hasSuffix("gone") == true)
   rig.runner.answerAll(with: healthyAnswer)
   #expect(changes == 3)
   #expect(rig.monitor.board.rows.filter { $0.light == .good }.count == 2)
@@ -143,7 +146,7 @@ private func goodAnswer(_ tool: Tool) -> CommandOutcome {
   rig.monitor.onLightChange = { changed.append($0.tool) }
   rig.monitor.start()
   rig.runner.answer(containing: "crashsieve", with: badAnswer(.crashsieve))
-  #expect(rig.monitor.board.row(for: .crashsieve).light == .pending)
+  #expect(rig.monitor.board.row(for: .crashsieve).light == .waiting)
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
   rig.runner.answer(containing: "crashsieve", with: badAnswer(.crashsieve))
   #expect(rig.monitor.board.row(for: .crashsieve).light == .attention)
@@ -161,7 +164,7 @@ private func goodAnswer(_ tool: Tool) -> CommandOutcome {
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
   rig.runner.answer(containing: "crashsieve", with: badAnswer(.crashsieve))
   rig.monitor.refresh()
-  rig.runner.answer(containing: "crashsieve", with: .timedOut)
+  rig.runner.answer(containing: "crashsieve", with: .couldNotStart("gone"))
   #expect(rig.monitor.board.row(for: .crashsieve).light == .unknown)
   #expect(rig.clock.onceDelays.count == 1)
   #expect(lightChanges == 2)
@@ -224,7 +227,7 @@ private func goodAnswer(_ tool: Tool) -> CommandOutcome {
   rig.monitor.stop()
   rig.monitor.start()
   rig.runner.answer(containing: "crashsieve", with: badAnswer(.crashsieve))
-  #expect(rig.monitor.board.row(for: .crashsieve).light == .pending)
+  #expect(rig.monitor.board.row(for: .crashsieve).light == .waiting)
   let asked = rig.runner.commands.count
   rig.clock.advance(by: HealthMonitor.recheckSeconds)
   #expect(rig.runner.commands.count == asked + 1)

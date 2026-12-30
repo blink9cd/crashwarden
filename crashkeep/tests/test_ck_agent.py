@@ -19,17 +19,19 @@ from unittest import mock
 import ck_agent
 import ck_config
 import launchd_agent
+import scratch_layout
+from _ck_fixtures import NEEDS_SYMLINKS, NO_SYMLINKS, at
 
 HOME = Path("/nonexistent-home")
 # The tray this agent belongs to, found from this file and read as text, never imported.
 APP_LAYOUT = Path(__file__).resolve().parents[2] / "menubar" / "layout.json"
 _BASE = ck_agent.AgentSpec(
     home=HOME,
-    python="/opt/py/bin/python3",
-    script=Path("/opt/ck/crashkeep.py"),
-    config_path=Path("/cfg/config.toml"),
-    state_dir=Path("/state"),
-    watch=(Path("/r1"), Path("/r2")),
+    python=at("/opt/py/bin/python3"),
+    script=Path(at("/opt/ck/crashkeep.py")),
+    config_path=Path(at("/cfg/config.toml")),
+    state_dir=Path(at("/state")),
+    watch=(Path(at("/r1")), Path(at("/r2"))),
 )
 
 
@@ -59,23 +61,23 @@ class PlistTest(unittest.TestCase):
         self.assertEqual(
             plist["ProgramArguments"],
             [
-                "/opt/py/bin/python3",
-                "/opt/ck/crashkeep.py",
+                at("/opt/py/bin/python3"),
+                at("/opt/ck/crashkeep.py"),
                 "--mode",
                 "run",
                 "--config",
-                "/cfg/config.toml",
+                at("/cfg/config.toml"),
                 "--state",
-                "/state",
+                at("/state"),
             ],
         )
-        self.assertEqual(plist["WatchPaths"], ["/r1", "/r2"])
+        self.assertEqual(plist["WatchPaths"], [at("/r1"), at("/r2")])
         self.assertIs(plist["RunAtLoad"], True)
         self.assertEqual(plist["StartCalendarInterval"], ck_agent.DEFAULT_DAILY_AT)
         self.assertEqual(plist["ThrottleInterval"], ck_agent.THROTTLE_S)
-        self.assertEqual(plist["ProcessType"], launchd_agent.PROCESS_TYPE_BACKGROUND)
-        self.assertEqual(plist["StandardOutPath"], "/state/" + ck_agent.LOG_NAME)
-        self.assertEqual(plist["StandardErrorPath"], "/state/" + ck_agent.LOG_NAME)
+        self.assertEqual(plist["ProcessType"], launchd_agent.PROCESS_TYPE_STANDARD)
+        self.assertEqual(plist["StandardOutPath"], at("/state/" + ck_agent.LOG_NAME))
+        self.assertEqual(plist["StandardErrorPath"], at("/state/" + ck_agent.LOG_NAME))
         # Unrouted, the job inherits launchd's own environment unchanged.
         self.assertNotIn("EnvironmentVariables", plist)
 
@@ -86,29 +88,42 @@ class PlistTest(unittest.TestCase):
         expected = {
             "Label": ck_agent.LABEL,
             "ProgramArguments": [
-                "/opt/py/bin/python3",
-                "/opt/ck/crashkeep.py",
-                *ck_agent.script_args(Path("/cfg/config.toml"), Path("/state")),
+                at("/opt/py/bin/python3"),
+                at("/opt/ck/crashkeep.py"),
+                *ck_agent.script_args(Path(at("/cfg/config.toml")), Path(at("/state"))),
             ],
-            "WatchPaths": ["/r1", "/r2"],
+            "WatchPaths": [at("/r1"), at("/r2")],
             "RunAtLoad": True,
             "StartCalendarInterval": dict(ck_agent.DEFAULT_DAILY_AT),
             "ThrottleInterval": ck_agent.THROTTLE_S,
-            "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
-            "StandardOutPath": "/state/" + ck_agent.LOG_NAME,
-            "StandardErrorPath": "/state/" + ck_agent.LOG_NAME,
+            "ProcessType": launchd_agent.PROCESS_TYPE_STANDARD,
+            "StandardOutPath": at("/state/" + ck_agent.LOG_NAME),
+            "StandardErrorPath": at("/state/" + ck_agent.LOG_NAME),
             "AssociatedBundleIdentifiers": [ck_agent.APP_BUNDLE_ID],
         }
         self.assertEqual(ck_agent.render_plist(_spec()), plistlib.dumps(expected))
 
     def test_the_script_args_run_the_tool_on_its_config_and_state(self) -> None:
         self.assertEqual(
-            ck_agent.script_args(Path("/cfg/config.toml"), Path("/state")),
-            ["--mode", "run", "--config", "/cfg/config.toml", "--state", "/state"],
+            ck_agent.script_args(Path(at("/cfg/config.toml")), Path(at("/state"))),
+            [
+                "--mode",
+                "run",
+                "--config",
+                at("/cfg/config.toml"),
+                "--state",
+                at("/state"),
+            ],
         )
 
     def test_a_given_program_replaces_only_the_program_arguments(self) -> None:
-        program = ("/opt/launcher", "--python", "/opt/py/bin/python", "--", "--mode")
+        program = (
+            at("/opt/launcher"),
+            "--python",
+            at("/opt/py/bin/python"),
+            "--",
+            "--mode",
+        )
         direct = plistlib.loads(ck_agent.render_plist(_spec()))
         through = plistlib.loads(ck_agent.render_plist(_spec(program=program)))
         self.assertEqual(through["ProgramArguments"], list(program))
@@ -116,7 +131,7 @@ class PlistTest(unittest.TestCase):
         self.assertEqual(through, direct)
 
     def test_the_plist_carries_the_scratch_environment_it_is_given(self) -> None:
-        scratch = {"TMPDIR": "/opt/fake/scratch/tmp"}
+        scratch = {"TMPDIR": at("/opt/fake/scratch/tmp")}
         plist = plistlib.loads(ck_agent.render_plist(_spec(scratch=scratch)))
         self.assertEqual(plist["EnvironmentVariables"], scratch)
 
@@ -140,16 +155,16 @@ class PlistTest(unittest.TestCase):
             {"python": "python3"},
             {"script": Path("rel.py")},
             {"state_dir": Path("state")},
-            {"watch": (Path("/r1"), Path("rel"))},
-            {"config_path": Path("/a\nb")},
-            {"config_path": Path("/a\x1fb")},
-            {"config_path": Path("/a\x7fb")},
+            {"watch": (Path(at("/r1")), Path("rel"))},
+            {"config_path": Path(at("/a\nb"))},
+            {"config_path": Path(at("/a\x1fb"))},
+            {"config_path": Path(at("/a\x7fb"))},
             {"watch": ()},
             {"scratch": {"TMPDIR": "tmp"}},
-            {"scratch": {"TMPDIR": "/a\nb"}},
+            {"scratch": {"TMPDIR": at("/a\nb")}},
             {"program": ()},
             {"program": ("launcher", "--python")},
-            {"program": ("/a\nb", "--python")},
+            {"program": (at("/a\nb"), "--python")},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 ck_agent.render_plist(_spec(**change))
@@ -190,6 +205,26 @@ class ScratchEnvironmentTest(unittest.TestCase):
         self.home = Path(tmp.name) / "home"
         self.fstab = Path(tmp.name) / "fstab"
 
+    def test_a_configured_scratch_volume_routes_tmpdir(self) -> None:
+        root = self.home / "workspace_files" / "scratch"
+        self.fstab.write_text(
+            f"UUID=0000-1111 {root} apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(
+            ck_agent.scratch_environment(self.home, self.fstab),
+            {"TMPDIR": str(root / "tmp")},
+        )
+
+    def test_no_fstab_named_reads_nothing_and_routes_nothing(self) -> None:
+        # The library's reader fails if touched, so None must never reach it.
+        with mock.patch.object(
+            scratch_layout, "launchd_environment", side_effect=AssertionError("read")
+        ):
+            self.assertEqual(ck_agent.scratch_environment(self.home, None), {})
+
+    def test_the_live_fstab_is_the_systems(self) -> None:
+        self.assertEqual(ck_agent.LIVE_FSTAB, scratch_layout.DEFAULT_FSTAB)
+
     def test_no_scratch_volume_routes_nothing(self) -> None:
         self.assertEqual(ck_agent.scratch_environment(self.home, self.fstab), {})
         self.fstab.write_text(
@@ -200,6 +235,30 @@ class ScratchEnvironmentTest(unittest.TestCase):
 
 class InstallTest(unittest.TestCase):
     """install, uninstall and state hand the library the right arguments."""
+
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
+    def test_a_homebrew_install_stores_the_paths_an_upgrade_keeps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp).resolve()
+            keg = prefix / "Cellar" / "crashwarden" / "1.0.0"
+            keg.mkdir(parents=True)
+            opt = prefix / "opt" / "crashwarden"
+            opt.parent.mkdir()
+            opt.symlink_to(keg, target_is_directory=True)
+            spec = _spec(
+                python=str(keg / "libexec" / "venv" / "bin" / "python"),
+                script=keg / "libexec" / "crashkeep.py",
+            )
+            with mock.patch.object(launchd_agent, "install_agent") as install:
+                ck_agent.install(spec, mock.sentinel.ctl)
+        program = plistlib.loads(install.call_args.kwargs["plist"])["ProgramArguments"]
+        self.assertEqual(
+            program[:2],
+            [
+                str(opt / "libexec" / "venv" / "bin" / "python"),
+                str(opt / "libexec" / "crashkeep.py"),
+            ],
+        )
 
     def test_install_hands_the_rendered_plist_to_the_library(self) -> None:
         ctl = mock.sentinel.ctl
@@ -216,10 +275,11 @@ class InstallTest(unittest.TestCase):
     def test_install_writes_to_an_explicit_plist_path(self) -> None:
         ctl = mock.sentinel.ctl
         with tempfile.TemporaryDirectory() as tmp:
-            at = Path(tmp) / "agent.plist"
+            plist_at = Path(tmp) / "agent.plist"
             with mock.patch.object(launchd_agent, "install_agent") as install:
-                self.assertEqual(ck_agent.install(_spec(), ctl, plist_at=at), at)
-        self.assertEqual(install.call_args.kwargs["plist_path"], at)
+                target = ck_agent.install(_spec(), ctl, plist_at=plist_at)
+        self.assertEqual(target, plist_at)
+        self.assertEqual(install.call_args.kwargs["plist_path"], plist_at)
 
     def test_an_unsafe_spec_is_refused_before_the_library_runs(self) -> None:
         with mock.patch.object(launchd_agent, "install_agent") as install:
@@ -227,26 +287,23 @@ class InstallTest(unittest.TestCase):
                 ck_agent.install(_spec(watch=()), mock.sentinel.ctl)
         install.assert_not_called()
 
-    def test_uninstall_and_state_pass_through(self) -> None:
+    def test_uninstall_passes_through(self) -> None:
         ctl = mock.sentinel.ctl
         with mock.patch.object(launchd_agent, "uninstall_agent") as uninstall:
             ck_agent.uninstall(HOME, ctl)
         uninstall.assert_called_once_with(
             ctl, label=ck_agent.LABEL, plist_path=ck_agent.plist_path(HOME)
         )
-        with mock.patch.object(
-            launchd_agent, "agent_state", return_value=launchd_agent.AgentState.ABSENT
-        ) as agent_state:
-            self.assertIs(ck_agent.state(ctl), launchd_agent.AgentState.ABSENT)
-        agent_state.assert_called_once_with(ctl, ck_agent.LABEL)
 
     def test_uninstall_uses_an_explicit_label_and_plist_path(self) -> None:
         ctl = mock.sentinel.ctl
-        at = Path("/elsewhere/agent.plist")
+        plist_at = Path(at("/elsewhere/agent.plist"))
         with mock.patch.object(launchd_agent, "uninstall_agent") as uninstall:
-            ck_agent.uninstall(HOME, ctl, label="local.crashkeep.selftest", plist_at=at)
+            ck_agent.uninstall(
+                HOME, ctl, label="local.crashkeep.selftest", plist_at=plist_at
+            )
         uninstall.assert_called_once_with(
-            ctl, label="local.crashkeep.selftest", plist_path=at
+            ctl, label="local.crashkeep.selftest", plist_path=plist_at
         )
 
 

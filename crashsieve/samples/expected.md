@@ -7,12 +7,12 @@ The command exits 0 and prints the table below.
 ```text
 5 report(s), 4 signature(s): 3 new, 1 known
 wild: 3 report(s), 3 signature(s)
-NEW    95ccb7f782d4  SampleApp  hang/  1 report(s)  top: ?
-    2021-03-04 05:06:07.123 +0000  samples/reports/SampleApp_2021-03-04-050607_samplehost.hang
-NEW    7dbef4a5a244  othertool  EXC_BAD_ACCESS/SIGSEGV  1 report(s)  top: libsample.dylib:sample_free
-    2021-03-04 09:00:00.0000 +0000  samples/reports/othertool-2021-03-04-090000.ips
-NEW    9b2f0baf9931  samplecrash  EXC_BAD_ACCESS/SIGTRAP  1 report(s)  top: libsample.dylib:sample_alloc
+NEW    9b2f0baf9931  Large unknown  samplecrash  EXC_BAD_ACCESS/SIGTRAP  1 report(s)  top: libsample.dylib:sample_alloc
     2021-03-04 05:08:00.0000 +0000  samples/reports/samplecrash-2021-03-04-050800.ips
+NEW    7dbef4a5a244  Medium write  othertool  EXC_BAD_ACCESS/SIGSEGV  1 report(s)  top: libsample.dylib:sample_free
+    2021-03-04 09:00:00.0000 +0000  samples/reports/othertool-2021-03-04-090000.ips
+NEW    95ccb7f782d4  Small unknown  SampleApp  hang/  1 report(s)  top: ?
+    2021-03-04 05:06:07.123 +0000  samples/reports/SampleApp_2021-03-04-050607_samplehost.hang
 KNOWN  6af7910a9b63  sample-tool-overflow (fixed-upstream)  2 report(s)
 BURST  3ce0a0ce8732  samplecrash  2021-03-04 05:06:07.0000 +0000 to 2021-03-04 05:08:00.0000 +0000  3 report(s), 2 signature(s)  possible memory corruption
 UNREADABLE  samples/reports/broken.ips: not a crash report: a header line and no body
@@ -26,6 +26,10 @@ What to check in it:
   are one burst; it spans two signatures, so it is flagged as possible memory corruption.
 - `othertool` is alone in its build, and the hang report has no build, so neither is in a
   burst.
+- New signatures are listed worst first, by size and then access. The `SIGTRAP` report's
+  abort message says the heap is corrupt, so it is `Large`, and it carries no syndrome, so
+  its access is `unknown`; it is listed first. `othertool`'s syndrome is a data-abort
+  write, so it reads `Medium write` and is listed next; the hang is `Small unknown`.
 - `broken.ips` is listed last, as unreadable.
 - The hang report's process is `SampleApp` and its time is the `Date/Time` in its header;
   the `samplehost` suffix of its file name is in neither.
@@ -34,7 +38,7 @@ What to check in it:
 
 The `--signature 95ccb7f782d4` command exits 0 and prints the hang report's every field. The
 signal, frames and build it lacks are left out rather than printed blank, and the parent's
-process ID, `[1]`, is dropped.
+process ID, `[1]`, is dropped. A hang is never classified, so its access is `unknown`.
 
 ```text
 SIGNATURE  95ccb7f782d4  SampleApp  1 report(s)  NEW
@@ -45,26 +49,31 @@ SIGNATURE  95ccb7f782d4  SampleApp  1 report(s)  NEW
     path         /Applications/SampleApp.app/Contents/MacOS/SampleApp
     parent       launchd
     exception    hang
+    access       unknown
 ```
 
-## Two minidumps
+## Three minidumps
 
-The minidump sweep exits 0 and prints the table below. The time is the invented dump's
+The minidump sweep exits 0 and prints the table below. The time is the invented dumps'
 header time stamp, in UTC.
 
 ```text
-1 report(s), 1 signature(s): 1 new, 0 known
+2 report(s), 2 signature(s): 2 new, 0 known
 SIMULATED  Sample  2025-11-23 12:13:20.000000 +0000  samples/out-dumps/simulated.dmp
-wild: 1 report(s), 1 signature(s)
-NEW    17d38cee0669  Sample  EXC_BAD_ACCESS/  1 report(s)  top: Sample:+0x4010
+NEW    f4d42dce336c  Medium read  sample.exe  ACCESS_VIOLATION/  1 report(s)  top: KERNELBASE.dll:+0x1234
+    many bugs can share this location; may group more than one bug
+    2025-11-23 12:13:20.000000 +0000  samples/out-dumps/windows.dmp
+NEW    17d38cee0669  Medium unknown  Sample  EXC_BAD_ACCESS/  1 report(s)  top: Sample:+0x4010
     2025-11-23 12:13:20.000000 +0000  samples/out-dumps/sample.dmp
 ```
 
 What to check in it:
 
-- The simulated dump is listed apart, after the summary line, and is not counted: one
-  report, one signature.
-- The real dump's process is `Sample`, the main executable's base name, and its one frame is
+- The simulated dump is listed apart, after the summary line, and is not counted: two
+  reports, two signatures.
+- The Windows dump's process is a file name, its access is the exception's, and the line
+  under it says its location is only the library that raised the exception.
+- The macOS dump's process is `Sample`, the main executable's base name, and its one frame is
   the program counter's offset into `Sample`, `+0x4010`; it has no signal, so nothing
   follows the `/`.
 

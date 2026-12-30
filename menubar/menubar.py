@@ -50,6 +50,7 @@ import mb_agent  # noqa: E402 - as above
 import mb_bundle  # noqa: E402 - as above
 import mb_layout  # noqa: E402 - as above
 import mb_status  # noqa: E402 - as above
+import mb_triage  # noqa: E402 - as above
 import mk_bundle  # noqa: E402 - as above
 import mk_status  # noqa: E402 - as above
 import mk_switch  # noqa: E402 - as above
@@ -69,6 +70,7 @@ MODES: Final = (
     "status",
     "enable",
     "disable",
+    "triage-action",
 )
 #: How status answers: text lines for a person, or one JSON object for a program.
 FORMATS: Final = ("table", "json")
@@ -81,16 +83,17 @@ EXIT_CANNOT: Final = 2
 EPILOG: Final = (
     "Prerequisites: the Python release requires-python names in the project's "
     "pyproject.toml, and macOS 14 or later. build and install need "
-    "the Swift toolchain; Inkscape 1.x (found by inkscape_locate: INKSCAPE, then PATH, "
-    "then the standard app bundle), which renders the app's icon, and macOS's sips and "
-    "iconutil; build --sign and install also need codesign and a signing "
+    "the Swift toolchain (AppIcon.icns is prebuilt beside the SVGs; Inkscape 1.x, sips, "
+    "and iconutil are needed only to regenerate it from the SVGs); build --sign and "
+    "install also need codesign and a signing "
     "identity set in ~/.config/swift_gate/signing.toml, outside every checkout. Run "
     "install from a copy that is not a linked git worktree, with the "
     "interpreter the app should run every status command under; see menubar.md. Exit "
     "codes: 0 done or, for status, healthy; 1 a build, sign, verify, launchd, or "
     "file-system step that failed, an installed app not confirmed running, or, for "
     "status, needs attention; 2 could not run or refused, or, for status, cannot "
-    "judge, not installed included; for enable and disable, 0 switched and 2 could not. "
+    "judge, not installed included; 75, for status, launchd or codesign was too slow to "
+    "answer and nothing else is wrong; for enable and disable, 0 switched and 2 could not. "
     "A switched-off app's status is off, exit 0; turn it back on with --mode enable."
 )
 #: The failures that end a mode with exit 1, and the refusals that end it with 2.
@@ -107,7 +110,7 @@ class UsageError(Exception):
 
 
 def real_host() -> app_host.Host:  # pragma: only-on posix
-    """This process's host, with this file as the entry script and no fstab."""
+    """This process's host, with this file as the entry script and the system fstab."""
     return app_host.real_host(Path(__file__).resolve(), fstab=mb_agent.LIVE_FSTAB)
 
 
@@ -139,17 +142,75 @@ def build_parser() -> argparse.ArgumentParser:
         help="for --mode build: sign the bundle with the configured identity, then "
         "verify it",
     )
+    parser.add_argument(
+        "--portable-formula",
+        default=None,
+        metavar="FORMULA",
+        help="for --mode build: emit portable page-app.json and homebrew-runtime.json "
+        "resolving FORMULA at runtime",
+    )
+    parser.add_argument(
+        "--secure-timestamp",
+        action="store_true",
+        default=False,
+        help="for --mode build: sign with a Developer ID secure timestamp (--timestamp)",
+    )
+    parser.add_argument(
+        "--notarize-profile",
+        default=None,
+        metavar="PROFILE",
+        help="for --mode build: notarize, staple, verify, and zip the signed bundle "
+        "using Keychain profile PROFILE (requires --sign and --secure-timestamp)",
+    )
+    parser.add_argument(
+        "--signing-config",
+        default=None,
+        metavar="FILE",
+        help="for --mode build: the signing setting naming this build's codesign "
+        "identity, outside every checkout; unset means "
+        "~/.config/swift_gate/signing.toml (needs --sign)",
+    )
+    parser.add_argument(
+        "--request",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="for --mode triage-action: JSON request file written by the triage window",
+    )
     return parser
 
 
 def _check_pairing(args: argparse.Namespace) -> None:
     """Refuse an option given with a mode it does not belong to."""
+    portable_formula = getattr(args, "portable_formula", None)
+    secure_timestamp = bool(getattr(args, "secure_timestamp", False))
+    notarize_profile = getattr(args, "notarize_profile", None)
+    signing_config = getattr(args, "signing_config", None)
     if args.mode == "build" and args.out is None:
         raise UsageError("--mode build needs --out")
-    if args.mode != "build" and (args.out is not None or args.sign):
-        raise UsageError("--out and --sign are for --mode build only")
+    if args.mode != "build" and (
+        args.out is not None
+        or args.sign
+        or portable_formula is not None
+        or secure_timestamp
+        or notarize_profile is not None
+        or signing_config is not None
+    ):
+        raise UsageError(
+            "--out, --sign, --portable-formula, --secure-timestamp, "
+            "--notarize-profile, and --signing-config are for --mode build only"
+        )
+    if args.mode == "build" and notarize_profile is not None:
+        if not args.sign or not secure_timestamp:
+            raise UsageError(
+                "--notarize-profile requires --sign and --secure-timestamp"
+            )
     if args.mode != "status" and args.format != "table":
         raise UsageError(f"--format {args.format} is for --mode status only")
+    if args.mode == "triage-action" and args.request is None:
+        raise UsageError("--mode triage-action needs --request")
+    if args.mode != "triage-action" and args.request is not None:
+        raise UsageError("--request is for --mode triage-action only")
 
 
 def _status(host: app_host.Host, form: str) -> int:
@@ -207,12 +268,24 @@ def run_mode(args: argparse.Namespace, host: HostSource, env: Mapping[str, str])
     built = host()
     if args.mode == "build":  # pragma: only-on posix
         layout = mb_layout.load_layout(LAYOUT_FILE)
-        return mb_bundle.run_build(built, layout, args.out, sign=args.sign)
+        return mb_bundle.run_build(
+            built,
+            layout,
+            args.out,
+            sign=args.sign,
+            portable_formula=getattr(args, "portable_formula", None),
+            secure_timestamp=bool(getattr(args, "secure_timestamp", False)),
+            notarize_profile=getattr(args, "notarize_profile", None),
+            signing_config=getattr(args, "signing_config", None),
+        )
     if args.mode == "install":
         layout = mb_layout.load_layout(LAYOUT_FILE)
         return mb_agent.install(built, layout, python=INTERPRETER, env=env)
     if args.mode == "uninstall":
         return _uninstall(built)
+    if args.mode == "triage-action":
+        layout = mb_layout.load_layout(LAYOUT_FILE)
+        return mb_triage.run_triage_action(built, layout, args.request)
     return _status(built, args.format)
 
 

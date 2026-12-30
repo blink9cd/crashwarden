@@ -8,13 +8,15 @@ syntax.
 - A signature the store does not know waits for a look; so does an open lead whose report
   count grew past its mark (`cs_alert.grown_leads`), which is also under Investigating.
 - A known signature goes to the group its entry's verdict maps to (`VERDICT_GROUP`), as
-  part of its entry's row for its OS family (`cs_page_entry`).
+  part of its entry's row for its OS family (`cs_page_entry`). An open lead with no
+  report in the sweep, signed or not, is a row of Investigating too.
 - A suspect burst waits while any of its signatures is unrecorded; once all are recorded it
   has been triaged and is not shown.
 - Signatures sort newest last-seen first, by capture time, never by display string.
-- Each signature carries its newest report's OS family, size, error detail, sample stack
-  and launcher (`cs_error`, `cs_size`), and the distinct kinds of all its reports
-  (`cs_sweep.source_label`), newest first; each report carries its own.
+- Each signature carries its newest report's OS family, error detail, sample stack
+  and launcher (`cs_error`), its worst severity, strongest access and highest-priority
+  party across all its reports (`cs_size.signature_triage`), and the distinct kinds of
+  all its reports (`cs_sweep.source_label`), newest first; each report carries its own.
 - Each group holds at most `GROUP_ROWS` rows: a verdict group its newest entries, Waiting
   its newest signatures, then bursts; the rest are only counted (`rows_hidden`), so no later step sees more.
 - Simulated lists the sweep's simulated dumps, newest first, at most `SIMULATED_ROWS`; a
@@ -35,13 +37,19 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from cs_alert import grown_leads
+from cs_alert import OPEN_LEAD, grown_leads
 from cs_alert_record import AlertRecord
 from cs_bucketing import display_rank
 from cs_buckets import HEADLINE, QUIET, SILENT, WILD, Bucket
 from cs_error import error_detail, launched_by, os_family, sample_stack
 from cs_group import Burst, by_signature
-from cs_page_entry import Keyed, entry_rows, sorted_entries, sorted_views
+from cs_page_entry import (
+    Keyed,
+    entry_rows,
+    sorted_entries,
+    sorted_views,
+    unseen_leads,
+)
 from cs_page_views import BucketCount as BucketCount
 from cs_page_views import BurstView as BurstView
 from cs_page_views import EntryView as EntryView
@@ -57,8 +65,8 @@ from cs_presence import (
     archive_counts,
     classify_file,
 )
-from cs_row import Row, capture_time
-from cs_size import size_of
+from cs_row import Row, SanitizerRow, capture_time
+from cs_size import signature_triage
 from cs_store import Entry, Store
 from cs_sweep import Sweep, bucket_of, source_label
 
@@ -161,7 +169,9 @@ def _reports(
             r.time,
             r.file,
             r.termination,
-            r.frames,
+            r.display_frames
+            if isinstance(r, SanitizerRow) and r.display_frames
+            else r.frames,
             r.producer,
             r.target,
             r.link,
@@ -193,6 +203,7 @@ def _view(
     first, last = _seen(timed)
     states = [classify_file(Path(r.file), presence) for r in ordered]
     reports = _reports(ordered, cap, states)
+    size, access, party = signature_triage(rows)
     view = SignatureView(
         signature=sig,
         process=newest.process,
@@ -208,7 +219,9 @@ def _view(
         grown_from=grown_from,
         record_store=store_path,
         os=os_family(newest.os_version),
-        size=size_of(newest),
+        size=size,
+        party=party,
+        access=access,
         detail=error_detail(newest),
         stack=sample_stack(newest),
         launched_by=launched_by(newest),
@@ -217,6 +230,7 @@ def _view(
         sources=tuple(dict.fromkeys(source_label(r) for r in ordered)),
         bucket="" if bucket.name == WILD.name else bucket.name,
         bucket_link=bucket.link,
+        coarse=newest.coarse,
         deleted_count=states.count(DELETED),
         retired_count=states.count(RETIRED),
     )
@@ -257,8 +271,20 @@ def _limited(
     signatures = _sorted(views)
     kept = signatures[:rows]
     kept_bursts = bursts[: rows - len(kept)]
-    hidden = len(signatures) + len(bursts) - len(kept) - len(kept_bursts)
-    return Group(key, _TITLES[key], kept, kept_bursts, rows_hidden=hidden)
+    hidden = tuple(
+        (view.signature, view.count, view.last_instant)
+        for view in signatures[len(kept) :]
+    )
+    hidden_bursts = tuple(burst.burst_id for burst in bursts[len(kept_bursts) :])
+    return Group(
+        key,
+        _TITLES[key],
+        kept,
+        kept_bursts,
+        rows_hidden=len(hidden) + len(hidden_bursts),
+        hidden_signatures=hidden,
+        hidden_bursts=hidden_bursts,
+    )
 
 
 def _unrecorded(
@@ -311,13 +337,21 @@ def _bucket_groups(
     return lab, _silent(views, displays)
 
 
-def _by_verdict(views: Sequence[Keyed], key: str, rows: int, cap: int) -> Group:
-    """The group `key`: a row per entry and OS whose verdict maps to it, newest first."""
+def _by_verdict(
+    views: Sequence[Keyed], store: Store, key: str, rows: int, cap: int
+) -> Group:
+    """The group `key`: a row per entry and OS whose verdict maps to it, newest first.
+
+    The open leads' group also holds the store's leads with no report in the sweep, last.
+    """
     held: list[tuple[Entry, Keyed]] = []
     for when, view in views:
         if view.entry is not None and VERDICT_GROUP[view.entry.verdict] == key:
             held.append((view.entry, (when, view)))
-    entries = sorted_entries(entry_rows(held, cap))
+    listed = entry_rows(held, cap)
+    if key == VERDICT_GROUP[OPEN_LEAD]:
+        listed += unseen_leads(store, {entry.slug for entry, _ in held})
+    entries = sorted_entries(listed)
     kept = entries[:rows]
     hidden = len(entries) - len(kept)
     return Group(key, _TITLES[key], entries=kept, rows_hidden=hidden)
@@ -384,7 +418,7 @@ def build_model(
         _waiting(views, displays, waiting_bursts, group_rows),
         *_bucket_groups(views, displays, result, store, group_rows),
         *(
-            _by_verdict(views, key, group_rows, entry_signatures)
+            _by_verdict(views, store, key, group_rows, entry_signatures)
             for key in verdict_keys
         ),
         _unreadable(result),

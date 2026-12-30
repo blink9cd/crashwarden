@@ -37,7 +37,7 @@ class SignatureRowTests(unittest.TestCase):
 
     def test_the_summary_shows_the_size_and_the_error_line(self) -> None:
         panel = _waiting(fx.signature(fx.NEW_SIG, None))
-        self.assertIn('<span class="size size-large">Large</span>', panel)
+        self.assertIn('<span class="size size-high">High</span>', panel)
         self.assertIn(
             '<span class="err"><bdi>EXC_BAD_ACCESS / SIGSEGV</bdi>: '
             f"<bdi>{fx.DETAIL}</bdi></span>",
@@ -116,7 +116,7 @@ class EntryRowTests(unittest.TestCase):
     def test_the_summary_names_the_entry_its_counts_and_newest_error(self) -> None:
         panel = self._panel()
         self.assertIn('<details class="sig entry"><summary>', panel)
-        self.assertIn('<span class="size size-large">Large</span>', panel)
+        self.assertIn('<span class="size size-high">High</span>', panel)
         self.assertIn(
             '<span class="proc"><bdi>an invented reported label</bdi></span>', panel
         )
@@ -135,7 +135,8 @@ class EntryRowTests(unittest.TestCase):
         panel = self._panel(hidden=3)
         self.assertIn('<p class="caption">Signatures</p>\n<ul class="siglist">', panel)
         self.assertIn(
-            '<li><span class="size size-large">Large</span> '
+            '<li><span class="size size-high">High</span> '
+            '<span class="party party-third">3rd-party</span> '
             '<span class="proc"><bdi>samplecrash</bdi></span> '
             f'<span class="pill">2 reports</span> {_DOT} '
             f"<bdi>EXC_BAD_ACCESS / SIGSEGV</bdi> {_DOT} last seen "
@@ -150,6 +151,18 @@ class EntryRowTests(unittest.TestCase):
         group = Group("reported", "Reported", entries=(row,))
         page = cs_page_cap.render_page(fx.with_group(fx.model(), group), ())
         self.assertIn("2 reports in 1 signature ", fx.panel(page, "reported"))
+
+    def test_first_party_pill_shows_distinct_class_and_label(self) -> None:
+        apple_view = replace(fx.signature(fx.NEW_SIG, None), party="first-party-apple")
+        self.assertIn(
+            '<span class="party party-first">1st-party (Apple)</span>',
+            _waiting(apple_view),
+        )
+        ms_view = replace(fx.signature(fx.NEW_SIG, None), party="first-party-microsoft")
+        self.assertIn(
+            '<span class="party party-first">1st-party (Microsoft)</span>',
+            _waiting(ms_view),
+        )
 
     def test_entry_tabs_count_entries(self) -> None:
         page = cs_page_cap.render_page(fx.full_model(), ())

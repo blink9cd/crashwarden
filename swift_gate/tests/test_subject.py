@@ -13,7 +13,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _fixtures import FLOORPKG, StagedRunner, export_data, make_package, write
+from _fixtures import (
+    FLOORPKG,
+    StagedRunner,
+    export_data,
+    make_package,
+    unrouted,
+    write,
+)
 
 import swgate_stages
 import swgate_subject
@@ -29,6 +36,7 @@ def _main(argv: list[str], runner: StagedRunner) -> tuple[int, str, str]:
     with (
         mock.patch.object(swift_gate, "_run_swift", runner),
         mock.patch.object(swift_gate, "locate_swift", return_value="/usr/bin/swift"),
+        unrouted(),
         redirect_stdout(out),
         redirect_stderr(err),
     ):

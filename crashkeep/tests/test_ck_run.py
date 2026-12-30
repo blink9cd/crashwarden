@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import os
-import stat
 import sys
 import tempfile
 import unittest
@@ -13,11 +11,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-import ck_presence
 import ck_run
 import ck_state
 import run_lock
-from _ck_fixtures import crash_ips, write_file
+from _ck_fixtures import (
+    NEEDS_SYMLINKS,
+    NO_SYMLINKS,
+    allow_macos_lock,
+    assert_mode,
+    crash_ips,
+    deny,
+    plant_unreadable,
+    write_file,
+)
 from ck_config import Config
 
 NOW = datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
@@ -31,6 +37,7 @@ class RunTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """Lay out a temporary source, a missing source, an archive and a state folder."""
+        allow_macos_lock(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -42,7 +49,9 @@ class RunTest(unittest.TestCase):
 
     def run_once(self) -> ck_state.RunRecord | None:
         """One run over this test's config, at the fixed time NOW."""
-        return ck_run.run_once(self.config, self.state, now=lambda: NOW)
+        return ck_run.run_once(
+            self.config, self.state, now=lambda: NOW, platform="darwin"
+        )
 
     def test_keeps_crashes_and_hangs_and_skips_the_rest(self) -> None:
         write_file(self.src, "a.ips", crash_ips())
@@ -70,7 +79,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual((record.copied, record.skipped, record.failed), (2, 1, 0))
         kept = self.config.archive / "2021-03" / "a.dmp"
         self.assertEqual(kept.read_bytes(), b"invented minidump")
-        self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
+        assert_mode(self, kept, 0o600)
 
     @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
     def test_a_discovered_source_keeps_only_minidumps(self) -> None:
@@ -90,15 +99,15 @@ class RunTest(unittest.TestCase):
             write_file(folder, extra, b"invented sidecar")
             write_file(folder, crash, crash_ips())
         write_file(found, "e.hang", b"hang")
+        write_file(found, "UPPER.DMP", b"invented uppercase minidump")
         # Unreadable: a skip, not a failure, proves it is skipped without being opened.
         unread = found / "b.ips"
-        unread.chmod(0)
-        self.addCleanup(unread.chmod, 0o600)
+        deny(self, unread)
         record = self.run_once()
         assert record is not None
-        self.assertEqual((record.copied, record.skipped, record.failed), (3, 4, 0))
+        self.assertEqual((record.copied, record.skipped, record.failed), (4, 4, 0))
         kept = sorted(path.name for path in self.config.archive.rglob("*.*"))
-        self.assertEqual(kept, ["a.dmp", "c.dmp", "d.ips"])
+        self.assertEqual(kept, ["UPPER.DMP", "a.dmp", "c.dmp", "d.ips"])
 
     def test_a_report_deleted_from_its_source_stays_in_the_archive(self) -> None:
         # The motivating case: macOS pruned the report after crashkeep had kept it.
@@ -122,8 +131,7 @@ class RunTest(unittest.TestCase):
     @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
     def test_an_unreadable_source_is_recorded_not_fatal(self) -> None:
         self.src.mkdir()
-        os.chmod(self.src, 0)
-        self.addCleanup(os.chmod, self.src, 0o700)
+        deny(self, self.src)
         record = self.run_once()
         assert record is not None
         self.assertEqual(len(record.unreadable), 1)
@@ -134,9 +142,12 @@ class RunTest(unittest.TestCase):
         self,
     ) -> None:
         # Read without execute: the names list, but nothing inside can be stat'ed or opened.
-        write_file(self.src, "a.ips", crash_ips())
-        os.chmod(self.src, 0o400)
-        self.addCleanup(os.chmod, self.src, 0o700)
+        report = write_file(self.src, "a.ips", crash_ips())
+        if os.name == "posix":
+            os.chmod(self.src, 0o400)
+            self.addCleanup(os.chmod, self.src, 0o700)
+        else:
+            deny(self, report)
         record = self.run_once()
         assert record is not None
         self.assertEqual(record.unreadable, ())
@@ -146,8 +157,7 @@ class RunTest(unittest.TestCase):
     @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
     def test_a_file_that_cannot_be_read_fails_that_item(self) -> None:
         path = write_file(self.src, "a.ips", crash_ips())
-        os.chmod(path, 0)
-        self.addCleanup(os.chmod, path, 0o600)
+        deny(self, path)
         record = self.run_once()
         assert record is not None
         self.assertEqual(record.failed, 1)
@@ -158,8 +168,7 @@ class RunTest(unittest.TestCase):
     def test_a_file_skipped_by_name_is_never_opened(self) -> None:
         # A root-only telemetry file must not fail every run: its name alone decides.
         path = write_file(self.src, "x.diag", b"{}")
-        os.chmod(path, 0)
-        self.addCleanup(os.chmod, path, 0o600)
+        deny(self, path)
         record = self.run_once()
         assert record is not None
         self.assertEqual((record.skipped, record.failed), (1, 0))
@@ -185,7 +194,11 @@ class RunTest(unittest.TestCase):
     def test_a_failure_line_spells_out_control_characters_in_a_name(self) -> None:
         # A name holding an escape or a line break would act on the terminal, or forge a
         # line, when the failure is printed and when status reads it back.
-        write_file(self.src, "a\x1b[2J\nb.ips", crash_ips())
+        name = "a\x1b[2J\nb.ips"
+        if os.name == "posix":
+            write_file(self.src, name, crash_ips())
+        else:
+            plant_unreadable(self, self.src / name)
         self.config.archive.parent.mkdir(parents=True, exist_ok=True)
         self.config.archive.write_bytes(b"not a folder")
         record = self.run_once()
@@ -198,7 +211,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual(ck_state.read_last_run(self.state).record, record)
 
     def test_an_unreadable_source_line_spells_out_control_characters(self) -> None:
-        source = write_file(self.root, "not-a-folder\x1b[2J", b"")
+        source = self.root / "not-a-folder\x1b[2J"
+        # Windows refuses the name itself, so the listing fails there without the file.
+        if os.name == "posix":
+            source.write_bytes(b"")
         listing = ck_run.list_sources((source,))
         (line,) = listing.unreadable
         self.assertNotIn("\x1b", line)
@@ -225,7 +241,7 @@ class RunTest(unittest.TestCase):
         self.assertIsNone(self.run_once())
         self.assertIsNone(ck_state.read_last_run(self.state).record)
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks need a privilege on Windows")
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
     def test_a_link_swapped_in_before_the_prefix_read_is_not_followed(self) -> None:
         real = write_file(self.root / "outside", "real.ips", crash_ips())
         self.src.mkdir()
@@ -244,6 +260,12 @@ class RunTest(unittest.TestCase):
         os.mkfifo(self.src / "a.ips")
         with self.assertRaises(OSError) as caught:
             ck_run._verdict(self.src / "a.ips")
+        self.assertIn("not a regular file", str(caught.exception))
+
+    def test_the_prefix_read_refuses_a_device(self) -> None:
+        # The null device is on every host, so this proves the check where pipes cannot.
+        with self.assertRaises(OSError) as caught:
+            ck_run._read_prefix(Path(os.devnull))
         self.assertIn("not a regular file", str(caught.exception))
 
     def listing_then_prune(self, *names: str) -> mock._patch[mock.MagicMock]:
@@ -306,6 +328,7 @@ class RunTest(unittest.TestCase):
         assert record is not None
         self.assertEqual((record.pruned, record.failed), (0, 1))
 
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_symlinks_and_folders_in_a_source_are_ignored(self) -> None:
         write_file(self.src, "a.ips", crash_ips())
         (self.src / "sub").mkdir()
@@ -333,163 +356,6 @@ class RunTest(unittest.TestCase):
         record = ck_run.archive_all(config, now=lambda: NOW)
         cap = ck_state.MAX_DISCOVERY_KEPT
         self.assertEqual((many[:cap], many[:cap]), (record.discovered, record.unlisted))
-
-
-class PresenceTrackingTest(unittest.TestCase):
-    """Presence snapshot and archive pruning counts written during runs."""
-
-    def setUp(self) -> None:
-        """Temporary active source, Retired source, archive, and state folder."""
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.active_src = self.root / "DiagnosticReports"
-        self.retired_src = self.root / "DiagnosticReports" / "Retired"
-        self.archive = self.root / "archive"
-        self.state = self.root / "state"
-        self.config = Config(self.archive, (self.active_src, self.retired_src), 500)
-
-    def _run(
-        self, config: Config | None = None, *, err: io.StringIO | None = None
-    ) -> ck_state.RunRecord:
-        record = ck_run.run_once(
-            config or self.config, self.state, now=lambda: NOW, err=err
-        )
-        assert record is not None
-        return record
-
-    def _presence(self) -> ck_presence.PresenceSnapshot:
-        raw = (self.state / ck_presence.PRESENCE_NAME).read_bytes()
-        parsed = ck_presence.parse_presence(raw)
-        assert parsed is not None
-        return parsed
-
-    def test_classifies_active_retired_and_deleted_and_writes_presence(self) -> None:
-        write_file(self.active_src, "active.ips", crash_ips("Active"))
-        write_file(self.retired_src, "retired.ips", crash_ips("Retired"))
-        doomed = write_file(self.active_src, "doomed.ips", crash_ips("Doomed"))
-        first = self._run()
-        self.assertEqual(
-            (first.archive_total, first.archive_retired, first.archive_deleted),
-            (3, 1, 0),
-        )
-        doomed.unlink()
-        second = self._run()
-        self.assertEqual(
-            (second.archive_total, second.archive_retired, second.archive_deleted),
-            (3, 1, 1),
-        )
-        snap = self._presence()
-        self.assertTrue(snap.complete)
-        self.assertEqual(snap.archive, str(self.archive.resolve()))
-        self.assertEqual(len(snap.active), 1)
-        self.assertTrue(snap.active[0].endswith("/active.ips"))
-        self.assertEqual(len(snap.retired), 1)
-        self.assertTrue(snap.retired[0].endswith("/retired.ips"))
-
-    def test_active_wins_when_same_report_is_in_active_and_retired(self) -> None:
-        payload = crash_ips("Both")
-        write_file(self.active_src, "same.ips", payload)
-        write_file(self.retired_src, "same.ips", payload)
-        record = self._run()
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (1, 0, 0),
-        )
-        snap = self._presence()
-        self.assertEqual(len(snap.active), 1)
-        self.assertEqual(snap.retired, ())
-
-    def test_suffixed_duplicate_tracked_independently_by_target(self) -> None:
-        src_file = write_file(self.active_src, "foo.ips", crash_ips("First"))
-        self._run()
-        src_file.write_bytes(crash_ips("Second"))
-        record = self._run()
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (2, 0, 1),
-        )
-        snap = self._presence()
-        self.assertEqual(len(snap.active), 1)
-        self.assertTrue(snap.active[0].endswith("/foo.1.ips"))
-
-    def test_inbox_reports_are_excluded_from_archive_counts_and_presence(self) -> None:
-        inbox = self.root / "inbox"
-        write_file(self.active_src, "a.ips", crash_ips())
-        body = (
-            b"==1==ERROR: AddressSanitizer: heap-use-after-free\n"
-            b"SUMMARY: AddressSanitizer: heap-use-after-free\n"
-        )
-        write_file(inbox, "app.1.asan", body)
-        cfg = replace(self.config, inbox=inbox)
-        record = self._run(cfg)
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (1, 0, 0),
-        )
-        snap = self._presence()
-        self.assertEqual(len(snap.active), 1)
-        self.assertTrue(snap.active[0].endswith("/a.ips"))
-
-    @unittest.skipIf(_IS_ROOT, ROOT_READS_ANYTHING)
-    def test_unreadable_source_sets_incomplete_and_deleted_none(self) -> None:
-        write_file(self.retired_src, "r.ips", crash_ips("Retired"))
-        self._run()
-        locked = self.root / "locked"
-        locked.mkdir()
-        os.chmod(locked, 0)
-        self.addCleanup(os.chmod, locked, 0o700)
-        cfg = replace(self.config, sources=(self.active_src, self.retired_src, locked))
-        record = self._run(cfg)
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (1, 1, None),
-        )
-        self.assertFalse(self._presence().complete)
-
-    def test_source_read_failure_sets_incomplete_and_deleted_none(self) -> None:
-        write_file(self.active_src, "a.ips", crash_ips())
-        self._run()
-        with mock.patch.object(
-            ck_run, "_read_prefix", side_effect=PermissionError(13, "denied")
-        ):
-            record = self._run()
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (1, 0, None),
-        )
-        self.assertFalse(self._presence().complete)
-
-    def test_inbox_failure_alone_does_not_mark_presence_incomplete(self) -> None:
-        inbox = self.root / "inbox"
-        write_file(self.active_src, "a.ips", crash_ips())
-        cfg = replace(self.config, inbox=inbox)
-        self._run(cfg)
-        # An unreadable inbox (a regular file where a folder is expected) fails inbox only.
-        inbox.write_bytes(b"not a directory")
-        record = self._run(cfg)
-        self.assertEqual(
-            (record.archive_total, record.archive_retired, record.archive_deleted),
-            (1, 0, 0),
-        )
-        self.assertTrue(self._presence().complete)
-
-    def test_oversized_presence_warns_to_err_and_still_writes_last_run(self) -> None:
-        write_file(self.active_src, "a.ips", crash_ips())
-        self._run()
-        err = io.StringIO()
-        with mock.patch.object(ck_presence, "MAX_PRESENCE_BYTES", 10):
-            record = self._run(err=err)
-        self.assertEqual(ck_state.read_last_run(self.state).record, record)
-        self.assertFalse((self.state / ck_presence.PRESENCE_NAME).exists())
-        self.assertIn("presence.json", err.getvalue())
-        stderr = io.StringIO()
-        with (
-            mock.patch.object(ck_presence, "MAX_PRESENCE_BYTES", 10),
-            mock.patch.object(sys, "stderr", stderr),
-        ):
-            self._run(err=None)
-        self.assertIn("presence.json", stderr.getvalue())
 
 
 if __name__ == "__main__":

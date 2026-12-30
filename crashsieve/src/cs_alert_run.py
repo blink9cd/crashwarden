@@ -8,17 +8,18 @@ or bucket rules file that cannot be used announces nothing: the record keeps why
 `--mode status`, and one notification says alerting is not working, at most once a day. A
 notification that is not shown leaves the record's announced sets as they were, so the
 next run tries again. A failed run on a missing or refused record sets the record's
-`reset_pending`, so the run that finally notifies still says the record was reset. A run whose record would grow past
-the size its reader accepts announces nothing and records that as its problem. A run that
-sweeps and can record writes the sweep page through its page writer, if it has one, after
-any notification and before the record; a page that cannot be written becomes the record's
+`reset_pending`, so the run that finally notifies still says the record was reset. A run
+whose record is full still announces what is new, says the record is full, and records that
+as its problem (`cs_alert_full`); only a store whose open leads alone would fill the record
+stops it. A run that sweeps and can record writes the sweep page through its page writer,
+if it has one, after any notification and before the record; a page that cannot be written becomes the record's
 problem when the run has none of its own and the record still fits with it, and sends no
 failure notification. A sourcewarden leads file that is missing or refused never stops
 the run: it announces without naming any sourcewarden lead, and the file's problem becomes
 the record's when the run has none of its own, no page problem, and the record still fits
 with it; it is reported after the run's own or the page's, and sends no failure
-notification. A run that cannot record (a held lock, a store or archive problem, a
-full record, refused rules) leaves the page as it was.
+notification. A run that cannot record (a held lock, a store or archive problem, refused
+rules) leaves the page as it was.
 
 Two texts per problem: `detail`, which may name a path and goes only to the record, stderr
 and status; and `reason`, a fixed phrase that is all the notification carries.
@@ -35,6 +36,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import cs_alert
+import cs_alert_full
 import cs_alert_record
 import cs_buckets
 import cs_leads
@@ -228,6 +230,16 @@ def _outcome(
     )
 
 
+def _full_problem() -> str:
+    """What the record of a run that found it full says, and how to make room."""
+    return (
+        f"the alert record is full, at its {cs_alert_record.MAX_RECORD_BYTES}-byte "
+        "bound: new signatures are still announced, but some may be announced again on "
+        "another day; to make room, record verdicts in the store, or delete dumps you "
+        "no longer need from the archive"
+    )
+
+
 def _announce(
     request: AlertRequest,
     paths: Sequence[Path],
@@ -247,22 +259,37 @@ def _announce(
     leads, leads_problem = _leads(request.leads)
     result = cs_sweep.sweep(paths, since=None, window=request.window, rules=rules)
     decision = cs_alert.decide(result, store, read.record)
-    findings = cs_leads.annotate(decision.findings, by_signature(result.rows), leads)
-    finished = now().isoformat(timespec="seconds")
+    moment = now()
+    finished, today = moment.isoformat(timespec="seconds"), moment.date().isoformat()
+    new = cs_alert_full.not_yet_announced(decision.findings, read.record, today)
+    findings = cs_leads.annotate(new, by_signature(result.rows), leads)
     # Whatever was pending is now either announced or, with no findings, nothing to say.
-    done = replace(decision.record, finished=finished, problem="", reset_pending=False)
+    done = replace(
+        decision.record, finished=finished, problem="", reset_pending=False, overflow=""
+    )
+    # Settled before notifying: findings shown but not recorded would be shown again on
+    # every run.
     if not cs_alert_record.fits(done):
-        # Checked before notifying: findings shown but not recorded would be shown again
-        # on every run.
-        full = Problem(
-            f"the alert record would pass its {cs_alert_record.MAX_RECORD_BYTES}-byte "
-            "bound, so nothing new is announced",
+        done = cs_alert_full.make_room(
+            done,
+            read.record,
+            result,
+            decision.findings,
+            day=today,
+            problem=_full_problem(),
+        )
+    if not cs_alert_record.fits_packed(done):
+        crowded = Problem(
+            "the store's open leads alone would take the alert record past its "
+            f"{cs_alert_record.MAX_RECORD_BYTES}-byte bound, so nothing is announced",
             REASON_RECORD_FULL,
         )
-        return _fail(request.state, read, full, now=now, notify=notify)
+        return _fail(request.state, read, crowded, now=now, notify=notify)
     if not findings:
         return _outcome(_settle(request, result, store, done, page, leads_problem))
-    message = cs_notify.alert_message(findings, fresh=_pending(read))
+    message = cs_notify.alert_message(
+        findings, fresh=_pending(read), full=bool(done.problem)
+    )
     if notify(cs_notify.TITLE, message):
         chosen = done
     else:

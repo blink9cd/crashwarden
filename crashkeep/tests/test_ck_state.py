@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import stat
 import tempfile
 import unittest
 from dataclasses import replace
@@ -14,6 +13,7 @@ from hypothesis import strategies as st
 
 import _ck_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import ck_state
+from _ck_fixtures import assert_mode
 from ck_state import RunRecord
 
 RECORD = RunRecord(
@@ -42,9 +42,8 @@ class RecordTest(unittest.TestCase):
         state = _temp_folder(self) / "state"
         ck_state.write_last_run(state, RECORD)
         self.assertEqual(ck_state.read_last_run(state), ck_state.RecordRead(RECORD))
-        record_mode = (state / ck_state.LAST_RUN_NAME).stat().st_mode
-        self.assertEqual(stat.S_IMODE(record_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o700)
+        assert_mode(self, state / ck_state.LAST_RUN_NAME, 0o600)
+        assert_mode(self, state, 0o700)
 
     def test_no_record_reads_as_none_and_not_malformed(self) -> None:
         read = ck_state.read_last_run(_temp_folder(self))
@@ -224,6 +223,49 @@ class ArchiveCountsTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 obj = {**base, **extra}
                 self.assertIsNone(ck_state.parse_run_record(json.dumps(obj).encode()))
+
+
+class WindowsFieldsTest(unittest.TestCase):
+    """The awake time and the count of waiting dumps, which only a Windows run records."""
+
+    def test_both_round_trip_and_are_left_out_when_there_are_none(self) -> None:
+        record = replace(RECORD, waiting=3, waiting_dumps=2, awake_s=0)
+        data = ck_state.record_bytes(record)
+        self.assertEqual(record, ck_state.parse_run_record(data))
+        without = json.loads(ck_state.record_bytes(RECORD))
+        self.assertTrue({"awake_s", "waiting_dumps"}.isdisjoint(without))
+
+    def test_an_unusable_awake_time_is_unknown_and_loses_no_record(self) -> None:
+        base = json.loads(ck_state.record_bytes(RECORD))
+        for value in (True, -1, 1.5, "7", None, 10**12):
+            with self.subTest(value=value):
+                data = json.dumps({**base, "awake_s": value}).encode()
+                self.assertEqual(RECORD, ck_state.parse_run_record(data))
+
+    def test_the_count_of_dumps_with_no_excerpt_is_kept_and_is_part_of_the_skipped(
+        self,
+    ) -> None:
+        record = replace(RECORD, skipped=2, no_excerpt=2)
+        data = ck_state.record_bytes(record)
+        self.assertEqual(record, ck_state.parse_run_record(data))
+        self.assertNotIn(b"no_excerpt", ck_state.record_bytes(RECORD))
+        for bad in (3, True, -1):
+            with self.subTest(bad=bad):
+                spoiled = {**json.loads(data), "no_excerpt": bad}
+                self.assertIsNone(
+                    ck_state.parse_run_record(json.dumps(spoiled).encode())
+                )
+
+    def test_more_waiting_dumps_than_waiting_files_is_malformed(self) -> None:
+        base = json.loads(ck_state.record_bytes(RECORD))
+        for extra in (
+            {"waiting_dumps": 1},
+            {"waiting": 1, "waiting_dumps": 2},
+            {"waiting": 1, "waiting_dumps": True},
+        ):
+            with self.subTest(extra=extra):
+                data = json.dumps({**base, **extra}).encode()
+                self.assertIsNone(ck_state.parse_run_record(data))
 
 
 if __name__ == "__main__":

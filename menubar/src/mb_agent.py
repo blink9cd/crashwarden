@@ -5,8 +5,8 @@ removed once its work is done, and an agent should run from a copy that stays. I
 refuses when a file the settings must name is missing: the interpreter this command
 runs under (an absolute path, kept as launched, never resolved, since resolving a
 virtual environment's interpreter link would lose the environment), and crashkeep's and
-crashsieve's scripts beside this tool's folder. devicepull is named only when its script
-and its config both exist, so a Mac without it gets no devicepull row. crashsieve's
+crashsieve's scripts beside this tool's folder. devicepull is named whenever its script
+exists: the window adds the first device, so there may be no config yet. crashsieve's
 waiting list and sweep page are named in its state folder (`$XDG_STATE_HOME/crashwarden`,
 else `~/.local/state/crashwarden`), as crashsieve itself finds it; a relative
 `XDG_STATE_HOME` or `XDG_CONFIG_HOME` is refused, since every settings path is absolute.
@@ -25,8 +25,9 @@ agent and confirms the app running.
 
 The agent runs the app at load and at every login as an Interactive process, and
 restarts it only after a crash or a failed exit, behind launchd's 10 s throttle: Quit
-exits 0, so the app stays quit until the next login. Its PATH is `/usr/bin:/bin`, and
-the plist also carries whichever of `XDG_CONFIG_HOME` and `XDG_STATE_HOME` was set at
+exits 0, so the app stays quit until the next login. Its PATH is `mk_agent.PATH_VALUE`, and
+its `TMPDIR` is the scratch volume's `tmp` zone where the host's fstab mounts it. The
+plist also carries whichever of `XDG_CONFIG_HOME` and `XDG_STATE_HOME` was set at
 install, so the status commands the app runs look in the folders its settings name.
 
 `uninstall` unloads the agent and removes its plist; the app and its settings stay.
@@ -49,6 +50,7 @@ import mb_bundle
 import mb_layout
 import mk_agent
 import mk_bundle
+import scratch_layout
 from app_install import refuse_linked_worktree
 from mb_layout import NamedFiles
 from mk_bundle import Refused
@@ -62,27 +64,34 @@ __all__ = [
     "STOPPED_NOTE",
     "XDG_NAMES",
     "install",
+    "scratch_environment",
     "uninstall",
     "xdg_environment",
 ]
 
-#: The fstab signed_app's real host is handed: none, as this app routes nothing to a
-#: volume, and the plist carries only its PATH and the XDG homes.
-LIVE_FSTAB: Path | None = None
+#: The fstab the real host hands `scratch_environment`: the system's.
+LIVE_FSTAB: Path | None = scratch_layout.DEFAULT_FSTAB
 #: Each agent's script, relative to the folder above this tool's.
 _CRASHKEEP: Final = Path("crashkeep/crashkeep.py")
 _CRASHSIEVE: Final = Path("crashsieve/crashsieve.py")
 _DEVICEPULL: Final = Path("devicepull/devicepull.py")
-#: devicepull's config, relative to the config home, as devicepull finds it.
-_DEVICEPULL_CONFIG: Final = Path("crashwarden/devicepull.toml")
-#: crashsieve's state folder, relative to the state home, and the two files in it.
-_STATE_FOLDER: Final = "crashwarden"
-_WAITING_NAME: Final = "waiting.json"
-_PAGE_NAME: Final = "sweep.html"
 #: The XDG homes install reads, and hands on to the app's environment when set.
 XDG_NAMES: Final = ("XDG_CONFIG_HOME", "XDG_STATE_HOME")
 #: What a failure after the old agent was stopped adds to its ERROR line.
 STOPPED_NOTE: Final = "the app is stopped until the next login or a re-run of install"
+
+
+def scratch_environment(
+    home: Path, fstab: Path | None
+) -> dict[str, str]:  # pragma: only-on posix
+    """`TMPDIR` for the agent when `fstab` mounts the scratch volume under `home`, else {}.
+
+    `fstab` is the file read; None reads nothing and routes nothing, and only the real
+    host names `LIVE_FSTAB`. The answer is read once, at install, and baked in.
+    """
+    if fstab is None:
+        return {}
+    return scratch_layout.launchd_environment(home, fstab)
 
 
 def xdg_environment(
@@ -129,18 +138,18 @@ def _named_files(host: Host, python: str, env: Mapping[str, str]) -> NamedFiles:
         )
     crashkeep = _required_script(host, _CRASHKEEP)
     crashsieve = _required_script(host, _CRASHSIEVE)
-    config_home = _xdg_home(env, "XDG_CONFIG_HOME", host.home / ".config")
+    # Checked, not used: the settings name nothing in it, but the app is handed it.
+    _xdg_home(env, "XDG_CONFIG_HOME", host.home / ".config")
     state_home = _xdg_home(env, "XDG_STATE_HOME", host.home / ".local" / "state")
     devicepull = host.script.parent.parent / _DEVICEPULL
-    set_up = devicepull.is_file() and (config_home / _DEVICEPULL_CONFIG).is_file()
-    state = state_home / _STATE_FOLDER
+    state = state_home / mb_layout.STATE_FOLDER
     return NamedFiles(
         python=interpreter,
         crashkeep=crashkeep,
         crashsieve=crashsieve,
-        devicepull=devicepull if set_up else None,
-        waiting_file=state / _WAITING_NAME,
-        page_file=state / _PAGE_NAME,
+        devicepull=devicepull if devicepull.is_file() else None,
+        waiting_file=state / mb_layout.WAITING_NAME,
+        page_file=state / mb_layout.PAGE_NAME,
         menubar=host.script,
     )
 
@@ -183,7 +192,10 @@ def _install_through_kit(
     """Hand the checked spec to menubar_kit's POSIX install."""
     spec = mk_agent.AppInstall(
         settings_for=lambda requirement: _settings_bytes(named, requirement),
-        environment=xdg_environment(env),
+        environment={
+            **xdg_environment(env),
+            **scratch_environment(host.home, host.fstab),
+        },
         stopped_note=STOPPED_NOTE,
         bundle=mb_bundle.OPTIONS,
     )

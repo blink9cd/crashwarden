@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,10 +19,16 @@ import cs_libs
 # cs_page_health imports cs_alert_status, which imports launchd_agent: only cs_libs
 # puts that library on sys.path.
 cs_libs.install(Path(cs_libs.__file__))
+# Test support, so not among the libraries the tool itself installs.
+cs_libs.install(
+    Path(cs_libs.__file__),
+    (("live_pid_guard", ("live_pid_guard",)),),
+)
 
 import cs_page_health  # noqa: E402 - needs the library path installed above
 from cs_alert_status import OFF, Verdict  # noqa: E402 - as above
 from cs_page_health import Health  # noqa: E402 - as above
+import live_pid_guard  # noqa: E402 - as above
 
 _Call = tuple[tuple[str, ...], float]
 #: How often a test re-probes whether a killed process is gone.
@@ -52,16 +59,11 @@ def _runner(
 
 
 def _alive(pid: int) -> bool:
-    """Whether a process with `pid` still exists (a signal-0 probe, which sends nothing)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError as exc:
-        if sys.platform == "win32" and exc.winerror == 87:
-            return False
-        raise
-    return True
+    """Whether a process with `pid` still runs, probed without signaling it.
+
+    Never `os.kill(pid, 0)` alone: on Windows signal 0 is Ctrl+C for the whole console.
+    """
+    return live_pid_guard.is_running(pid)
 
 
 def _gone_within(pid: int, *, seconds: float) -> bool:
@@ -170,12 +172,27 @@ class SiblingHealthTests(_TempDirCase):
                 )
 
     def test_no_answer_cannot_be_judged(self) -> None:
-        # None is a timeout, an OSError, or output past the limit.
+        # None is an OSError, or output past the limit.
         self.assertEqual(
             self._health(None),
             Health(
-                "c", 2, "status did not answer within 10 s and 64 KiB", "crashkeep.py"
+                "c", 2, "status could not run, or wrote over 64 KiB", "crashkeep.py"
             ),
+        )
+
+    def test_a_status_that_ran_out_of_time_is_waiting(self) -> None:
+        def slow(argv: Sequence[str], timeout: float) -> tuple[int, bytes] | None:
+            raise subprocess.TimeoutExpired(list(argv), timeout)
+
+        waiting = Health("c", 75, "status did not answer in time", "crashkeep.py")
+        self.assertEqual(
+            cs_page_health.sibling_health("c", self.script, python="py", run=slow),
+            waiting,
+        )
+        # Its own launchd reads ran out: the line is the first thing it printed.
+        self.assertEqual(
+            self._health((75, b"launchd was slow\n")),
+            Health("c", 75, "launchd was slow", "crashkeep.py"),
         )
 
     def test_a_missing_script_reads_not_installed_and_runs_nothing(self) -> None:
@@ -293,40 +310,53 @@ class PortableTrustTests(_TempDirCase):
     def _stat_result(uid: int, mode: int) -> os.stat_result:
         return os.stat_result((mode, 0, 0, 1, uid, 0, 0, 0, 0, 0))
 
-    def test_trust_checks_owner_mode_and_src_folder(self) -> None:
-        (self.dir / "src").mkdir()
-        private = self._stat_result(1000, 0o100600)
+    def _untrusted_with_src(self, outcome: os.stat_result | OSError) -> str | None:
+        sr = self._stat_result
+
+        def stat_path(path: Path) -> os.stat_result:
+            if path == self.dir / "src":
+                if isinstance(outcome, OSError):
+                    raise outcome
+                return outcome
+            if path == self.script:
+                return sr(1000, 0o100600)
+            self.assertEqual(path, self.dir)
+            return sr(1000, 0o040700)
+
         with (
             mock.patch.object(cs_page_health, "_uid", return_value=1000),
-            mock.patch.object(Path, "stat", return_value=private),
+            mock.patch.object(Path, "stat", autospec=True, side_effect=stat_path),
         ):
-            self.assertIsNone(cs_page_health._untrusted(self.script))
+            return cs_page_health._untrusted(self.script)
 
-        other_owner = self._stat_result(1001, 0o100600)
+    def test_trust_checks_script_owner_mode_and_error(self) -> None:
+        sr, h = self._stat_result, cs_page_health
         run, calls = _runner((0, b"ok\n"))
-        with (
-            mock.patch.object(cs_page_health, "_uid", return_value=1000),
-            mock.patch.object(Path, "stat", return_value=other_owner),
-        ):
-            got = cs_page_health.sibling_health("c", self.script, python="py", run=run)
-        self.assertEqual(
-            (got, calls), (Health("c", 2, _NOT_OWNED_SCRIPT, "crashkeep.py"), [])
+        with mock.patch.object(h, "_uid", return_value=1000):
+            with mock.patch.object(Path, "stat", return_value=sr(1001, 0o100600)):
+                got = h.sibling_health("c", self.script, python="py", run=run)
+            want = Health("c", 2, _NOT_OWNED_SCRIPT, "crashkeep.py")
+            self.assertEqual((got, calls), (want, []))
+            with mock.patch.object(Path, "stat", return_value=sr(1000, 0o100664)):
+                self.assertEqual(h._untrusted(self.script), _WRITABLE_SCRIPT)
+            with mock.patch.object(Path, "stat", side_effect=OSError("gone")):
+                self.assertEqual(
+                    h._untrusted(self.script), "status script cannot be checked"
+                )
+
+    def test_src_outcomes(self) -> None:
+        sr = self._stat_result
+        cases: tuple[tuple[os.stat_result | OSError, str | None], ...] = (
+            (sr(1000, 0o040700), None),
+            (sr(1000, 0o100666), None),
+            (sr(1001, 0o040700), "status script's src folder is not owned by you"),
+            (sr(1000, 0o040770), _WRITABLE_SRC),
+            (FileNotFoundError("no src"), None),
+            (OSError("src gone"), "status script's src folder cannot be checked"),
         )
-
-        writable = self._stat_result(1000, 0o100664)
-        with (
-            mock.patch.object(cs_page_health, "_uid", return_value=1000),
-            mock.patch.object(Path, "stat", return_value=writable),
-        ):
-            self.assertEqual(cs_page_health._untrusted(self.script), _WRITABLE_SCRIPT)
-
-    def test_trust_passes_without_a_src_folder(self) -> None:
-        private = self._stat_result(1000, 0o100600)
-        with (
-            mock.patch.object(cs_page_health, "_uid", return_value=1000),
-            mock.patch.object(Path, "stat", return_value=private),
-        ):
-            self.assertIsNone(cs_page_health._untrusted(self.script))
+        for outcome, expected in cases:
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self._untrusted_with_src(outcome), expected)
 
 
 class RealRunTests(_TempDirCase):
@@ -347,9 +377,10 @@ class RealRunTests(_TempDirCase):
             cs_page_health.real_run([sys.executable, str(path)], 10.0), (1, b"''\n")
         )
 
-    def test_a_timeout_returns_none(self) -> None:
+    def test_a_timeout_is_raised_as_one(self) -> None:
         path = self._script("import time\ntime.sleep(5)\n")
-        self.assertIsNone(cs_page_health.real_run([sys.executable, str(path)], 0.2))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            cs_page_health.real_run([sys.executable, str(path)], 0.2)
 
     def test_a_timeout_kills_a_grandchild_too(self) -> None:
         # A sibling's status runs launchctl; a grandchild holding the stdout pipe must not
@@ -367,7 +398,8 @@ class RealRunTests(_TempDirCase):
             "time.sleep(30)\n"
         )
         argv = [sys.executable, str(path)]
-        self.assertIsNone(cs_page_health.real_run(argv, _GRANDCHILD_BOUND_S))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            cs_page_health.real_run(argv, _GRANDCHILD_BOUND_S)
         self.assertTrue(pid_file.is_file(), "the child was killed before it started")
         pid = int(pid_file.read_text(encoding="utf-8"))
         self.assertTrue(_gone_within(pid, seconds=5.0), f"grandchild {pid} survived")
@@ -427,6 +459,12 @@ class AlertHealthTests(unittest.TestCase):
             Health("crashsieve alerts", 2, "", "crashsieve.py"),
         )
 
+    def test_late_reads_alone_give_their_line(self) -> None:
+        self.assertEqual(
+            cs_page_health.alert_health(Verdict(75, (), late=("slow", "too"))),
+            Health("crashsieve alerts", 75, "slow", "crashsieve.py"),
+        )
+
     def test_an_off_verdict_is_an_off_row(self) -> None:
         self.assertEqual(
             cs_page_health.alert_health(OFF),
@@ -442,12 +480,16 @@ class SiblingScriptsTests(unittest.TestCase):
     def test_resolved_beside_crashsieve(self) -> None:
         here = Path("/x/crashwarden/crashsieve")
         self.assertEqual(
-            cs_page_health.sibling_scripts(here),
+            cs_page_health.sibling_scripts(here, "darwin"),
             (
                 ("crashkeep", Path("/x/crashwarden/crashkeep/crashkeep.py")),
                 ("devicepull", Path("/x/crashwarden/devicepull/devicepull.py")),
             ),
         )
+
+    def test_devicepull_is_not_asked_on_windows_where_it_cannot_run(self) -> None:
+        (only,) = cs_page_health.sibling_scripts(Path("/x/crashsieve"), "win32")
+        self.assertEqual(only[0], "crashkeep")
 
 
 if __name__ == "__main__":

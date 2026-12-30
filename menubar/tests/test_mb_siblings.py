@@ -1,10 +1,10 @@
 """The names and limits the tool repeats from elsewhere, held equal to their owners.
 
-Install writes paths into the settings that crashsieve and devicepull own (the state
-folder, the waiting list and page in it, devicepull's config), and `status` judges the
-settings as the app does (its size cap, its refusal words). Each is a copy, so each is
-held here to its source: crashsieve's and devicepull's own modules, imported from their
-folders beside this tool's, and the app's Swift constants, read from their source text.
+Install writes paths into the settings that crashsieve owns (the state folder, and the
+waiting list and page in it), the Devices panel looks for crashkeep's plist, and `status`
+judges the settings as the app does (its size cap, its refusal words). Each is a copy, so
+each is held here to its source: crashsieve's and crashkeep's own modules, imported from
+their folders beside this tool's, and the app's Swift constants, read from their source text.
 
 Entry point assumptions: run under `test_menubar.py`'s loader, from any folder; it reads
 the sibling folders and the app's sources relative to this file, never the real home.
@@ -20,12 +20,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mb_fixtures  # noqa: E402, F401 - puts the tool's modules on sys.path
-import mb_agent  # noqa: E402 - on sys.path once _mb_fixtures is imported
-import mb_status  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mb_layout  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mb_status  # noqa: E402 - as above
+import mb_triage_devices  # noqa: E402 - as above
 
 #: crashwarden's folder, which holds this tool's folder and its siblings'.
 _SUITE = Path(__file__).resolve().parents[2]
-for _sibling in ("crashsieve", "devicepull"):
+for _sibling in ("crashsieve", "crashkeep"):
     sys.path.insert(0, str(_SUITE / _sibling / "src"))
 
 import cs_libs  # noqa: E402 - findable once crashsieve's src/ is on sys.path
@@ -34,10 +35,10 @@ import cs_libs  # noqa: E402 - findable once crashsieve's src/ is on sys.path
 # search puts on the path, as crashsieve.py does at its start.
 cs_libs.install(_SUITE / "crashsieve" / "src" / "cs_libs.py")
 
+import ck_agent  # noqa: E402 - findable once crashkeep's src/ is on sys.path
 import cs_config  # noqa: E402 - findable once crashsieve's src/ is on sys.path
 import cs_page_write  # noqa: E402 - findable once crashsieve's src/ is on sys.path
 import cs_waiting  # noqa: E402 - findable once crashsieve's src/ is on sys.path
-import dp_config  # noqa: E402 - findable once devicepull's src/ is on sys.path
 
 #: The app's MenubarCore sources.
 _CORE = _SUITE / "menubar" / "app" / "Sources" / "MenubarCore"
@@ -72,26 +73,22 @@ class CrashsieveNamesTest(unittest.TestCase):
             with self.subTest(env=env):
                 state_home = Path(env.get("XDG_STATE_HOME") or _HOME / ".local/state")
                 self.assertEqual(
-                    state_home / mb_agent._STATE_FOLDER,
+                    state_home / mb_layout.STATE_FOLDER,
                     cs_config.default_state_dir(env, _HOME),
                 )
 
     def test_the_file_names_are_crashsieves(self) -> None:
-        self.assertEqual(mb_agent._WAITING_NAME, cs_waiting.WAITING_NAME)
-        self.assertEqual(mb_agent._PAGE_NAME, cs_page_write.PAGE_NAME)
+        self.assertEqual(mb_layout.WAITING_NAME, cs_waiting.WAITING_NAME)
+        self.assertEqual(mb_layout.PAGE_NAME, cs_page_write.PAGE_NAME)
 
 
-class DevicepullNamesTest(unittest.TestCase):
-    """The config install looks for is the one devicepull reads."""
+class CrashkeepNamesTest(unittest.TestCase):
+    """The plist that says crashkeep is installed is the one crashkeep installs."""
 
-    def test_the_config_is_devicepulls(self) -> None:
-        for env in ({}, {"XDG_CONFIG_HOME": "/opt/sample/config"}):
-            with self.subTest(env=env):
-                config_home = Path(env.get("XDG_CONFIG_HOME") or _HOME / ".config")
-                self.assertEqual(
-                    config_home / mb_agent._DEVICEPULL_CONFIG,
-                    dp_config.default_config_path(env, _HOME),
-                )
+    def test_the_plist_is_crashkeeps(self) -> None:
+        self.assertEqual(
+            _HOME / mb_triage_devices.CRASHKEEP_PLIST, ck_agent.plist_path(_HOME)
+        )
 
 
 class AppConstantsTest(unittest.TestCase):

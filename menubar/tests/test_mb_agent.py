@@ -56,11 +56,22 @@ class InstallRefusalTest(AgentCase):
         self.kit.tools.repos.clear()
         self.assertEqual(self.install(), 0)
 
-    def test_no_signing_setting_is_refused_before_building(self) -> None:
+    @unittest.skipIf(
+        sys.platform == "win32", "menubar install needs POSIX make_private"
+    )
+    def test_no_signing_setting_falls_back_to_adhoc_with_warning(self) -> None:
         self.kit.paths.signing_config.unlink()
-        with self.assertRaises(mk_bundle.Refused) as caught:
+        self.assertEqual(self.install(), 0)
+        (sign_call,) = [call for call in self.kit.tools.calls if "--sign" in call]
+        self.assertEqual(sign_call[sign_call.index("--sign") + 1], "-")
+        self.assertIn("ad-hoc", self.kit.err.getvalue())
+
+    def test_a_malformed_signing_setting_is_refused_before_building(self) -> None:
+        self.kit.paths.signing_config.write_text(
+            "not toml = [\n", encoding="utf-8", newline="\n"
+        )
+        with self.assertRaises(mk_bundle.Refused):
             self.install()
-        self.assertIn('identity = "<codesign identity>"', str(caught.exception))
         self.assertNotIn("build", self.kit.log)
 
     def test_a_relative_or_absent_interpreter_is_refused(self) -> None:

@@ -40,18 +40,24 @@ public final class MenubarController {
   public private(set) var waiting: WaitingRead
   /// launchd's per-user overrides, last read: label to disabled.
   private var disabled: [String: Bool] = [:]
+  /// What was acknowledged, and where it is kept between launches.
+  private var acknowledgments: Acknowledgments
+  private let store: any AcknowledgmentStore
   /// The bar state as last reported, so only a change is.
   private var lastBar: BarState
 
   /// A controller over `settings`, running status commands and launchd override reads through
   /// `runner` on `clock` for `uid`, reading `waiting.json` through `files`, judging its age
-  /// at `wallClock`'s time, and wording the status times on `calendar`. A configured
+  /// at `wallClock`'s time, and wording the status times on `calendar`. What `store` kept
+  /// acknowledged stays quiet. A configured
   /// controller reads the file at once, so the first bar state is a real one.
   public init(
     settings: SettingsLoad, runner: any CommandRunner, clock: any MenubarClock,
     files: any FileReader, uid: UInt32, wallClock: @escaping @MainActor () -> Date,
-    calendar: Calendar
+    calendar: Calendar, store: any AcknowledgmentStore
   ) {
+    self.store = store
+    acknowledgments = store.load()
     self.runner = runner
     self.files = files
     self.uid = uid
@@ -62,13 +68,17 @@ public final class MenubarController {
       state = .unconfigured(problem)
       waiting = .unjudged(MenuText.cannotJudge)
     case .loaded(let loaded):
-      let health = HealthMonitor(settings: loaded, runner: runner, clock: clock)
+      let health = HealthMonitor(
+        settings: loaded, runner: runner, clock: clock, wallClock: wallClock,
+        calendar: calendar)
       state = .running(Running(settings: loaded, health: health))
       waiting = WaitingFile.read(
         files.read(loaded.waitingFile, limit: WaitingFile.maxBytes), now: wallClock())
     }
-    lastBar = BarState.make(waiting: waiting, lights: [])
-    running?.health.onChange = { [weak self] in self?.changed() }
+    lastBar = BarState(count: nil, dot: nil)
+    reconcileFindings()
+    lastBar = barState
+    running?.health.onChange = { [weak self] in self?.healthChanged() }
     running?.health.onLightChange = { [weak self] in self?.onLightChange?($0) }
   }
 
@@ -78,14 +88,28 @@ public final class MenubarController {
     return running
   }
 
-  /// Whether a check pulls the devices first: devicepull answered, switched on.
-  public var pullsDevices: Bool { running?.health.board.pullsDevices == true }
+  /// The agents a check starts, in order; none when unconfigured.
+  public var checkSteps: [CheckStep] { running?.health.board.checkSteps ?? [] }
 
-  /// What the menu-bar item shows now.
+  /// What the menu-bar item shows now: nothing acknowledged is counted or lights the dot.
   public var barState: BarState {
     let board = running?.health.board
+    let health = ProblemSplit(board?.problems ?? [], acknowledgments: acknowledgments)
+    let findings = Findings(waiting, acknowledgments: acknowledgments)
     return BarState.make(
-      waiting: waiting, lights: board?.lights ?? [], alertsOff: board?.alertsOff ?? false)
+      waiting: waiting, acknowledged: findings.split.acknowledged.count,
+      lights: health.activeProblems.map(\.light), alertsOff: board?.alertsOff ?? false)
+  }
+
+  /// Everything wrong with `tool` now.
+  func problems(of tool: Tool) -> [Problem] {
+    running?.health.board.row(for: tool).problems ?? []
+  }
+
+  /// Make `change` to what is acknowledged, keep it, and redraw.
+  func change(_ change: (inout Acknowledgments) -> Void) {
+    store.update(&acknowledgments, change)
+    changed()
   }
 
   /// Whether Start at login shows on: the app's own agent's override in launchd.
@@ -147,7 +171,7 @@ public final class MenubarController {
     case .running(let running):
       return MenuModel.build(
         version: version, waiting: waiting, board: running.health.board,
-        settings: running.settings, loginOn: loginOn,
+        settings: running.settings, loginOn: loginOn, acknowledgments: acknowledgments,
         at: WallTime(now: wallClock(), calendar: calendar)
       ).pageWritten(files.exists(running.settings.pageFile)).checking(checkRunning)
     }
@@ -158,6 +182,23 @@ public final class MenubarController {
     guard let running else { return }
     waiting = WaitingFile.read(
       files.read(running.settings.waitingFile, limit: WaitingFile.maxBytes), now: wallClock())
+    reconcileFindings()
+    changed()
+  }
+
+  /// Drop what the waiting file shows no longer waits.
+  private func reconcileFindings() {
+    store.update(&acknowledgments) { Findings.reconcile(&$0, with: waiting) }
+  }
+
+  /// A tool answered, or was slow to: drop what its answer shows is mended, and redraw.
+  private func healthChanged() {
+    if let board = running?.health.board {
+      let recovered = board.recovered(among: Set(acknowledgments.stored.keys))
+      store.update(&acknowledgments) {
+        $0.reconcile(shown: [], healthy: recovered, readable: true, absent: .unknown)
+      }
+    }
     changed()
   }
 

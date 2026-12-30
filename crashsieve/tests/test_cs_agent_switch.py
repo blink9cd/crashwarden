@@ -27,7 +27,7 @@ import cs_alert_record  # noqa: E402 - as above
 import cs_config  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
 from _cs_alert_fixtures import write_store  # noqa: E402 - as above
-from _cs_cli_harness import NOW, CliCase, crashsieve  # noqa: E402 - as above
+from _cs_cli_harness import NOW, CliCase, crashsieve, answers  # noqa: E402 - as above
 from _cs_launchctl_fixture import ScriptedLaunchctl  # noqa: E402 - as above
 from cs_alert_record import AlertRecord  # noqa: E402 - as above
 
@@ -278,26 +278,27 @@ class OffStatusTest(ScriptedCase):
             [UNREAD_SWITCH],
         )
 
-    def test_an_unread_switch_is_kept_ahead_of_an_absent_agent(self) -> None:
+    def test_an_unread_switch_is_kept_beside_an_absent_agent(self) -> None:
         self.write_plist()
         self.use(ScriptedLaunchctl(loaded=False, fail=("print-disabled",)))
         self.assertEqual(self.main("--mode", "status"), 2)
         self.assertEqual(
             self.out.getvalue().splitlines(),
             [
-                f"crashsieve: {UNREAD_SWITCH}",
                 "crashsieve: the alert agent is not installed",
+                "crashsieve: Could not read:",
+                f"crashsieve: {UNREAD_SWITCH}",
             ],
         )
 
-    def test_an_unread_switch_is_kept_ahead_of_a_missing_record(self) -> None:
+    def test_an_unread_switch_is_kept_beside_a_missing_record(self) -> None:
         self.write_plist()
         self.use(ScriptedLaunchctl(fail=("print-disabled",)))
         self.assertEqual(self.main("--mode", "status", "--format", "json"), 2)
         parsed = json.loads(self.out.getvalue())
         self.assertEqual(
             [reason["text"] for reason in parsed["reasons"]],
-            [UNREAD_SWITCH, "no recorded alert run yet"],
+            ["no recorded alert run yet", UNREAD_SWITCH],
         )
 
     def test_a_broken_config_is_a_cannot_judge_json_report(self) -> None:
@@ -322,8 +323,10 @@ class OffStatusTest(ScriptedCase):
         (self.state / cs_alert_record.RECORD_NAME).mkdir(parents=True)
         self.assertEqual(self.main("--mode", "status"), 1)
         lines = self.out.getvalue().splitlines()
-        self.assertEqual(lines[0], f"crashsieve: {UNREAD_SWITCH}")
-        self.assertIn("the alert record cannot be read", lines[1])
+        self.assertIn("the alert record cannot be read", lines[0])
+        self.assertEqual(
+            lines[1:], ["crashsieve: Could not read:", f"crashsieve: {UNREAD_SWITCH}"]
+        )
 
 
 class DriftStatusTest(CliCase):
@@ -340,7 +343,7 @@ class DriftStatusTest(CliCase):
         cs_alert_record.write_alert_record(
             self.state, AlertRecord(finished=NOW.isoformat(timespec="seconds"))
         )
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             return self.main("--mode", "status")
 
     def test_a_changed_daily_time_needs_attention(self) -> None:
@@ -372,7 +375,7 @@ class DriftStatusTest(CliCase):
         )
         denied = PermissionError("permission denied")
         with (
-            mock.patch.object(launchd_agent, "agent_state", return_value=LOADED),
+            answers(LOADED),
             mock.patch.object(launchd_agent, "installed_plist", side_effect=denied),
         ):
             code = self.main("--mode", "status", "--format", "json")
@@ -380,7 +383,10 @@ class DriftStatusTest(CliCase):
         parsed = json.loads(self.out.getvalue())
         self.assertEqual(
             [reason["text"] for reason in parsed["reasons"]],
-            ["the installed plist cannot be read: permission denied; reinstall it"],
+            [
+                "the installed plist cannot be read: permission denied; "
+                "open Setup in Crashwarden to reinstall it"
+            ],
         )
 
 

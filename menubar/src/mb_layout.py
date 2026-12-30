@@ -16,13 +16,13 @@ layout. Those last two refusals keep every derived path under the home a caller 
 
 `settings_document` is what `--mode install` writes to `settings.json`, the keys the app's
 `MenubarSettings` decodes: the interpreter, each agent's script (devicepull's only when
-install found it set up, the key left out otherwise), crashsieve's waiting list and
+its script is there, whether or not a device is set up), crashsieve's waiting list and
 sweep page, and this tool's own entry script under `menubar`, which the app runs to
 switch its own login agent on and off. `parse_settings` reads such a file back for
 `status`, with the app's own checks: format 1, and every path absolute. Two keys are
-optional there, as in the app's decoder: `devicepull`, which install leaves out on a Mac
-without it, and `menubar`, so a settings file without it (one written by hand) still
-reads, and the app then shows no switch row for itself.
+optional there, as in the app's decoder: `devicepull`, which install leaves out when
+its script is missing, and `menubar`, so a settings file without it (one written by hand)
+still reads, and the app then shows no switch row for itself.
 
 Both readers also refuse what JSON readers disagree on, so the two can never name
 different files: a key given twice in any object (the app's decoder keeps the first, this
@@ -53,7 +53,11 @@ import mk_layout
 LAYOUT_FILE: Final = Path(__file__).resolve().parents[1] / "layout.json"
 #: The tray's own name keys, beyond the kit's: its two sibling agents' labels. The
 #: command line never reads them; they are here so the app's constants have one source.
-NAME_KEYS: Final = frozenset({"alert_label", "devicepull_label"})
+NAME_KEYS: Final = frozenset({"alert_label", "crashkeep_label", "devicepull_label"})
+#: crashsieve's state folder under the state home, and the two files in it.
+STATE_FOLDER: Final = "crashwarden"
+WAITING_NAME: Final = "waiting.json"
+PAGE_NAME: Final = "sweep.html"
 #: The one settings format the app reads (`MenubarSettings.supportedFormat`).
 SETTINGS_FORMAT: Final = 1
 #: The character no path or requirement may hold: C strings end at it.
@@ -86,6 +90,7 @@ class NamedFiles:
     page_file: Path
     menubar: Path | None
     requirement: str | None = None
+    state_dir: Path | None = None
 
 
 def load_layout(path: Path = LAYOUT_FILE) -> mk_layout.Layout:

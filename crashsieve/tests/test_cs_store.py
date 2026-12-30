@@ -150,7 +150,7 @@ class HomePathTest(unittest.TestCase):
             "/" + "USERS/someone",
             "/" + "home/someone/x",
             "C:" + "\\Users\\someone\\x",
-            "c:" + "/users/someone",
+            "c:/" + "users/someone",
             "\\" + "Users\\someone",
             "/" + "root/x",
             "/" + "var/root/x",

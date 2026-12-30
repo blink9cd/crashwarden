@@ -61,13 +61,15 @@ from cs_alert_record import (
 from cs_host import Host, UsageError
 from cs_page_build import build_page, page_problem
 from cs_page_write import check_default, check_target, default_page, write_page
+from cs_tray import check_tray_target, tray_path, write_tray
 from cs_waiting import check_waiting_target, waiting_path, write_waiting
 
 PAGE: Final = "page"
 MODES: Final = (PAGE,)
 EXIT_OK: Final = 0
 #: How long `page` waits for an alert run to let go of the lock. An alert run's longest
-#: part is the page's two sibling statuses, up to 10 s each, so a minute outlasts one.
+#: part is the page's health: two sibling statuses, then two launchctl calls, or on Windows one
+#: of each, up to 10 s each, so a minute outlasts one.
 LOCK_WAIT_S: Final = 60.0
 #: How often a waiting `page` tries the lock again.
 _LOCK_POLL_S: Final = 0.25
@@ -99,6 +101,7 @@ def _target(args: argparse.Namespace, state: Path) -> Path:
     page = default_page(state)
     check_default(page)
     check_waiting_target(waiting_path(page))
+    check_tray_target(tray_path(page))
     state.mkdir(parents=True, exist_ok=True, mode=STATE_DIR_MODE)
     return page
 
@@ -191,6 +194,10 @@ def _build_and_write(
     waiting = waiting_path(target)
     write_waiting(waiting, built.waiting, recheck=recheck)
     say(f"waiting list written: {waiting}", host.out)
+    if not recheck:
+        tray_file = tray_path(target)
+        write_tray(tray_file, built.tray, recheck=True)
+        say(f"tray file written: {tray_file}", host.out)
 
 
 def refresh_after_record(

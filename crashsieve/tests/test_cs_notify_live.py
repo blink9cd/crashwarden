@@ -1,7 +1,8 @@
-"""Live smoke test: one real notification through osascript.
+"""Live smoke test: one real notification handed off to Crashwarden.app.
 
 Opt-in only (CRASHSIEVE_LIVE_NOTIFY=1 on macOS), so an ordinary test run never shows a notification.
-Run it by hand once after changing cs_notify, and look for the banner.
+Run it by hand once after changing cs_notify with Crashwarden.app installed and notifications
+allowed, and look for the banner.
 """
 
 from __future__ import annotations
@@ -28,10 +29,15 @@ _LIVE = os.environ.get("CRASHSIEVE_LIVE_NOTIFY") == "1"
 class LiveNotifyTest(unittest.TestCase):  # pragma: no cover - an explicit opt-in only
     """Post one notification through the real seam."""
 
-    def test_osascript_accepts_the_notification(self) -> None:
+    def test_app_handoff_accepts_the_notification(self) -> None:
+        state_home = os.environ.get("XDG_STATE_HOME")
+        base = Path(state_home) if state_home else Path.home() / ".local" / "state"
         self.assertTrue(
             cs_notify.notify(
-                cs_notify.TITLE, "crashsieve live test", run=cs_notify.real_run
+                cs_notify.TITLE,
+                "crashsieve live test",
+                run=cs_notify.real_run,
+                state=base / "crashwarden",
             )
         )
 

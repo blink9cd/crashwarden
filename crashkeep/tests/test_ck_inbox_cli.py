@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import plistlib
-import stat
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,8 +16,8 @@ from unittest import mock
 import ck_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import ck_installed
 import launchd_agent
-from _ck_cli_case import LOADED, CliCase
-from _ck_fixtures import write_file
+from _ck_cli_case import LOADED, CliCase, answers
+from _ck_fixtures import assert_mode, toml_path, write_file
 
 REPORT = (
     b"==1==ERROR: AddressSanitizer: stack-overflow on address 0x0\n"
@@ -42,7 +41,7 @@ class InboxCliTest(CliCase):
 
     def write_inbox_config(self) -> None:
         """A config naming this case's archive, source and inbox."""
-        self.write_config(f'inbox = "{self.inbox}"\n')
+        self.write_config(f"inbox = {toml_path(self.inbox)}\n")
 
     def install(self) -> dict[str, object]:
         """Install with launchd replaced, the plist written; return the plist."""
@@ -62,7 +61,7 @@ class InboxCliTest(CliCase):
     def status(self) -> int:
         """Run status afresh with launchd answering that the agent is loaded."""
         self.out.seek(0), self.out.truncate()
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             return self.main("--mode", "status")
 
     # --- run ---------------------------------------------------------------------------
@@ -96,8 +95,10 @@ class InboxCliTest(CliCase):
     def test_install_creates_the_inbox_privately_watches_and_records_it(self) -> None:
         self.write_inbox_config()
         plist = self.install()
-        self.assertEqual(stat.S_IMODE(self.inbox.stat().st_mode), 0o700)
-        self.assertEqual(plist["WatchPaths"], [str(self.src), str(self.inbox)])
+        assert_mode(self, self.inbox, 0o700)
+        self.assertEqual(
+            plist["WatchPaths"], [str(self.src), str(self.inbox), self.devices]
+        )
         record = ck_installed.read_install_record(self.state)
         assert record is not None
         self.assertEqual(record.inbox, str(self.inbox))
@@ -107,16 +108,16 @@ class InboxCliTest(CliCase):
         os.chmod(self.inbox, 0o750)
         self.write_inbox_config()
         self.install()
-        self.assertEqual(stat.S_IMODE(self.inbox.stat().st_mode), 0o750)
+        assert_mode(self, self.inbox, 0o750)
 
     def test_an_inbox_alone_is_something_to_watch(self) -> None:
         self.src.rmdir()
         self.write_inbox_config()
-        self.assertEqual(self.install()["WatchPaths"], [str(self.inbox)])
+        self.assertEqual(self.install()["WatchPaths"], [str(self.inbox), self.devices])
 
     def test_install_without_an_inbox_records_null_and_makes_none(self) -> None:
         self.write_config()
-        self.assertEqual(self.install()["WatchPaths"], [str(self.src)])
+        self.assertEqual(self.install()["WatchPaths"], [str(self.src), self.devices])
         record = ck_installed.read_install_record(self.state)
         assert record is not None
         self.assertIsNone(record.inbox)

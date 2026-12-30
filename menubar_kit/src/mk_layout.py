@@ -26,6 +26,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
+import atomic_write
+
+#: Maximum size accepted for a layout JSON file (64 KiB).
+MAX_LAYOUT_BYTES: Final = 64 * 1024
+
 #: The keys every tray's layout file holds.
 BASE_KEYS: Final = frozenset(
     {
@@ -41,9 +46,12 @@ BASE_KEYS: Final = frozenset(
         "launch_agents_dir",
     }
 )
+#: The optional base keys a layout file may carry beyond `BASE_KEYS`.
+OPTIONAL_KEYS: Final = frozenset({"app_dir"})
 #: The base keys whose values are paths under the home a caller names.
-_BASE_PATH_KEYS: Final = frozenset(
-    {"data_dir", "settings_file", "signing_config", "launch_agents_dir"}
+_BASE_PATH_KEYS: Final = (
+    frozenset({"data_dir", "settings_file", "signing_config", "launch_agents_dir"})
+    | OPTIONAL_KEYS
 )
 #: The base keys whose values each name one file or folder, or one launchd label.
 _BASE_NAME_KEYS: Final = frozenset({"app_name", "launchd_label", "executable"})
@@ -61,7 +69,11 @@ class Paths:
 
     data_dir: Path
     settings_file: Path
+    #: The folder the app bundle installs into (the data folder when `app_dir` is unset).
+    app_dir: Path
     app_bundle: Path
+    #: The earlier bundle path in the data folder, retired on install when it differs.
+    legacy_bundle: Path
     logs_dir: Path
     out_log: Path
     err_log: Path
@@ -86,16 +98,23 @@ class Layout:
     launch_agents_dir: str
     #: The keys the app declared beyond the base, by name; read-only.
     extras: Mapping[str, str]
+    #: The home-relative folder the app bundle installs into; None keeps it in the
+    #: data folder. An Applications folder is where macOS keeps an app record, and so
+    #: a Login Items row, for it.
+    app_dir: str | None = None
 
     def paths(self, home: Path) -> Paths:
         """Every path the tool uses, derived under *home*."""
         data = home / self.data_dir
+        apps = home / self.app_dir if self.app_dir is not None else data
         logs = data / "logs"
         agent_dir = home / self.launch_agents_dir
         return Paths(
             data_dir=data,
             settings_file=home / self.settings_file,
-            app_bundle=data / self.app_name,
+            app_dir=apps,
+            app_bundle=apps / self.app_name,
+            legacy_bundle=data / self.app_name,
             logs_dir=logs,
             out_log=logs / "out.log",
             err_log=logs / "err.log",
@@ -108,22 +127,27 @@ class Layout:
 def _read_object(path: Path) -> dict[str, object]:
     """The JSON object in *path*, or a LayoutError saying why there is none."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        raw = atomic_write.read_bytes_nofollow(path, max_bytes=MAX_LAYOUT_BYTES).data
+        document = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise LayoutError(f"cannot read the layout file: {error}") from error
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, RecursionError) as error:
         raise LayoutError(f"the layout file is not JSON: {error}") from error
     if not isinstance(document, dict):
         raise LayoutError("the layout file must hold one JSON object")
     return document
 
 
-def _check_keys(document: dict[str, object], expected: frozenset[str]) -> None:
+def _check_keys(
+    document: dict[str, object],
+    expected: frozenset[str],
+    optional: frozenset[str] = OPTIONAL_KEYS,
+) -> None:
     """Refuse a missing or an unknown key, naming every one."""
     missing = sorted(expected - document.keys())
     if missing:
         raise LayoutError(f"the layout file is missing key(s): {', '.join(missing)}")
-    unknown = sorted(document.keys() - expected)
+    unknown = sorted(document.keys() - (expected | optional))
     if unknown:
         raise LayoutError(f"the layout file has unknown key(s): {', '.join(unknown)}")
 
@@ -151,7 +175,11 @@ def _check_value(
         raise LayoutError(f"layout key {key} must be relative to the home folder")
     if is_path and ".." in Path(value).parts:
         raise LayoutError(f"layout key {key} must not hold a .. part")
-    if key in _BASE_NAME_KEYS | name_keys and ("/" in value or value in _DOT_PARTS):
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise LayoutError(f"layout key {key} must not contain control characters")
+    if key in _BASE_NAME_KEYS | name_keys and (
+        "/" in value or "\\" in value or value in _DOT_PARTS
+    ):
         raise LayoutError(f"layout key {key} must be one path part, not . or ..")
     return value
 
@@ -174,5 +202,8 @@ def load_layout(
         key: _check_value(key, document[key], name_keys, path_keys)
         for key in sorted(document)
     }
-    extras = {key: values.pop(key) for key in sorted(values.keys() - BASE_KEYS)}
+    extras = {
+        key: values.pop(key)
+        for key in sorted(values.keys() - BASE_KEYS - OPTIONAL_KEYS)
+    }
     return Layout(**values, extras=MappingProxyType(extras))

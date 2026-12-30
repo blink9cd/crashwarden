@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import cs_libs
 
@@ -50,7 +51,7 @@ TIME = "2021-03-04 05:06:07.0000 +0000"
 
 def row(**over: str) -> cs_row.Row:
     """A minimal row; only the matched fields vary."""
-    fields: dict[str, str] = {
+    fields: dict[str, Any] = {
         "file": "f.ips",
         "time": TIME,
         "process": "p",

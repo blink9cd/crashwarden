@@ -30,7 +30,7 @@ REPORT_SUFFIX: Final = ".sanitizer"
 #: A sidecar is its report's file name with this added.
 SIDECAR_SUFFIX: Final = ".json"
 #: The suffixes another reader owns; a file with one is never sniffed.
-OTHER_SUFFIXES: Final = (".ips", ".hang", ".dmp")
+OTHER_SUFFIXES: Final = (".ips", ".hang", ".dmp", ".panic")
 #: How much of a file of no known suffix is read for a start line.
 SNIFF_BYTES: Final = 64 * 1024
 
@@ -84,7 +84,9 @@ def _row(path: Path, parsed: Parsed, sidecar: Sidecar, modified: float) -> Row:
         producer=sidecar.producer,
         target=sidecar.target,
         link=sidecar.link,
-        reason="",
+        reason=parsed.headline,
+        coalition="",
+        display_frames=parsed.display_frames,
     )
 
 

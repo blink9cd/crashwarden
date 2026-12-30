@@ -6,8 +6,8 @@ status can tell it from a run that never recorded. A count added after the first
 (`pruned`, `waiting`) is optional on read, so a record an earlier version wrote still loads,
 as 0; so are the folder names added later (`discovered`, `unlisted`), which load as empty.
 `waiting`, `unreadable_more`, `discovered_more` and `unlisted_more` are left out of a
-record when 0, so a run with no inbox writes no `waiting` key, as a record from before the
-inbox had none; `pruned`, `discovered`
+record when 0, so a run with nothing waiting writes no `waiting` key, as a record from
+before the inbox had none; `pruned`, `discovered`
 and `unlisted` are always written, so such a record is not byte for byte one an earlier
 version wrote.
 
@@ -24,7 +24,8 @@ past it, never written (`RecordTooLarge`), is a backstop only: the reader would 
 as malformed, so the write fails loudly and the previous record stays.
 
 `discovered` names each crash folder the run's discovery found and `unlisted` each folder
-it could not list, both relative to Application Support, as POSIX paths, at most
+it could not list, both relative to Application Support (on Windows, to the folder
+holding `Local` and `Roaming`), as POSIX paths, at most
 `MAX_DISCOVERY_KEPT` of each, with `discovered_more` and `unlisted_more` counting the names
 not kept (past the cap, or too long to carry). A name is a path only: nothing read from inside a folder is
 ever recorded. Install watches the `discovered` ones, so a name of any other shape (an
@@ -50,12 +51,13 @@ from typing import TypeGuard
 
 import ck_libs
 
-ck_libs.install(Path(__file__).resolve(), ("atomic_write", "stdio_utf8"))
+ck_libs.install(Path(__file__).resolve())
 
 import atomic_write  # noqa: E402 - found only once ck_libs.install above has run
+import cw_windows  # noqa: E402 - as above
 import stdio_utf8  # noqa: E402 - as above
 from ck_config import has_control_character  # noqa: E402 - as above
-from ck_discover import REPORT_FOLDERS  # noqa: E402 - as above
+from ck_discover import REPORT_FOLDERS, WINDOWS_REPORT_FOLDER  # noqa: E402 - as above
 
 
 def shown(line: str) -> str:
@@ -86,12 +88,23 @@ _OPTIONAL_COUNTS = (
     "unreadable_more",
     "discovered_more",
     "unlisted_more",
+    "waiting_dumps",
+    "no_excerpt",
 )
-#: Written only when not 0, so a run with no inbox, with every source read, and with
-#: every folder named, writes none of these keys.
-_OMITTED_AT_ZERO = ("waiting", "unreadable_more", "discovered_more", "unlisted_more")
+#: Written only when not 0, so a run with nothing waiting, with every source read, with
+#: every folder named, and with no dump too big to keep, writes none of these keys.
+_OMITTED_AT_ZERO = (
+    "waiting",
+    "unreadable_more",
+    "discovered_more",
+    "unlisted_more",
+    "waiting_dumps",
+    "no_excerpt",
+)
 #: Optional archive-level pruning counts; omitted when None.
 _ARCHIVE_COUNTS = ("archive_total", "archive_retired", "archive_deleted")
+#: Keys left out when None: those, and the awake time, which only Windows has.
+_OMITTED_AT_NONE = (*_ARCHIVE_COUNTS, "awake_s")
 #: How many folder names a record keeps in each of `discovered` and `unlisted`; far above
 #: any Mac's count, so a longer list is not one a run wrote.
 MAX_DISCOVERY_KEPT = 200
@@ -148,7 +161,8 @@ class RunRecord:
     discovered: tuple[str, ...] = ()
     #: The folders discovery could not list, by path only, relative to Application Support.
     unlisted: tuple[str, ...] = ()
-    #: Inbox reports with a start line and no SUMMARY line yet: not failures.
+    #: Files left for a later run, not failures: inbox reports with a start line and no
+    #: SUMMARY line yet, and on Windows dumps not settled, or not copied for want of room.
     waiting: int = 0
     #: Unreadable sources past the `MAX_UNREADABLE_KEPT` lines kept in `unreadable`.
     unreadable_more: int = 0
@@ -162,6 +176,12 @@ class RunRecord:
     archive_retired: int | None = None
     #: Archived source reports missing from all watched sources; None if run was incomplete.
     archive_deleted: int | None = None
+    #: How many of `waiting` are dumps; the rest are inbox reports.
+    waiting_dumps: int = 0
+    #: The seconds this boot had been awake when the run finished; None where not known.
+    awake_s: int | None = None
+    #: How many of `skipped` are dumps over their size limit that gave no excerpt.
+    no_excerpt: int = 0
 
 
 @dataclass(frozen=True)
@@ -182,12 +202,12 @@ class RecordTooLarge(OSError):
 
 
 def record_bytes(record: RunRecord) -> bytes:
-    """Serialize `record` as JSON, omitting `_OMITTED_AT_ZERO` at 0 and `None` archive counts."""
+    """Serialize `record` as JSON, without `_OMITTED_AT_ZERO` at 0 or `_OMITTED_AT_NONE` at None."""
     data = asdict(record)
     for key in _OMITTED_AT_ZERO:
         if not data[key]:
             del data[key]
-    for key in _ARCHIVE_COUNTS:
+    for key in _OMITTED_AT_NONE:
         if data[key] is None:
             del data[key]
     return json.dumps(data, indent=2).encode()
@@ -249,7 +269,7 @@ def is_names(value: object, *, report_folders: bool) -> bool:
         return all(
             _is_relative_name(item)
             and not has_control_character(item)
-            and item.rsplit("/", 1)[-1] in REPORT_FOLDERS
+            and item.rsplit("/", 1)[-1] in (*REPORT_FOLDERS, WINDOWS_REPORT_FOLDER)
             for item in value
         )
     return all(item == APP_SUPPORT_NAME or _is_relative_name(item) for item in value)
@@ -271,6 +291,10 @@ def parse_run_record(data: bytes) -> RunRecord | None:
     if not all(_is_count(obj.get(key)) for key in _COUNTS):
         return None
     if not all(_is_count(obj.get(key, 0)) for key in _OPTIONAL_COUNTS):
+        return None
+    if obj.get("waiting_dumps", 0) > obj.get("waiting", 0):
+        return None
+    if obj.get("no_excerpt", 0) > obj["skipped"]:
         return None
     if not all(_is_lines(obj.get(key)) for key in _LISTS):
         return None
@@ -300,6 +324,10 @@ def parse_run_record(data: bytes) -> RunRecord | None:
         archive_total=archive_total,
         archive_retired=archive_retired,
         archive_deleted=archive_deleted,
+        waiting_dumps=obj.get("waiting_dumps", 0),
+        # One no boot could have reads as unknown, and costs the record nothing else.
+        awake_s=cw_windows.usable_awake_s(obj.get("awake_s")),
+        no_excerpt=obj.get("no_excerpt", 0),
     )
 
 
@@ -327,7 +355,9 @@ def read_last_run(state: Path) -> RecordRead:
     :raises OSError: the file is there but cannot be read.
     """
     try:
-        data = (state / LAST_RUN_NAME).read_bytes()
+        data = atomic_write.read_bytes_nofollow(
+            state / LAST_RUN_NAME, max_bytes=MAX_RECORD_BYTES
+        ).data
     except FileNotFoundError:
         return RecordRead(None)
     record = parse_run_record(data)

@@ -33,9 +33,9 @@ def _no_run(argv: Sequence[str], timeout: float) -> None:
     raise AssertionError(f"a sibling status ran: {argv!r} {timeout}")
 
 
-def _absent(ctl: object, label: str) -> launchd_agent.AgentState:
+def _absent(ctl: object, label: str) -> launchd_agent.ServicePrint:
     """launchd's answer for every agent: not loaded."""
-    return launchd_agent.AgentState.ABSENT
+    return launchd_agent.ServicePrint(launchd_agent.AgentState.ABSENT, "", "")
 
 
 class PageStubbedCase(CliCase):
@@ -54,7 +54,7 @@ class PageStubbedCase(CliCase):
         )
         for target, name, value in (
             (cs_page_build, "real_run", _no_run),
-            (launchd_agent, "agent_state", _absent),
+            (launchd_agent, "print_service", _absent),
         ):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
@@ -141,10 +141,10 @@ class AlertModeTest(PageStubbedCase):
     def test_a_page_that_cannot_be_written_exits_1_after_notifying(self) -> None:
         write_store(self.store)
 
-        def refuse(ctl: object, label: str) -> launchd_agent.AgentState:
+        def refuse(ctl: object, label: str) -> launchd_agent.ServicePrint:
             raise launchd_agent.LaunchdError("an invented launchd refusal")
 
-        with mock.patch.object(launchd_agent, "agent_state", refuse):
+        with mock.patch.object(launchd_agent, "print_service", refuse):
             self.assertEqual(self.alert(), 1)
         self.assertEqual(len(self.notifier.shown), 1)
         # The announcement is still reported, then the page's problem.
@@ -165,6 +165,19 @@ class AlertModeTest(PageStubbedCase):
         other = self.root / "elsewhere"
         self.assertEqual(self.alert("--state", str(other)), 0)
         self.assertTrue((other / cs_alert_record.RECORD_NAME).is_file())
+
+    def test_notify_state_receives_the_state_folder(self) -> None:
+        write_store(self.store)
+        seen: list[tuple[str, str, Path]] = []
+
+        def record_state(title: str, message: str, state: Path) -> bool:
+            seen.append((title, message, state))
+            return True
+
+        self.host = replace(self.host, notify_state=record_state)
+        self.assertEqual(self.alert(), 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][2], self.state.absolute())
 
 
 class SessionCheckTest(PageStubbedCase):
@@ -224,11 +237,12 @@ class SessionCheckTest(PageStubbedCase):
         self.assertEqual(
             self.out.getvalue(),
             f"crashsieve: 1 unrecorded signature: samplecrash ({self.second}); "
+            "1 lead awaiting a decision: lead; "
             f"1 open lead grown: samplecrash ({self.first}) 3 reports, "
             "2 at its last update\n",
         )
 
-    def test_without_a_record_no_lead_is_listed(self) -> None:
+    def test_without_a_record_a_lead_awaits_but_is_not_grown(self) -> None:
         write_store(self.store, entry("lead", "open-lead", [self.first]))
         write_report(self.reports, "d.ips", report_bytes(time=LATER))
         self.assertEqual(
@@ -236,7 +250,8 @@ class SessionCheckTest(PageStubbedCase):
         )
         self.assertEqual(
             self.out.getvalue(),
-            f"crashsieve: 1 unrecorded signature: samplecrash ({self.second})\n",
+            f"crashsieve: 1 unrecorded signature: samplecrash ({self.second}); "
+            "1 lead awaiting a decision: lead\n",
         )
 
     def test_with_no_store_anywhere_it_is_silent(self) -> None:

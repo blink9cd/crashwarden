@@ -55,6 +55,8 @@ class Pulled:
     over_network: bool = False
     #: What the device is, read after the copy succeeded; None when unread.
     device_type: str | None = None
+    #: The first line of each failed try, USB then network, when both ran and failed.
+    errors: tuple[str, ...] = ()
 
 
 def find_executable(
@@ -136,4 +138,8 @@ def copy_reports(
             return Pulled(folder, None, over_network=network)
         errors.append(error)
     usb, over_network = errors
-    return Pulled(None, f"over USB: {usb}; over the network: {over_network}")
+    return Pulled(
+        None,
+        f"over USB: {usb}; over the network: {over_network}",
+        errors=(usb, over_network),
+    )

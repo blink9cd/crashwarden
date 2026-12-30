@@ -17,42 +17,91 @@
       "process": "samplelead",
       "reports": 4,
       "grew_from": 2,
-      "last": "2021-03-05T04:00:00+00:00"
+      "last": "2021-03-05T04:00:00+00:00",
+      "size": "High",
+      "severity": "High",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "EXC_BAD_ACCESS / SIGSEGV"
     },
     {
       "signature": "95ccb7f782d4",
       "process": "SampleApp",
       "reports": 1,
       "grew_from": null,
-      "last": "2021-03-04T12:00:00+00:00"
+      "last": "2021-03-04T12:00:00+00:00",
+      "size": "Low",
+      "severity": "Low",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "hang"
     },
     {
       "signature": "baf6bcd82bf5",
       "process": "sample<tool>\"\\u202eexe",
       "reports": 1,
       "grew_from": null,
-      "last": "2021-03-04T11:00:00+00:00"
+      "last": "2021-03-04T11:00:00+00:00",
+      "size": "High",
+      "severity": "High",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "EXC_BAD_ACCESS / SIGSEGV"
     },
     {
       "signature": "cb0d937bf041",
       "process": "samplelongname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongprocessname-averyverylongpr\u2026",
       "reports": 1,
       "grew_from": null,
-      "last": "2021-03-04T10:00:00+00:00"
+      "last": "2021-03-04T10:00:00+00:00",
+      "size": "High",
+      "severity": "High",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "EXC_BAD_ACCESS / SIGSEGV"
     },
     {
       "signature": "5d55ac7cc13a",
       "process": "samplecrash",
       "reports": 1,
       "grew_from": null,
-      "last": "2021-03-04T05:08:00+00:00"
+      "last": "2021-03-04T05:08:00+00:00",
+      "size": "Medium",
+      "severity": "Medium",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "EXC_BREAKPOINT / SIGTRAP"
     },
     {
       "signature": "6af7910a9b63",
       "process": "samplecrash",
       "reports": 1,
       "grew_from": null,
-      "last": "2021-03-04T05:06:07+00:00"
+      "last": "2021-03-04T05:06:07+00:00",
+      "size": "Critical",
+      "severity": "Critical",
+      "party": "third-party",
+      "party_label": "3rd-party",
+      "error": "EXC_BAD_ACCESS / SIGSEGV"
     }
-  ]
+  ],
+  "signatures": {
+    "7a413937a580": 4,
+    "95ccb7f782d4": 1,
+    "baf6bcd82bf5": 1,
+    "cb0d937bf041": 1,
+    "5d55ac7cc13a": 1,
+    "6af7910a9b63": 1
+  },
+  "bursts": [
+    "3ce0a0ce8732"
+  ],
+  "newest": {
+    "7a413937a580": "2021-03-05T04:00:00+00:00",
+    "95ccb7f782d4": "2021-03-04T12:00:00+00:00",
+    "baf6bcd82bf5": "2021-03-04T11:00:00+00:00",
+    "cb0d937bf041": "2021-03-04T10:00:00+00:00",
+    "5d55ac7cc13a": "2021-03-04T05:08:00+00:00",
+    "6af7910a9b63": "2021-03-04T05:06:07+00:00"
+  }
 }

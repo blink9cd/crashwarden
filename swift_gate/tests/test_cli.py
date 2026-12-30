@@ -11,12 +11,13 @@ import json
 import os
 import subprocess
 import unittest
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _fixtures import StagedRunner, export_data, make_package, write
+from _fixtures import StagedRunner, export_data, make_package, unrouted, write
 
 import swgate_stages
 import swift_gate
@@ -43,11 +44,12 @@ class _CliCase(unittest.TestCase):
         swift: str | None = "/usr/bin/swift",
         path: Path | None = None,
         home: Path | None = None,
+        route: Callable[..., object] | None = None,
     ) -> tuple[int, str, str]:
         """Run main with the seam faked and the toolchain lookup patched.
 
-        *path* defaults to the temp tree, and *home*, when given, stands in for the
-        running user's home.
+        *path* defaults to the temp tree, *home*, when given, stands in for the running
+        user's home, and *route* for the TMPDIR routing (a no-op by default).
         """
         out, err = io.StringIO(), io.StringIO()
         target = self.root if path is None else path
@@ -55,6 +57,7 @@ class _CliCase(unittest.TestCase):
         with (
             mock.patch.object(swift_gate, "_run_swift", runner),
             mock.patch.object(swift_gate, "locate_swift", return_value=swift),
+            unrouted(route),
             redirect_stdout(out),
             redirect_stderr(err),
         ):
@@ -177,7 +180,11 @@ class ExitCodeTests(_CliCase):
         self.assertIn("build stage timed out after 1s", out)
 
     def test_path_must_be_a_directory(self) -> None:
-        with self.assertRaises(SystemExit) as ctx, redirect_stderr(io.StringIO()):
+        with (
+            self.assertRaises(SystemExit) as ctx,
+            redirect_stderr(io.StringIO()),
+            unrouted(),
+        ):
             swift_gate.main(["--path", str(self.root / "missing")])
         self.assertEqual(ctx.exception.code, 2)
 
@@ -307,6 +314,7 @@ class ToolchainTests(unittest.TestCase):
             err = io.StringIO()
             with (
                 mock.patch.object(swift_gate.sys, "platform", "linux"),
+                unrouted(),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(err),
             ):
@@ -366,6 +374,45 @@ class HelpTests(unittest.TestCase):
         ):
             with self.subTest(cause=cause):
                 self.assertIn(cause, text)
+
+
+class TmpdirRoutingTests(_CliCase):
+    """main routes its children's TMPDIR before it starts the first one.
+
+    The assistant harness's shell overrides TMPDIR, so a Swift build started before the
+    routing would write into the system temp folder (scratch_layout.md).
+    """
+
+    def _logged(self) -> tuple[list[str], list[tuple[object, ...]], int]:
+        """Run a clean gate with route and seam logging; (events, route calls, exit)."""
+        events: list[str] = []
+        calls: list[tuple[object, ...]] = []
+
+        def route(*args: object, **kwargs: object) -> None:
+            events.append("route")
+            calls.append((args, kwargs))
+
+        class LoggedRunner(StagedRunner):
+            def __call__(
+                self, argv: Sequence[str], *, cwd: Path, timeout: float
+            ) -> subprocess.CompletedProcess[str]:
+                events.append("swift")
+                return super().__call__(argv, cwd=cwd, timeout=timeout)
+
+        code, _, _ = self.main([], LoggedRunner(), route=route)
+        return events, calls, code
+
+    def test_the_route_runs_before_the_first_swift_child(self) -> None:
+        events, _, _ = self._logged()
+        self.assertIn(
+            "swift", events, "no swift child ran, so the order proves nothing"
+        )
+        self.assertEqual(events[0], "route", events)
+
+    def test_the_route_runs_once_with_its_defaults(self) -> None:
+        # No arguments: the real os.environ, home and fstab, read at run time.
+        _, calls, _ = self._logged()
+        self.assertEqual(calls, [((), {})])
 
 
 if __name__ == "__main__":

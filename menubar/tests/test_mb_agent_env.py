@@ -1,8 +1,8 @@
 """mb_agent: the environment the agent's plist hands the app.
 
-The app runs each status command with its own environment, so the plist carries each
-XDG home install read, for the tools to look in the folders the settings name, and no
-`TMPDIR`, whatever fstab the host names. Every tool and launchd are fakes from
+The app runs each status command with its own environment, so the plist carries
+`TMPDIR` where the scratch volume is mounted and each XDG home install read, for the
+tools to look in the folders the settings name. Every tool and launchd are fakes from
 `_mb_fixtures`, and the fstab is a file beside the fake home, never the real one.
 """
 
@@ -19,9 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _mb_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import mb_agent  # noqa: E402 - on sys.path once _mb_fixtures is imported
+import mk_agent  # noqa: E402 - on sys.path once _mb_fixtures is imported
 
 #: The PATH every plist carries.
-_PATH = {"PATH": "/usr/bin:/bin"}
+_PATH = {"PATH": mk_agent.PATH_VALUE}
 
 
 class EnvironmentCase(unittest.TestCase):
@@ -52,11 +53,18 @@ class EnvironmentCase(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "menubar install needs POSIX make_private")
 class ScratchRoutingTest(EnvironmentCase):
-    """No TMPDIR, whether the fstab mounts a volume in home or there is none."""
+    """The agent carries TMPDIR exactly when the injected fstab names the scratch root."""
 
-    def test_no_tmpdir_for_a_volume_mounted_in_home_or_no_fstab(self) -> None:
-        mounted = self.write_fstab(self.kit.home / "volume")
-        for fstab in (mounted, None):
+    def test_tmpdir_is_routed_when_the_fstab_names_the_scratch_root(self) -> None:
+        scratch = self.kit.home / "workspace_files" / "scratch"
+        self.assertEqual(
+            self.environment(self.write_fstab(scratch)),
+            {**_PATH, "TMPDIR": str(scratch / "tmp")},
+        )
+
+    def test_no_tmpdir_when_the_fstab_does_not_or_there_is_none(self) -> None:
+        other = self.write_fstab(self.kit.home / "workspace_files" / "worktrees")
+        for fstab in (other, None):
             with self.subTest(fstab=fstab):
                 self.assertEqual(self.environment(fstab), _PATH)
 
@@ -65,15 +73,18 @@ class ScratchRoutingTest(EnvironmentCase):
 class XdgRoutingTest(EnvironmentCase):
     """Each XDG home install read reaches the app, so its status commands agree."""
 
-    def test_both_xdg_homes_ride_beside_the_path(self) -> None:
+    def test_both_xdg_homes_ride_beside_tmpdir(self) -> None:
+        scratch = self.kit.home / "workspace_files" / "scratch"
         config = self.kit.home / "elsewhere" / "config"
         state = self.kit.home / "elsewhere" / "state"
         self.assertEqual(
             self.environment(
-                env={"XDG_CONFIG_HOME": str(config), "XDG_STATE_HOME": str(state)},
+                self.write_fstab(scratch),
+                {"XDG_CONFIG_HOME": str(config), "XDG_STATE_HOME": str(state)},
             ),
             {
                 **_PATH,
+                "TMPDIR": str(scratch / "tmp"),
                 "XDG_CONFIG_HOME": str(config),
                 "XDG_STATE_HOME": str(state),
             },

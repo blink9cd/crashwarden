@@ -38,10 +38,23 @@ LIBRARIES: Libraries = (
     _shared("os_schedule_gen"),
     # The signed launcher's loader, the suite's own sibling folder, as ips_scrub is.
     ("cw_launcher", ("cw_launcher",)),
-    # The shared status report crashkeep, crashsieve and devicepull print as JSON, found
-    # the same way.
+    # The verdict crashkeep, crashsieve and devicepull print as JSON, found the same way,
+    # and the shared report it builds on.
     ("cw_status", ("cw_status",)),
+    # What a status asks launchd about its agent, another sibling folder.
+    ("cw_agent", ("cw_agent",)),
+    # The Windows tasks' scheduler seam, awake clock, and log, another sibling folder.
+    ("cw_windows", ("cw_windows",)),
+    _shared("status_report"),
     _shared("launchd_agent"),
+    _shared("scratch_layout"),
+    _shared("desktop_notify"),
+    # The alert agent on Windows: its scheduler, and the task library that scheduler
+    # drives, which also finds pythonw.exe; tray_kit locates the Start-menu shortcut
+    # for Windows toast AUMID attribution.
+    _shared("schtasks_agent"),
+    _shared("agent_scheduler"),
+    _shared("tray_kit"),
 )
 
 #: This file sits two folders below the root, so the root is parents[2], the third

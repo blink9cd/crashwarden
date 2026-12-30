@@ -8,7 +8,6 @@ folder. The runs use temporary folders only, at a fixed clock.
 from __future__ import annotations
 
 import os
-import stat
 import sys
 import tempfile
 import unittest
@@ -23,7 +22,14 @@ import _ck_fuzz_profile  # noqa: F401 - loads the deterministic profile before a
 import ck_inbox
 import ck_run
 import ck_state
-from _ck_fixtures import write_file
+from _ck_fixtures import (
+    NEEDS_SYMLINKS,
+    NO_SYMLINKS,
+    allow_macos_lock,
+    assert_mode,
+    deny,
+    write_file,
+)
 from ck_config import Config
 from ck_inbox import ReportState
 
@@ -136,6 +142,7 @@ class InboxRunTest(unittest.TestCase):
 
     def setUp(self) -> None:
         """A temporary inbox, an empty source, an archive and a state folder."""
+        allow_macos_lock(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -148,7 +155,9 @@ class InboxRunTest(unittest.TestCase):
 
     def run_once(self) -> ck_state.RunRecord:
         """One run at NOW; it always records here, since no lock is held."""
-        record = ck_run.run_once(self.config, self.root / "state", now=lambda: NOW)
+        record = ck_run.run_once(
+            self.config, self.root / "state", now=lambda: NOW, platform="darwin"
+        )
         assert record is not None
         return record
 
@@ -177,7 +186,7 @@ class InboxRunTest(unittest.TestCase):
         self.assertEqual(self.counts(record), (1, 0, 0, 0, 0, 0))
         kept = self.kept("pngfix.4242.sanitizer")
         self.assertEqual(kept.read_bytes(), report())
-        self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
+        assert_mode(self, kept, 0o600)
         self.assertTrue((self.inbox / "pngfix.4242").exists())  # never removed
 
     def test_a_report_already_named_sanitizer_keeps_its_name(self) -> None:
@@ -243,7 +252,7 @@ class InboxRunTest(unittest.TestCase):
         self.assertEqual(self.counts(record), (2, 0, 0, 0, 0, 0))
         side = self.kept("a.sanitizer.json")
         self.assertEqual(side.read_bytes(), b'{"schema": 1}')
-        self.assertEqual(stat.S_IMODE(side.stat().st_mode), 0o600)
+        assert_mode(self, side, 0o600)
 
     def test_a_log_path_report_s_sidecar_takes_the_archived_name(self) -> None:
         self.put("pngfix.4242", report())
@@ -339,13 +348,12 @@ class InboxRunTest(unittest.TestCase):
             record = self.run_once()
         self.assertEqual(self.counts(record), (1, 0, 0, 0, 1, 0))
 
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_links_and_named_pipes_are_never_read(self) -> None:
-        # Skipped in the body, not by decorator, so mypy narrows past the platform test.
-        if sys.platform == "win32":
-            self.skipTest("links and named pipes need POSIX")
         target = write_file(self.root / "elsewhere", "real", report())
         (self.inbox / "link.sanitizer").symlink_to(target)
-        os.mkfifo(self.inbox / "pipe.sanitizer")
+        if sys.platform != "win32":  # Windows has no named pipes in the file system
+            os.mkfifo(self.inbox / "pipe.sanitizer")
         record = self.run_once()
         self.assertEqual(self.counts(record), (0, 0, 0, 0, 0, 0))
         self.assertFalse(self.archive.exists())
@@ -378,8 +386,7 @@ class InboxRunTest(unittest.TestCase):
 
     @unittest.skipIf(_IS_ROOT, "root reads any folder, so a mode of 0 denies nothing")
     def test_an_unreadable_inbox_is_recorded(self) -> None:
-        self.inbox.chmod(0)
-        self.addCleanup(self.inbox.chmod, 0o700)
+        deny(self, self.inbox)
         record = self.run_once()
         self.assertEqual(len(record.unreadable), 1)
         self.assertIn(str(self.inbox), record.unreadable[0])

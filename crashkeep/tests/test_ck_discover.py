@@ -13,7 +13,7 @@ from unittest import mock
 import ck_discover
 import ck_run
 import ck_state
-from _ck_fixtures import write_file
+from _ck_fixtures import NEEDS_SYMLINKS, NO_SYMLINKS, deny, write_file
 from ck_config import Config
 from ck_discover import crashpad_sources, with_discovered
 
@@ -64,7 +64,7 @@ class CrashpadSourcesTest(_HomeCase):
             (self.root / "Vendor/Updater/1.2.3/Crashpad/completed",),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_linked_folder_is_not_followed(self) -> None:
         target = self.make("Real/Crashpad/completed").parent.parent
         (self.root / "Link").symlink_to(target)
@@ -72,7 +72,7 @@ class CrashpadSourcesTest(_HomeCase):
             crashpad_sources(self.home), (self.root / "Real/Crashpad/completed",)
         )
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_linked_report_folder_is_not_followed(self) -> None:
         # Regression: a `completed` that is itself a link (to a browser's, say) was taken.
         elsewhere = self.home / "elsewhere"
@@ -80,7 +80,7 @@ class CrashpadSourcesTest(_HomeCase):
         self.make("AnyApp/Crashpad").joinpath("completed").symlink_to(elsewhere)
         self.assertEqual(crashpad_sources(self.home), ())
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_linked_library_or_application_support_finds_nothing(self) -> None:
         real = self.home / "real"
         (real / "Application Support/Messenger/Crashpad/completed").mkdir(parents=True)
@@ -113,8 +113,7 @@ class CrashpadSourcesTest(_HomeCase):
     def test_an_unreadable_folder_is_passed_over(self) -> None:
         locked = self.make("Locked")
         self.make("Messenger/Crashpad/completed")
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o700)
+        deny(self, locked)
         self.assertEqual(
             crashpad_sources(self.home), (self.root / "Messenger/Crashpad/completed",)
         )
@@ -191,7 +190,7 @@ class BrowserFoldersTest(_HomeCase):
         found = self.make("Arc/User Data/Crashpad/completed")
         self.assertEqual(crashpad_sources(self.home), (found,))
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_a_linked_crashpad_or_subfolder_in_a_browser_is_not_followed(self) -> None:
         elsewhere = self.home / "elsewhere"
         (elsewhere / "Crashpad" / "completed").mkdir(parents=True)
@@ -240,8 +239,7 @@ class DiscoveryTest(_HomeCase):
     def test_a_folder_it_cannot_list_is_reported_not_skipped(self) -> None:
         locked = self.make("discord")
         self.make("discord/Crashpad/completed")
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o700)
+        deny(self, locked)
         got = ck_discover.discover(self.home)
         self.assertEqual((), got.found)
         self.assertEqual((locked,), got.unlisted)
@@ -263,8 +261,7 @@ class DiscoveryTest(_HomeCase):
         self,
     ) -> None:
         browser = self.make("Firefox")
-        browser.chmod(0)
-        self.addCleanup(browser.chmod, 0o700)
+        deny(self, browser)
         got = ck_discover.discover(self.home)
         self.assertEqual((browser,), got.unlisted)
         self.assertEqual((), got.found)
@@ -273,8 +270,7 @@ class DiscoveryTest(_HomeCase):
     def test_with_discovered_names_both_lists_relative_to_app_support(self) -> None:
         self.make("Some App/Crashpad/completed")
         locked = self.make("Locked App")
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o700)
+        deny(self, locked)
         config = ck_discover.with_discovered(make_config(), home=self.home)
         self.assertEqual(("Some App/Crashpad/completed",), config.discovered_names)
         self.assertEqual(("Locked App",), config.unlisted_names)
@@ -283,8 +279,7 @@ class DiscoveryTest(_HomeCase):
     def test_an_unlistable_application_support_is_named_as_itself(self) -> None:
         # Application Support's own relative name is ".", which the records take for it.
         self.make("App/Crashpad/completed")
-        self.root.chmod(0)
-        self.addCleanup(self.root.chmod, 0o700)
+        deny(self, self.root)
         got = ck_discover.discover(self.home)
         self.assertEqual(((), (self.root,)), (got.found, got.unlisted))
         self.assertEqual(".", ck_discover.relative_name(self.root, self.home))
@@ -391,8 +386,7 @@ class AppleDataStoreTest(_HomeCase):
     def test_a_locked_store_is_not_reported_while_a_locked_app_still_is(self) -> None:
         store, app = self.make("Knowledge"), self.make("Locked App")
         for folder in (store, app):
-            folder.chmod(0)
-            self.addCleanup(folder.chmod, 0o700)
+            deny(self, folder)
         self.assertEqual((app,), ck_discover.discover(self.home).unlisted)
 
 

@@ -5,6 +5,10 @@ loaded (at install and at each login), and once a day. No shared plist builder e
 `WatchPaths`, so this module builds the plist itself; the install and removal sequence, and
 its waits on launchd's own answers, are the shared `launchd_agent` library's.
 
+Where the machine's fstab mounts a scratch volume, install bakes its `tmp` zone
+into the plist as `TMPDIR` (`scratch_environment`), so the agent's temporary files land
+there; elsewhere the plist carries no environment.
+
 `render_plist` stays pure: install chooses the ProgramArguments (the signed launcher's
 form, through `cw_launcher`, or none) and hands them in as `AgentSpec.program`; without one
 the plist is the direct form, `python` running `script`.
@@ -17,7 +21,9 @@ configured folder created since install). The one exception is a folder a run di
 that the install record says the agent does not watch: install watches the last run's
 discovered folders (`watch_list`), so that folder needs a reinstall to be watched, and a
 line says so. A discovered folder gone since install raises nothing. The sanitizer inbox is
-compared the same way as `sources`: an `inbox` the record does not name is a line.
+compared the same way as `sources`: an `inbox` the record does not name is a line. So is a
+record saying the agent does not watch the shared devices folder; the device folders in it
+are never compared, so adding a device needs no reinstall.
 
 Importing it puts the shared libraries on `sys.path` first, through `ck_libs`, so the module
 imports alone as well as from the tool or the suite.
@@ -26,8 +32,8 @@ imports alone as well as from the tool or the suite.
 from __future__ import annotations
 
 import plistlib
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
@@ -41,7 +47,8 @@ from ck_installed import InstallRecord  # noqa: E402 - as above
 
 import launchd_agent  # noqa: E402 - the shared library is findable only after ck_libs.install
 import os_schedule_gen  # noqa: E402 - the shared library is findable only after ck_libs.install
-from launchd_agent import AgentState, Launchctl  # noqa: E402 - as above
+import scratch_layout  # noqa: E402 - the shared library is findable only after ck_libs.install
+from launchd_agent import Launchctl  # noqa: E402 - as above
 
 LABEL = "local.crashkeep"
 #: The app this agent belongs to: System Settings' Login Items lists the agent under its
@@ -55,6 +62,10 @@ DEFAULT_DAILY_AT = ck_config.DEFAULT_DAILY_AT
 LOG_NAME = "agent.log"
 #: The inbox install creates is private: reports carry personal data.
 INBOX_MODE = 0o700
+#: Said of an agent installed before crashkeep watched the shared devices folder.
+DEVICES_DRIFT = (
+    "the installed agent does not watch the folder added devices use; reinstall it"
+)
 
 
 @dataclass(frozen=True)
@@ -78,18 +89,20 @@ class AgentSpec:
     daily_at: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DAILY_AT))
 
 
-#: The fstab the real host hands `scratch_environment`: none, as nothing is routed here.
-LIVE_FSTAB: Path | None = None
+#: The fstab the real host hands `scratch_environment`: the system's.
+LIVE_FSTAB: Path | None = scratch_layout.DEFAULT_FSTAB
 
 
 def scratch_environment(home: Path, fstab: Path | None) -> dict[str, str]:
-    """The agent's extra environment at install: always empty in this layout.
+    """`TMPDIR` for the agent when `fstab` mounts the scratch volume under `home`, else {}.
 
-    The author's source tree routes `TMPDIR` to a scratch volume named in `fstab` under
-    `home`; that routing serves one machine layout and is left out here, so the plist
-    carries no environment.
+    `fstab` is the file read; None reads nothing and routes nothing, and only the real
+    host names `LIVE_FSTAB`. The answer is read once, at install, and baked into the
+    plist, as `scratch_layout.launchd_environment` describes.
     """
-    return {}
+    if fstab is None:
+        return {}
+    return scratch_layout.launchd_environment(home, fstab)
 
 
 def script_args(config_path: Path, state_dir: Path) -> list[str]:
@@ -108,6 +121,16 @@ def _program(spec: AgentSpec) -> list[str]:
     ]
 
 
+def path_problem(paths: Iterable[Path]) -> str | None:
+    """Why one of `paths` cannot go into an installed agent, or None when each can."""
+    for path in paths:
+        if not path.is_absolute():
+            return f"{path} is not absolute"
+        if ck_config.has_control_character(str(path)):
+            return f"{path!r} holds a control character"
+    return None
+
+
 def _problem(spec: AgentSpec) -> str | None:
     """Why `spec` cannot become a plist, or None when it can."""
     if spec.program == ():
@@ -123,11 +146,9 @@ def _problem(spec: AgentSpec) -> str | None:
         *spec.watch,
         *(Path(value) for value in spec.scratch.values()),
     ]
-    for path in paths:
-        if not path.is_absolute():
-            return f"{path} is not absolute"
-        if ck_config.has_control_character(str(path)):
-            return f"{path!r} holds a control character"
+    problem = path_problem(paths)
+    if problem is not None:
+        return problem
     if not spec.watch:
         return "there is no folder to watch"
     return None
@@ -149,7 +170,9 @@ def render_plist(spec: AgentSpec) -> bytes:
         "RunAtLoad": True,
         "StartCalendarInterval": dict(spec.daily_at),
         "ThrottleInterval": THROTTLE_S,
-        "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+        # Someone may be watching for a report just copied, and macOS prunes the originals:
+        # under Background a busy Mac left one run unfinished for over half an hour.
+        "ProcessType": launchd_agent.PROCESS_TYPE_STANDARD,
         "StandardOutPath": log,
         "StandardErrorPath": log,
         **launchd_agent.associated_entry((APP_BUNDLE_ID,)),
@@ -229,8 +252,15 @@ def watch_list(
 def install(spec: AgentSpec, ctl: Launchctl, *, plist_at: Path | None = None) -> Path:
     """Write the plist and load the agent, confirmed by launchd; return the plist's path.
 
-    The plist is rendered before anything else, so an unsafe spec writes nothing.
+    The plist is rendered before anything else, so an unsafe spec writes nothing. The
+    interpreter and the script are named through a Homebrew formula's `opt` link when
+    they sit in one, since the versioned folder is gone after an upgrade.
     """
+    spec = replace(
+        spec,
+        python=str(launchd_agent.stable_path(Path(spec.python))),
+        script=launchd_agent.stable_path(spec.script),
+    )
     plist = render_plist(spec)
     target = plist_at or plist_path(spec.home, spec.label)
     launchd_agent.install_agent(ctl, label=spec.label, plist_path=target, plist=plist)
@@ -244,11 +274,6 @@ def uninstall(
     launchd_agent.uninstall_agent(
         ctl, label=label, plist_path=plist_at or plist_path(home, label)
     )
-
-
-def state(ctl: Launchctl, label: str = LABEL) -> AgentState:
-    """Whether launchd holds the agent: loaded, absent or unknown."""
-    return launchd_agent.agent_state(ctl, label)
 
 
 def _shown_time(calendar: object) -> str | None:
@@ -329,6 +354,8 @@ def drift(
         lines.append(
             "the installed agent's inbox is not the config's inbox; reinstall it"
         )
+    if record is not None and not record.devices:
+        lines.append(DEVICES_DRIFT)
     unwatched = _discovered_drift(record, discovered)
     if unwatched is not None:
         lines.append(unwatched)

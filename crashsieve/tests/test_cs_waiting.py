@@ -117,6 +117,11 @@ class DocumentTest(unittest.TestCase):
                 "reports": 5,
                 "grew_from": LEAD_MARK,
                 "last": None,
+                "size": "High",
+                "severity": "High",
+                "party": "third-party",
+                "party_label": "3rd-party",
+                "error": "EXC_BAD_ACCESS / SIGSEGV",
             },
         )
         self.assertIsNone(rows[0]["grew_from"])
@@ -134,6 +139,90 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(
             [row["signature"] for row in rows], [v.signature for v in views[:20]]
         )
+
+
+class NamedTest(unittest.TestCase):
+    """Everything that waits is named, listed or not, so a client can tell what is new."""
+
+    def test_every_signature_has_its_count_and_every_burst_its_id(self) -> None:
+        made = document(full_model())
+        views = {g.key: g for g in full_model().groups}["waiting"]
+        self.assertEqual(
+            made["signatures"], {v.signature: v.count for v in views.signatures}
+        )
+        self.assertEqual(made["bursts"], [b.burst_id for b in views.bursts])
+        self.assertEqual(
+            len(made["signatures"]) + len(made["bursts"]), made["groups"]["waiting"]
+        )
+
+    def test_each_signature_has_its_newest_reports_time_when_known(self) -> None:
+        # A count that drops and rises tells a client nothing; a newer report does.
+        views = (*numbered(2), replace(signature("aaaaaaaaaaaa", None), count=1))
+        views = (*views[:2], replace(views[2], last_instant=None))
+        made = document(waiting_model(views))
+        self.assertEqual(
+            made["newest"],
+            {
+                v.signature: str(v.last_instant.isoformat())
+                for v in views[:2]
+                if v.last_instant
+            },
+        )
+        self.assertEqual(len(made["signatures"]), 3)
+
+    def test_signatures_past_the_listed_rows_are_named(self) -> None:
+        views = numbered(30)
+        made = document(waiting_model(views))
+        self.assertEqual(list(made["signatures"]), [v.signature for v in views])
+
+    def test_what_the_page_itself_hides_is_named_after_what_it_lists(self) -> None:
+        group = Group(
+            "waiting",
+            "Needs triage",
+            signatures=numbered(1),
+            rows_hidden=3,
+            hidden_signatures=(("aaaaaaaaaaaa", 7, LAST), ("bbbbbbbbbbbb", 1, None)),
+            hidden_bursts=("cccccccccccc",),
+        )
+        made = document(with_group(model(), group))
+        self.assertEqual(
+            list(made["signatures"].items())[1:],
+            [("aaaaaaaaaaaa", 7), ("bbbbbbbbbbbb", 1)],
+        )
+        self.assertEqual(made["newest"]["aaaaaaaaaaaa"], LAST.isoformat())
+        self.assertNotIn("bbbbbbbbbbbb", made["newest"])
+        self.assertEqual(made["bursts"], ["cccccccccccc"])
+
+    def test_the_times_take_only_the_room_the_names_leave(self) -> None:
+        # What is named can be acknowledged, so a name is worth more than a time.
+        made = document(waiting_model(numbered(1500)))
+        self.assertEqual(len(made["signatures"]), 1500)
+        self.assertGreater(len(made["newest"]), 100)
+        self.assertLess(len(made["newest"]), 1500)
+        self.assertEqual(
+            list(made["newest"]), list(made["signatures"])[: len(made["newest"])]
+        )
+
+    def test_names_fill_what_the_rows_leave_and_never_pass_the_cap(self) -> None:
+        for count in (2000, 6000):
+            with self.subTest(count=count):
+                page = waiting_model(numbered(count, WIDE_PROCESS))
+                text = cs_waiting.waiting_document(page, built=BUILT)
+                self.assertLessEqual(len(text), cs_waiting.WAITING_MAX_BYTES)
+        plain = waiting_model(numbered(6000))
+        text = cs_waiting.waiting_document(plain, built=BUILT)
+        self.assertLessEqual(len(text), cs_waiting.WAITING_MAX_BYTES)
+        self.assertGreater(len(text), cs_waiting.WAITING_MAX_BYTES - 100)
+        self.assertGreater(len(json.loads(text)["signatures"]), 2000)
+
+    def test_bursts_are_the_first_names_left_out(self) -> None:
+        group = Group(
+            "waiting",
+            "Needs triage",
+            signatures=numbered(6000),
+            hidden_bursts=("cccccccccccc",),
+        )
+        self.assertEqual(document(with_group(model(), group))["bursts"], [])
 
 
 class ProcessTest(unittest.TestCase):

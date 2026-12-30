@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ import ck_installed
 import ck_run
 import ck_state
 import ck_status
+from _ck_fixtures import plant_unreadable
 from ck_config import Config
 
 NOW = datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
@@ -57,6 +59,10 @@ def _unlock_tree(top: Path) -> None:
 
 
 @unittest.skipIf(
+    sys.platform == "win32",
+    "Windows refuses a control character in a name, the planted names' whole content",
+)
+@unittest.skipIf(
     hasattr(os, "geteuid") and os.geteuid() == 0, "root lists a mode-000 folder"
 )
 class LongNamesTest(unittest.TestCase):
@@ -85,7 +91,9 @@ class LongNamesTest(unittest.TestCase):
 
     def _run(self) -> ck_state.RunRecord:
         """One run of the real discovery's config, writing the record."""
-        record = ck_run.run_once(self.config, self.state, now=lambda: NOW)
+        record = ck_run.run_once(
+            self.config, self.state, now=lambda: NOW, platform="darwin"
+        )
         assert record is not None
         return record
 
@@ -182,13 +190,12 @@ class ClipLineTest(unittest.TestCase):
         root = Path(tmp.name)
         # A file where a source folder should be: listing it fails, naming it.
         not_a_folder = root / (CONTROL * NAME_BYTES)
-        not_a_folder.write_bytes(b"")
+        if os.name == "posix":  # Windows refuses the name itself, so listing fails too
+            not_a_folder.write_bytes(b"")
         # An unreadable report: classifying it fails, naming it.
         source = root / "source"
         locked = source / (CONTROL * (NAME_BYTES - len(".ips")) + ".ips")
-        source.mkdir()
-        locked.write_bytes(b"")
-        locked.chmod(0)
+        plant_unreadable(self, locked)
         config = Config(root / "archive", (not_a_folder, source), 500)
         record = ck_run.archive_all(config, now=lambda: NOW)
         self.assertEqual((len(record.unreadable), len(record.failures)), (1, 1))

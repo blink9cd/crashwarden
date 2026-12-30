@@ -87,14 +87,14 @@ public struct SettingsSection: Equatable, Sendable {
       })
   }
 
-  /// The switch for `tool`, or nil when there is nothing read to show for it.
+  /// The switch for `tool`, or nil when there is nothing read to show for it, or nothing
+  /// set up for its agent to do.
   private static func agentRow(_ tool: Tool, board: HealthBoard) -> SwitchRow? {
     let agent = AgentSwitch(tool: tool)
-    return answer(of: tool, on: board).map {
-      SwitchRow(
-        id: .agent(agent), title: MenuText.switchName(agent),
-        isOn: $0.verdict != HealthReport.offVerdict)
-    }
+    guard let report = answer(of: tool, on: board), report.isSetUp else { return nil }
+    return SwitchRow(
+      id: .agent(agent), title: MenuText.switchName(agent),
+      isOn: report.verdict != HealthReport.offVerdict)
   }
 
   /// `tool`'s latest usable answer on `board`. A tool the board does not hold has none,
@@ -107,7 +107,7 @@ public struct SettingsSection: Equatable, Sendable {
   /// so in a shape other than `["device <id>", "on <route>"]` or `"off <route>"`, each
   /// optionally followed by ` <label>`: a malformed row is dropped rather than guessed at.
   /// The route is one word, so everything after its space is the label.
-  private static func deviceRow(_ row: StatusRow) -> SwitchRow? {
+  static func deviceRow(_ row: StatusRow) -> SwitchRow? {
     guard row.label.hasPrefix(devicePrefix) else { return nil }
     let id = String(row.label.dropFirst(devicePrefix.count))
     guard !id.isEmpty,
@@ -126,26 +126,23 @@ public struct SettingsSection: Equatable, Sendable {
   /// A device's title: the end of its id and its route, through the display step, since
   /// devicepull's config, another process's file, supplied both.
   static func deviceTitle(id: String, route: String) -> String {
-    let shownID =
-      id.count > shownIDLength ? Display.truncated + String(id.suffix(shownIDLength)) : id
-    return Display.shown("\(shownID) (\(route))")
+    Display.shown("\(shortID(id)) (\(route))")
+  }
+
+  /// The end of `id` a title shows: its last characters after an ellipsis when it is
+  /// longer, else the whole id. Not yet through the display step.
+  static func shortID(_ id: String) -> String {
+    id.count > shownIDLength ? Display.truncated + String(id.suffix(shownIDLength)) : id
   }
 }
 
 /// The commands the switches run, as the status commands run: an argument list with no
 /// shell, the interpreter and script taken from the settings.
 public enum SettingsCommands {
-  /// How long one switch may run, past the slowest switch's worst case. In launchd_agent,
-  /// each launchctl call is bounded at 10 s and each wait polls to a 30 s deadline, then
-  /// makes one last bounded read, so a wait takes at most 40 s. `--mode disable` makes
-  /// `disable` (10), `bootout` (10), the wait for absent (40) and the wait for the switch
-  /// (40): 100 s. `--mode enable` of an unloaded agent makes `enable` (10), `print` (10),
-  /// `bootstrap` (10), the wait for loaded (40) and the wait for the switch (40): 110 s,
-  /// and menubar's own adds a first `print` (10): 120 s. Its kickstart path, for a loaded
-  /// agent, totals 110 s: the first `print`, `enable`, `print`, the wait for the switch,
-  /// one more `print`, `kickstart`, and a 10 s running poll ending in one read (20). 30 s
-  /// more covers the interpreter's start and each poll's last sleep.
-  public static let timeoutSeconds: Double = 150
+  /// How long one switch may run: the kit's limit for any command that switches an agent, past
+  /// launchd_agent's own worst case, since one stopped partway leaves the agent half switched.
+  /// A device's switch edits devicepull's config and asks launchd nothing, so it fits too.
+  public static let timeoutSeconds: Double = agentSwitchLimitSeconds
 
   /// The command switching `id` on when `isOn`, else off: `LoginToggle.command` for Start at
   /// login, `<script> --mode enable|disable` for an agent, and devicepull's

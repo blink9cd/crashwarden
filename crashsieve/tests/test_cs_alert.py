@@ -221,6 +221,8 @@ class LeadMarkTest(unittest.TestCase):
         """Write one more report of the first signature, days after the others."""
         write_report(self.reports, "d.ips", report_bytes(time=T3))
 
+    awaiting = "crashsieve: " + "1 lead awaiting a decision: lead"
+
     def grown_part(self, now: int, then: int) -> str:
         """The grown-lead part naming the first signature at `now` and `then` reports."""
         return (
@@ -236,11 +238,13 @@ class LeadMarkTest(unittest.TestCase):
         relabeled = replace(self.lead, label="an invented new label")
         self.assertEqual(cs_alert.entry_fingerprint(relabeled), fingerprint)
 
-    def test_a_first_sight_sets_the_mark_silently_and_lists_nothing(self) -> None:
+    def test_a_first_sight_sets_the_mark_and_lists_no_growth(self) -> None:
         mark = LeadMark(2, cs_alert.entry_fingerprint(self.lead))
         self.assertEqual(self.seeded.lead_marks, {self.first: mark})
         self.assertEqual(cs_alert.grown_leads(self.result, self.store, self.seeded), [])
-        self.assertIsNone(cs_alert.session_line(self.result, self.store, self.seeded))
+        self.assertEqual(
+            cs_alert.session_line(self.result, self.store, self.seeded), self.awaiting
+        )
 
     def test_one_more_report_lists_the_lead_until_its_entry_changes(self) -> None:
         self.grow()
@@ -253,7 +257,7 @@ class LeadMarkTest(unittest.TestCase):
         self.assertEqual(kept.lead_marks, self.seeded.lead_marks)
         self.assertEqual(
             cs_alert.session_line(grown, self.store, kept),
-            "crashsieve: " + self.grown_part(3, 2),
+            self.awaiting + "; " + self.grown_part(3, 2),
         )
 
     def test_changing_the_entrys_summary_resets_the_mark(self) -> None:
@@ -266,7 +270,7 @@ class LeadMarkTest(unittest.TestCase):
             reset.lead_marks,
             {self.first: LeadMark(3, cs_alert.entry_fingerprint(updated))},
         )
-        self.assertIsNone(cs_alert.session_line(grown, store, reset))
+        self.assertEqual(cs_alert.session_line(grown, store, reset), self.awaiting)
 
     def test_a_mark_whose_fingerprint_no_longer_matches_is_not_listed(self) -> None:
         self.grow()
@@ -295,7 +299,7 @@ class LeadMarkTest(unittest.TestCase):
         self.assertEqual(
             line,
             f"crashsieve: 1 unrecorded signature: samplecrash ({self.second}); "
-            + self.grown_part(3, 2),
+            "1 lead awaiting a decision: lead; " + self.grown_part(3, 2),
         )
 
     def test_two_grown_leads_are_plural(self) -> None:
@@ -309,7 +313,8 @@ class LeadMarkTest(unittest.TestCase):
         )
         self.assertEqual(
             cs_alert.session_line(self.result, store_of(lead), record),
-            f"crashsieve: 2 open leads grown: samplecrash ({self.first}) 2 reports, "
+            "crashsieve: 1 lead awaiting a decision: lead; "
+            f"2 open leads grown: samplecrash ({self.first}) 2 reports, "
             f"1 at its last update, samplecrash ({self.second}) 1 reports, "
             "0 at its last update",
         )
@@ -328,16 +333,18 @@ class LeadMarkTest(unittest.TestCase):
         self.assertIn("bad\\x0aname", line)
 
     def test_the_records_mark_changes_the_line(self) -> None:
-        # Same sweep, same store: only the mark differs, and only the lowered mark lists
-        # the lead, so the line is read from the record as well as the store.
+        # Same sweep, same store: only the mark differs, and only the lowered mark adds
+        # the grown part, so the line is read from the record as well as the store.
         lowered = replace(
             self.seeded,
             lead_marks={self.first: LeadMark(1, cs_alert.entry_fingerprint(self.lead))},
         )
-        self.assertIsNone(cs_alert.session_line(self.result, self.store, self.seeded))
+        self.assertEqual(
+            cs_alert.session_line(self.result, self.store, self.seeded), self.awaiting
+        )
         self.assertEqual(
             cs_alert.session_line(self.result, self.store, lowered),
-            "crashsieve: " + self.grown_part(2, 1),
+            self.awaiting + "; " + self.grown_part(2, 1),
         )
 
 

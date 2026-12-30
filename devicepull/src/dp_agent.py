@@ -6,6 +6,10 @@ installed plist whose time the config has since changed. The install and removal
 sequence, and its waits on launchd's own answers, are the shared `launchd_agent`
 library's; the plist is built here, as crashkeep's is.
 
+Where the machine's fstab mounts a scratch volume, install bakes its `tmp` zone
+into the plist as `TMPDIR` (`scratch_environment`); elsewhere the plist carries no
+environment.
+
 `render_plist` stays pure: install chooses the ProgramArguments (the signed launcher's
 form, through `cw_launcher`, or none) and hands them in as `AgentSpec.program`; without one
 the plist is the direct form, `python` running `script`.
@@ -18,7 +22,7 @@ from __future__ import annotations
 
 import plistlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
@@ -29,6 +33,7 @@ dp_libs.install(Path(__file__).resolve())
 
 import launchd_agent  # noqa: E402 - the shared library is findable only after dp_libs.install
 import os_schedule_gen  # noqa: E402 - as above
+import scratch_layout  # noqa: E402 - as above
 from launchd_agent import AgentState, Launchctl  # noqa: E402 - as above
 
 LABEL = "local.devicepull"
@@ -62,18 +67,18 @@ class AgentSpec:
     )
 
 
-#: The fstab the real host hands `scratch_environment`: none, as nothing is routed here.
-LIVE_FSTAB: Path | None = None
+#: The fstab the real host hands `scratch_environment`: the system's.
+LIVE_FSTAB: Path | None = scratch_layout.DEFAULT_FSTAB
 
 
 def scratch_environment(home: Path, fstab: Path | None) -> dict[str, str]:
-    """The agent's extra environment at install: always empty in this layout.
+    """`TMPDIR` for the agent when `fstab` mounts the scratch volume under `home`, else {}.
 
-    The author's source tree routes `TMPDIR` to a scratch volume named in `fstab` under
-    `home`; that routing serves one machine layout and is left out here, so the plist
-    carries no environment.
+    None reads nothing and routes nothing; only the real host names `LIVE_FSTAB`.
     """
-    return {}
+    if fstab is None:
+        return {}
+    return scratch_layout.launchd_environment(home, fstab)
 
 
 def script_args(config_path: Path, state_dir: Path) -> list[str]:
@@ -127,7 +132,9 @@ def render_plist(spec: AgentSpec) -> bytes:
         "ProgramArguments": _program(spec),
         "RunAtLoad": True,
         "StartCalendarInterval": dict(spec.daily_at),
-        "ProcessType": launchd_agent.PROCESS_TYPE_BACKGROUND,
+        # The app starts this job from Pull now and Add device, with a person waiting: under
+        # Background a busy Mac left it 20 minutes without starting its first copy.
+        "ProcessType": launchd_agent.PROCESS_TYPE_STANDARD,
         "StandardOutPath": log,
         "StandardErrorPath": log,
         **launchd_agent.associated_entry((APP_BUNDLE_ID,)),
@@ -167,8 +174,15 @@ def disable(home: Path, ctl: Launchctl) -> None:
 def install(spec: AgentSpec, ctl: Launchctl) -> Path:
     """Write the plist and load the agent, confirmed by launchd; return the plist's path.
 
-    The plist is rendered before anything else, so an unsafe spec writes nothing.
+    The plist is rendered before anything else, so an unsafe spec writes nothing. The
+    interpreter and the script are named through a Homebrew formula's `opt` link when
+    they sit in one, since the versioned folder is gone after an upgrade.
     """
+    spec = replace(
+        spec,
+        python=str(launchd_agent.stable_path(Path(spec.python))),
+        script=launchd_agent.stable_path(spec.script),
+    )
     plist = render_plist(spec)
     target = plist_path(spec.home)
     launchd_agent.install_agent(ctl, label=LABEL, plist_path=target, plist=plist)
@@ -194,11 +208,17 @@ def disabled(ctl: Launchctl) -> bool:
 
 
 def _clock(calendar: object) -> str | None:
-    """A calendar interval as `HH:MM`, or None when it is not one of whole numbers."""
+    """A calendar interval as `HH:MM`, or None when not a valid 24-hour clock time."""
     if not isinstance(calendar, Mapping):
         return None
     hour, minute = calendar.get("Hour"), calendar.get("Minute")
-    if not isinstance(hour, int) or not isinstance(minute, int):
+    if (
+        isinstance(hour, bool)
+        or isinstance(minute, bool)
+        or not isinstance(hour, int)
+        or not isinstance(minute, int)
+        or not (0 <= hour <= 23 and 0 <= minute <= 59)
+    ):
         return None
     return f"{hour:02d}:{minute:02d}"
 
@@ -215,10 +235,16 @@ def drift(
         return ()
     calendar = installed.get("StartCalendarInterval")
     wanted = _clock(config.daily_at)
-    if calendar == config.daily_at:
+    shown = _clock(calendar)
+    if (
+        shown is not None
+        and shown == wanted
+        and isinstance(calendar, Mapping)
+        and set(calendar) == set(config.daily_at)
+    ):
         return ()
-    shown = _clock(calendar) or "an unreadable time"
+    display = shown or "an unreadable time"
     return (
-        f"the installed agent runs daily at {shown}, the config says {wanted}; "
+        f"the installed agent runs daily at {display}, the config says {wanted}; "
         "reinstall it",
     )

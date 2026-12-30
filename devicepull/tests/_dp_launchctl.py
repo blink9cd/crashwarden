@@ -1,10 +1,12 @@
 """A scripted launchctl for devicepull's suites: launchd's answers, kept in memory.
 
 It answers by verb (`print`, `print-disabled`, `disable`, `enable`, `bootout`,
-`bootstrap`) from two facts, loaded and disabled, so the real `launchd_agent` functions run
-against it end to end and no test reaches the real launchd. A verb named in `refuse` exits
-1 and changes nothing, as a launchctl refusing it would. Kept here rather than imported from
-`launchd_agent`'s own tests, so the suite needs no path into another tool's tests folder.
+`bootstrap`, `kickstart`) from three facts, loaded, disabled and running, so the real
+`launchd_agent` functions run against it end to end and no test reaches the real launchd. A
+verb named in `refuse` exits 1 and changes nothing, as a launchctl refusing it would. A
+`state` word stands in for the one `running` gives, such as launchd's `xpcproxy`. Kept
+here rather than imported from `launchd_agent`'s own tests, so the suite needs no path into
+another tool's tests folder.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ _ABSENT = launchd_agent.PRINT_ABSENT_RC
 
 
 class ScriptedLaunchctl:
-    """launchd for one label: whether it is loaded and whether it is disabled."""
+    """launchd for one label: whether it is loaded, disabled and running."""
 
     def __init__(
         self,
@@ -31,12 +33,17 @@ class ScriptedLaunchctl:
         *,
         loaded: bool = True,
         disabled: bool = False,
+        running: bool = False,
         refuse: Sequence[str] = (),
+        state: str | None = None,
     ) -> None:
         self.label = label
         self.loaded = loaded
         self.disabled = disabled
+        self.running = running
         self.refuse = frozenset(refuse)
+        #: The state word printed whatever `running` says; empty prints no state line.
+        self.state = state
         #: Every verb asked, in order.
         self.verbs: list[str] = []
         self.now = 0.0
@@ -51,7 +58,7 @@ class ScriptedLaunchctl:
             return subprocess.CompletedProcess(argv, 1, "", "refused\n")
         if verb == "print":
             code = 0 if self.loaded else _ABSENT
-            return subprocess.CompletedProcess(argv, code, "state = running\n", "")
+            return subprocess.CompletedProcess(argv, code, self._printed(), "")
         if verb == "print-disabled":
             word = "disabled" if self.disabled else "enabled"
             listing = f'disabled services = {{\n\t"{self.label}" => {word}\n}}\n'
@@ -59,10 +66,19 @@ class ScriptedLaunchctl:
         self._switch(verb)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
+    def _printed(self) -> str:
+        """The print's state line."""
+        word = self.state
+        if word is None:
+            word = "running" if self.running else "not running"
+        return f"\tstate = {word}\n" if word else "\tactive count = 0\n"
+
     def _switch(self, verb: str) -> None:
         """Apply a verb that changes launchd's state."""
         if verb in ("disable", "enable"):
             self.disabled = verb == "disable"
+        elif verb == "kickstart":
+            self.running = True
         else:
             self.loaded = verb == "bootstrap"
 

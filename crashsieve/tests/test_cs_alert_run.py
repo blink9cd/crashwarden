@@ -173,36 +173,6 @@ class RunAlertTest(unittest.TestCase):
         self.run_alert()
         self.assertEqual(len(self.notifier.shown), 2)
 
-    def test_a_record_that_would_outgrow_its_read_bound_announces_nothing(
-        self,
-    ) -> None:
-        # Enough announced IDs to pass the bound: written, the record could not be read
-        # back, and every later run would start fresh and announce everything again.
-        real = cs_alert.decide
-        many = frozenset(f"{n:012x}" for n in range(80_000))
-
-        def decide(*args: Any, **kwargs: Any) -> cs_alert.Decision:
-            decision = real(*args, **kwargs)
-            grown = replace(decision.record, signatures=many)
-            return replace(decision, record=grown)
-
-        with mock.patch.object(cs_alert, "decide", decide):
-            outcome = self.run_alert()
-        self.assertIn("alert record", outcome.problem)
-        self.assertEqual(
-            self.notifier.shown,
-            [
-                (
-                    cs_notify.TITLE,
-                    cs_notify.failure_message(cs_alert_run.REASON_RECORD_FULL),
-                )
-            ],
-        )
-        read = self.record()
-        self.assertEqual(read.state, cs_alert_record.READ_OK)
-        self.assertEqual(read.record.signatures, frozenset())
-        self.assertEqual(read.record.problem, outcome.problem)
-
     def test_an_invalid_store_names_the_store(self) -> None:
         self.store.write_text("[[entry]\n", encoding="utf-8", newline="\n")
         outcome = self.run_alert()
@@ -432,18 +402,13 @@ class RunAlertPageTest(unittest.TestCase):
         self.assertIn(str(self.root / "gone"), outcome.problem)
         self.assertEqual(page.calls, [])
 
-    def test_a_record_too_big_writes_no_page(self) -> None:
-        real = cs_alert.decide
-        many = frozenset(f"{n:012x}" for n in range(80_000))
-
-        def decide(*args: Any, **kwargs: Any) -> cs_alert.Decision:
-            decision = real(*args, **kwargs)
-            return replace(decision, record=replace(decision.record, signatures=many))
-
+    def test_a_full_record_still_writes_the_page(self) -> None:
         page = FakePage(self.notifier)
-        with mock.patch.object(cs_alert, "decide", decide):
-            self.run_with(page)
-        self.assertEqual(page.calls, [])
+        with mock.patch.object(cs_alert_record, "fits", return_value=False):
+            outcome = self.run_with(page)
+        self.assert_one_call(page, self.reports)
+        self.assertEqual(page.calls[0][2].problem, outcome.problem)
+        self.assertIn("the alert record is full", outcome.problem)
 
 
 def _nearly_full(

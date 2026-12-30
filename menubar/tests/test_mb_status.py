@@ -7,7 +7,9 @@ launchd or reads the real ~/Library.
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import plistlib
 import sys
 import types
 import unittest
@@ -84,7 +86,30 @@ class AppTest(StatusCase):
             executable=self.kit.layout.executable,
             requirement=fx.FAKE_REQUIREMENT,
             unpinned=mb_status.UNPINNED,
+            legacy=(
+                self.kit.paths.legacy_bundle,
+                self.kit.layout.bundle_id,
+                [self.kit.paths.launch_agent_plist],
+            ),
         )
+
+    def test_a_legacy_copy_in_the_data_folder_needs_attention(self) -> None:
+        self.kit.install_app()
+        legacy = self.kit.paths.legacy_bundle
+        (legacy / "Contents").mkdir(parents=True)
+        (legacy / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": self.kit.layout.bundle_id})
+        )
+        report = self.gather()
+        self.assertEqual(report.exit_code, 1)
+        self.assertTrue(any(str(legacy) in r.text for r in report.reasons))
+
+    def test_no_app_dir_skips_legacy_check(self) -> None:
+        self.kit.layout = dataclasses.replace(self.kit.layout, app_dir=None)
+        self.kit.paths = self.kit.layout.paths(self.kit.home)
+        self.kit.install_app()
+        report = self.gather()
+        self.assertEqual(report.exit_code, 0, report.reasons)
 
     def test_the_verify_demands_the_requirement_install_recorded(self) -> None:
         self.kit.install_app()

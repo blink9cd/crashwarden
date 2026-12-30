@@ -20,12 +20,16 @@ public final class AppState: ObservableObject {
   /// The runner the switches' commands go through: `runner`, inside an activity of their
   /// own.
   private let switchRunner: any CommandRunner
-  /// The Check action: the device pull, then the alert agent, one chain at a time.
+  /// The Check action: each agent in turn, one chain at a time.
   let check: CheckNow
   /// The line a failed check leaves, until the menu has shown it.
   private(set) var checkNotice = ShownUntilSeen()
   /// The watch on the waiting file's folder, when configured.
   private var watch: FileWatch?
+  /// Native notification center bridge, started when settings are usable.
+  private let notifier = Notifier()
+  /// Interactive PageAppLive triage window controller.
+  let triage = TriageWindowController()
   /// The settings the switches' commands are built from; nil when unusable.
   private let settings: MenubarSettings?
   /// Quit the app, once its own switch has turned it off.
@@ -44,6 +48,16 @@ public final class AppState: ObservableObject {
         controller.refreshOverrides(then: answered)
       },
       quit: { [weak self] in self?.quit() }))
+
+  /// The HEALTH section's device snoozes: their commands run through `switchRunner`, and
+  /// each ends by asking devicepull afresh, since the snoozes are read from its answer.
+  private(set) lazy var snoozes = SnoozeSwitches(
+    state: SnoozeState(
+      settings: settings, runner: switchRunner,
+      refresh: { [weak self] tool, answered in
+        guard let self else { return }
+        controller.refresh(tool, then: answered)
+      }))
 
   /// The log each light and bar-state change is written to, read back with
   /// `/usr/bin/log show --predicate 'subsystem == "local.crashwarden.menubar"'`.
@@ -92,12 +106,12 @@ public final class AppState: ObservableObject {
   /// The live state: the settings under the user's home, real files and processes, the
   /// waiting file's folder watched, and the run loop, already started.
   public static func live() -> AppState {
-    let paths = MenubarPaths(home: FileManager.default.homeDirectoryForCurrentUser)
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let paths = MenubarPaths(home: home)
     let files = LocalFileReader()
     // The settings name the interpreter and scripts the app runs, so only the user's own
     // file, never a link, is trusted.
-    let settings = SettingsLoad.read(
-      path: paths.settingsFile.path, files: LocalFileReader(ownedOnly: true))
+    let settings = loadLiveSettings(home: home, settingsPath: paths.settingsFile.path)
     let processes = ProcessCommandRunner()
     let activity = ProbeActivity(reason: ProbeActivity.probeReason)
     let probes = ActivityRunner(
@@ -106,7 +120,8 @@ public final class AppState: ObservableObject {
     // The user's own calendar, following a change of time zone while the app runs.
     let controller = MenubarController(
       settings: settings, runner: probes, clock: clock, files: files, uid: getuid(),
-      wallClock: { Date() }, calendar: .autoupdatingCurrent)
+      wallClock: { Date() }, calendar: .autoupdatingCurrent,
+      store: UserDefaultsAcknowledgmentStore(defaults: .standard))
     var loadedSettings: MenubarSettings?
     if case .loaded(let loaded) = settings { loadedSettings = loaded }
     let state = AppState(
@@ -118,16 +133,52 @@ public final class AppState: ObservableObject {
       }
       watch.start()
       state.watch = watch
+      state.notifier.onOpen = { [weak state] in
+        state?.openTriage(fallbackPage: loaded.pageFile)
+      }
+      let permissionFile = MenubarCore.NotificationsPermissionFile.path(beside: loaded.waitingFile)
+      let noticeFile = MenubarCore.AlertNotice.path(beside: loaded.waitingFile)
+      state.notifier.configure(permissionFile: permissionFile, noticeFile: noticeFile)
+      Task {
+        await state.notifier.start()
+      }
     }
     controller.start()
     return state
+  }
+
+  /// Open the interactive triage window, falling back to `fallbackPage` when unbundled.
+  func openTriage(fallbackPage: String?) {
+    triage.open(fallbackPage: fallbackPage)
+  }
+
+  /// Open the triage window at its Devices panel, already looking for a device to add,
+  /// falling back to `fallbackPage` when unbundled.
+  func openAddDevice(fallbackPage: String?) {
+    triage.open(fallbackPage: fallbackPage, menuItem: TriageWindowController.addDeviceItem)
+  }
+
+  /// Handle a `crashwarden://alert` hand-off by posting the latest alert notice.
+  func handleAlertURL() {
+    Task {
+      await notifier.postLatestNotice()
+    }
+  }
+
+  /// Re-sync notification authorization status to `app-notifications.json`.
+  func syncNotificationPermission() {
+    Task {
+      await notifier.syncPermission()
+    }
   }
 
   /// The menu opened: read the file, ask every agent, and redraw.
   func menuOpened() {
     checkNotice.menuOpened()
     switches.state.menuOpened()
+    snoozes.state.menuOpened()
     controller.menuOpened()
+    syncNotificationPermission()
     revision += 1
   }
 
@@ -136,12 +187,13 @@ public final class AppState: ObservableObject {
     // The Check row, and the line under it, are drawn whenever the menu is.
     checkNotice.menuClosed(drawn: true)
     switches.state.menuClosed()
+    snoozes.state.menuClosed()
   }
 
-  /// Start a check, pulling the devices first while devicepull answers switched on, and
-  /// redraw so its row shows disabled; a click while one runs does nothing.
+  /// Start a check of the agents that answer switched on, and redraw so its row shows
+  /// disabled; a click while one runs does nothing.
   func checkNow() {
-    let started = check.start(pullDevices: controller.pullsDevices) { [weak self] line in
+    let started = check.start(controller.checkSteps) { [weak self] line in
       self?.recordCheck(line)
     }
     if started { revision += 1 }
@@ -151,6 +203,50 @@ public final class AppState: ObservableObject {
   private func recordCheck(_ failure: String?) {
     checkNotice.record(failure)
     revision += 1
+  }
+}
+
+extension AppState {
+  /// Load local `settings.json` or fall back to bundled `homebrew-runtime.json`.
+  private static func loadLiveSettings(home: URL, settingsPath: String) -> SettingsLoad {
+    let bundledURL = Bundle.main.url(
+      forResource: HomebrewRuntimeSpec.resourceName, withExtension: nil)
+    let env = ProcessInfo.processInfo.environment
+    let probes = HomebrewProbes(
+      isDirectory: { path in
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+      },
+      fileExists: { path in
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+      },
+      isExecutable: { path in
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+          && !isDir.boolValue
+          && FileManager.default.isExecutableFile(atPath: path)
+      }
+    )
+    let lookup = MenubarSettings.HomebrewLookup(
+      home: home.path,
+      stateHome: env["XDG_STATE_HOME"],
+      inheritedPath: env["PATH"],
+      probes: probes
+    )
+    let result = SettingsLoad.readWithFallback(
+      path: settingsPath,
+      files: LocalFileReader(ownedOnly: true),
+      readBundledRuntime: {
+        guard let bundledURL else { return .missing }
+        return LocalFileReader().read(bundledURL.path, limit: HomebrewRuntimeSpec.maxBytes)
+      },
+      lookup: lookup
+    )
+    if let path = result.path {
+      setenv("PATH", path, 1)
+    }
+    return result.load
   }
 }
 

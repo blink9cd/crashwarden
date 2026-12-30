@@ -15,7 +15,7 @@ from unittest import mock
 
 import dp_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import dp_state
-from _dp_cli_case import LOADED, NOW, CliCase
+from _dp_cli_case import LOADED, NOW, CliCase, answers
 from _dp_launchctl import ScriptedLaunchctl
 
 import cw_status  # this and the one below are findable only once dp_agent is imported
@@ -149,7 +149,7 @@ class OffStatusTest(CliCase):
 
     def status(self, *extra: str, agent: launchd_agent.AgentState = LOADED) -> int:
         """Run status with launchd answering `agent`."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+        with answers(agent):
             return self.main("--mode", "status", *extra)
 
     def test_a_switched_off_agent_is_off_in_text(self) -> None:
@@ -201,6 +201,7 @@ class OffStatusTest(CliCase):
             [reason["text"] for reason in made["reasons"]],
             ["launchd's switch for the agent cannot be read: print-disabled failed"],
         )
+        self.assertIs(made["partial"], True)
 
     def test_an_unreadable_switch_does_not_hide_an_absent_agent(self) -> None:
         self.write_config()
@@ -209,9 +210,10 @@ class OffStatusTest(CliCase):
         self.assertEqual(
             self.out.getvalue().splitlines(),
             [
+                "devicepull: the launchd agent is not installed",
+                "devicepull: Could not read:",
                 "devicepull: launchd's switch for the agent cannot be read: "
                 "print-disabled failed",
-                "devicepull: the launchd agent is not installed",
             ],
         )
 
@@ -274,7 +276,9 @@ class OffStatusTest(CliCase):
         target.chmod(0)
         self.addCleanup(target.chmod, 0o600)
         self.assertEqual(self.status(), 1)
-        self.assertIn("the installed plist cannot be read", self.out.getvalue())
+        out = self.out.getvalue()
+        self.assertIn(f"the installed plist {target} is unreadable:", out)
+        self.assertIn("reinstall it", out)
 
 
 if __name__ == "__main__":

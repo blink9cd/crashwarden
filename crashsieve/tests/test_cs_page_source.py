@@ -150,7 +150,8 @@ class RenderTest(unittest.TestCase):
             fx.signature(fx.NEW_SIG, None), sources=("Crash report", "Hang report")
         )
         self.assertIn(
-            '<span class="size size-large">Large</span> '
+            '<span class="size size-high">High</span> '
+            '<span class="party party-third">3rd-party</span> '
             '<span class="pill source"><bdi>Crash report, Hang report</bdi></span> ',
             _waiting(view),
         )
@@ -172,7 +173,8 @@ class RenderTest(unittest.TestCase):
         sig = replace(row.signatures[0], sources=("Minidump",))
         markup = str(cs_page_rows.entry_row(replace(row, signatures=(sig,))))
         self.assertIn(
-            '<li><span class="size size-large">Large</span> '
+            '<li><span class="size size-high">High</span> '
+            '<span class="party party-third">3rd-party</span> '
             '<span class="pill source"><bdi>Minidump</bdi></span> '
             '<span class="proc">',
             markup,

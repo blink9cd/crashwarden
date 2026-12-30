@@ -20,12 +20,13 @@ through `cs_libs.install` first, as crashsieve.py and the suites do.
 
 from __future__ import annotations
 
+import base64
 import errno
 import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import atomic_write
@@ -60,8 +61,22 @@ _KEYS = frozenset(
         *_TEXTS,
     }
 )
-#: Present only when set, so a record without it keeps the bytes it always had.
+#: Each present only when it says something, so a record without it keeps the bytes it
+#: always had.
 _RESET = "reset_pending"
+_OVERFLOW = "overflow"
+_PACKED = "packed"
+_OPTIONAL = frozenset({_RESET, _OVERFLOW, _PACKED})
+#: A day and the digest `cs_alert_full` made of the findings left out.
+_OVERFLOW_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9a-f]{12}\Z")
+#: The lists a packed record holds as one string each: every ID is 6 bytes, 8 characters
+#: in base64, where a listed one takes 20.
+_PACKED_KEYS = ("bursts", "signatures")
+_ID_BYTES = 6
+_PACKED_ID_CHARS = 8
+#: The share of the bound a packed record leaves free, so that a later problem or store
+#: path still fits.
+_SPARE = 64
 
 
 class RecordTooLarge(OSError):
@@ -103,6 +118,9 @@ class AlertRecord:
     failure_notified: str = ""
     #: The record was missing or refused and no notification has said so yet.
     reset_pending: bool = False
+    #: The day and a digest of the findings announced that day that a full record could
+    #: not hold (`cs_alert_full`); empty when it held them all.
+    overflow: str = ""
 
 
 @dataclass(frozen=True)
@@ -118,8 +136,13 @@ class RecordRead:
         return self.state != READ_OK
 
 
-def record_bytes(record: AlertRecord) -> bytes:
-    """Serialize `record` as ASCII JSON, every collection sorted, so equal records match."""
+def _pack(ids: frozenset[str]) -> str:
+    """The IDs, sorted, as one base64 string."""
+    return base64.b64encode(bytes.fromhex("".join(sorted(ids)))).decode("ascii")
+
+
+def _serialized(record: AlertRecord, *, packed: bool) -> bytes:
+    """`record` as ASCII JSON, its announced IDs listed, or packed when `packed`."""
     document: dict[str, object] = {
         "version": VERSION,
         "signatures": sorted(record.signatures),
@@ -136,12 +159,44 @@ def record_bytes(record: AlertRecord) -> bytes:
     }
     if record.reset_pending:
         document[_RESET] = True
+    if record.overflow:
+        document[_OVERFLOW] = record.overflow
+    if packed:
+        document |= {"signatures": [], "bursts": []}
+        document[_PACKED] = {
+            "bursts": _pack(record.bursts),
+            "signatures": _pack(record.signatures),
+        }
     return json.dumps(document, indent=2, ensure_ascii=True).encode("ascii") + b"\n"
 
 
+def record_bytes(record: AlertRecord) -> bytes:
+    """Serialize `record` as ASCII JSON, every collection sorted, so equal records match.
+
+    Its announced IDs are listed, or packed when the listed form passes the bound.
+    """
+    listed = _serialized(record, packed=False)
+    if len(listed) <= MAX_RECORD_BYTES:
+        return listed
+    return _serialized(record, packed=True)
+
+
 def fits(record: AlertRecord) -> bool:
-    """True when `record` serializes within `MAX_RECORD_BYTES`, so it reads back."""
+    """True when `record` is within `MAX_RECORD_BYTES` with its IDs listed: not full."""
+    return len(_serialized(record, packed=False)) <= MAX_RECORD_BYTES
+
+
+def fits_packed(record: AlertRecord) -> bool:
+    """True when `record` can be written at all, in either form, so it reads back."""
     return len(record_bytes(record)) <= MAX_RECORD_BYTES
+
+
+def packed_room(record: AlertRecord) -> int:
+    """How many announced IDs a packed `record` holds beside its other fields."""
+    bare = replace(record, signatures=frozenset(), bursts=frozenset())
+    free = MAX_RECORD_BYTES - MAX_RECORD_BYTES // _SPARE
+    free -= len(_serialized(bare, packed=True))
+    return max(free // _PACKED_ID_CHARS, 0)
 
 
 def _is_count(value: object) -> bool:
@@ -156,6 +211,25 @@ def _ids(value: object) -> frozenset[str] | None:
     ):
         return None
     return frozenset(value)
+
+
+def _unpack(value: object) -> dict[str, frozenset[str]] | None:
+    """A packed record's IDs under each of its keys, or None when `value` is not that."""
+    if not isinstance(value, dict) or set(value) != set(_PACKED_KEYS):
+        return None
+    unpacked: dict[str, frozenset[str]] = {}
+    for key, text in value.items():
+        if not isinstance(text, str):
+            return None
+        try:
+            raw = base64.b64decode(text, validate=True)
+        except ValueError:
+            return None
+        if len(raw) % _ID_BYTES:
+            return None
+        starts = range(0, len(raw), _ID_BYTES)
+        unpacked[key] = frozenset(raw[at : at + _ID_BYTES].hex() for at in starts)
+    return unpacked
 
 
 def _leads(value: object) -> dict[str, int] | None:
@@ -191,12 +265,17 @@ def _lead_marks(value: object) -> dict[str, LeadMark] | None:
 
 
 def _scalars_ok(obj: dict[str, object]) -> bool:
-    """The exact key set, this version, the three texts, a day or nothing, and a flag."""
-    if set(obj) - {_RESET} != _KEYS or not isinstance(obj.get(_RESET, False), bool):
+    """The exact key set, this version, the texts, a day or nothing, and a flag."""
+    if set(obj) - _OPTIONAL != _KEYS or not isinstance(obj.get(_RESET, False), bool):
         return False
     if not _is_count(obj["version"]) or obj["version"] != VERSION:
         return False
     if not all(isinstance(obj[key], str) for key in _TEXTS):
+        return False
+    overflow = obj.get(_OVERFLOW)
+    if _OVERFLOW in obj and not (
+        isinstance(overflow, str) and _OVERFLOW_TEXT.match(overflow)
+    ):
         return False
     notified = obj["failure_notified"]
     return isinstance(notified, str) and (notified == "" or bool(_DAY.match(notified)))
@@ -220,11 +299,14 @@ def parse_alert_record(data: bytes) -> AlertRecord | None:
         return None
     signatures, bursts = _ids(obj["signatures"]), _ids(obj["bursts"])
     leads, marks = _leads(obj["leads"]), _lead_marks(obj["lead_marks"])
+    packed = _unpack(obj.get(_PACKED, {"bursts": "", "signatures": ""}))
     if signatures is None or bursts is None or leads is None or marks is None:
         return None
+    if packed is None:
+        return None
     return AlertRecord(
-        signatures=signatures,
-        bursts=bursts,
+        signatures=signatures | packed["signatures"],
+        bursts=bursts | packed["bursts"],
         leads=leads,
         lead_marks=marks,
         store=obj["store"],
@@ -232,6 +314,7 @@ def parse_alert_record(data: bytes) -> AlertRecord | None:
         problem=obj["problem"],
         failure_notified=obj["failure_notified"],
         reset_pending=obj.get(_RESET, False),
+        overflow=obj.get(_OVERFLOW, ""),
     )
 
 
@@ -243,7 +326,9 @@ def read_alert_record(state: Path) -> RecordRead:
     if state.exists() and not state.is_dir():
         raise NotADirectoryError(errno.ENOTDIR, "not a directory", str(state))
     try:
-        data = (state / RECORD_NAME).read_bytes()
+        data = atomic_write.read_bytes_nofollow(
+            state / RECORD_NAME, max_bytes=MAX_RECORD_BYTES
+        ).data
     except FileNotFoundError:
         return RecordRead(AlertRecord(), READ_MISSING)
     record = parse_alert_record(data)

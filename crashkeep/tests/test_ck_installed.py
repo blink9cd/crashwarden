@@ -21,8 +21,8 @@ import ck_agent
 import ck_installed
 import ck_state
 import launchd_agent
-from _ck_cli_case import LOADED, CliCase
-from _ck_fixtures import write_file
+from _ck_cli_case import LOADED, CliCase, answers
+from _ck_fixtures import assert_mode, toml_path, write_file
 from ck_installed import InstallRecord, RecordError
 
 _WATCH = (
@@ -101,11 +101,11 @@ class ParseTest(unittest.TestCase):
             pass
 
     # Property: every record install can write reads back unchanged.
-    @given(st.lists(st.text(max_size=20), max_size=5), _TIMES)
+    @given(st.lists(st.text(max_size=20), max_size=5), _TIMES, st.booleans())
     def test_every_written_record_round_trips(
-        self, sources: list[str], daily_at: dict[str, int]
+        self, sources: list[str], daily_at: dict[str, int], devices: bool
     ) -> None:
-        record = InstallRecord(tuple(sources), daily_at)
+        record = InstallRecord(tuple(sources), daily_at, devices=devices)
         parsed = ck_installed.parse_install_record(ck_installed.record_bytes(record))
         self.assertEqual(parsed, record)
 
@@ -126,8 +126,8 @@ class FileTest(unittest.TestCase):
         record = InstallRecord(("/a",), {"Hour": 12, "Minute": 0})
         ck_installed.write_install_record(self.state, record)
         self.assertEqual(ck_installed.read_install_record(self.state), record)
-        mode = ck_installed.record_path(self.state).stat().st_mode & 0o777
-        self.assertEqual(mode, ck_installed.RECORD_FILE_MODE)
+        where = ck_installed.record_path(self.state)
+        assert_mode(self, where, ck_installed.RECORD_FILE_MODE)
 
 
 class InstallStatusTest(CliCase):
@@ -152,7 +152,7 @@ class InstallStatusTest(CliCase):
     def status(self) -> int:
         """Run status afresh with launchd answering that the agent is loaded."""
         self.out.seek(0), self.out.truncate()
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             return self.main("--mode", "status")
 
     def test_install_records_the_configured_sources_before_discovery(self) -> None:
@@ -184,7 +184,10 @@ class InstallStatusTest(CliCase):
         self.install()
         later = self.root / "later"
         later.mkdir()
-        text = f'archive = "{self.archive}"\nsources = ["{self.src}", "{later}"]\n'
+        text = (
+            f"archive = {toml_path(self.archive)}\n"
+            f"sources = [{toml_path(self.src)}, {toml_path(later)}]\n"
+        )
         write_file(self.config.parent, self.config.name, text.encode())
         self.assertEqual(self.status(), 1)
         self.assertEqual(self.out.getvalue(), _WATCH + "\n")

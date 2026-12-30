@@ -20,15 +20,24 @@ public enum Display {
   /// and is no longer than the cap, so showing it again leaves it as it is.
   public static func shown(_ text: String) -> String {
     var spelled = String.UnicodeScalarView()
+    var pieces: [String.UnicodeScalarView] = []
     for scalar in text.unicodeScalars.prefix(cap + 1) {
-      if isHidden(scalar) {
-        spelled.append(contentsOf: spell(scalar).unicodeScalars)
-      } else {
-        spelled.append(scalar)
-      }
+      let piece =
+        isHidden(scalar)
+        ? spell(scalar).unicodeScalars
+        : String.UnicodeScalarView([scalar])
+      pieces.append(piece)
+      spelled.append(contentsOf: piece)
     }
     guard spelled.count > cap else { return String(spelled) }
-    return String(String.UnicodeScalarView(spelled.prefix(cap - 1))) + truncated
+    var kept = String.UnicodeScalarView()
+    for piece in pieces {
+      if kept.count + piece.count > cap - 1 {
+        break
+      }
+      kept.append(contentsOf: piece)
+    }
+    return String(kept) + truncated
   }
 
   /// Whether `scalar` can hide or reorder the text around it: a control or a format

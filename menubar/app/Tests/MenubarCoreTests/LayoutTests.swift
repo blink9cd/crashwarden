@@ -29,7 +29,7 @@ private func projectVersion(_ toml: String) -> String? {
   let json =
     try JSONSerialization.jsonObject(with: Data(contentsOf: layoutURL)) as? [String: String]
   let layout = try #require(json)
-  #expect(layout.count == 12)
+  #expect(layout.count == 14)
   #expect(layout["version"] == Layout.version)
   #expect(layout["bundle_id"] == Layout.bundleID)
   #expect(layout["launchd_label"] == Layout.launchdLabel)
@@ -37,11 +37,13 @@ private func projectVersion(_ toml: String) -> String? {
   #expect(layout["app_name"] == Layout.appName)
   #expect(layout["executable"] == Layout.executable)
   #expect(layout["data_dir"] == Layout.dataDir)
+  #expect(layout["app_dir"] == Layout.appDir)
   #expect(layout["settings_file"] == Layout.settingsFile)
   #expect(layout["signing_config"] == Layout.signingConfig)
   #expect(layout["launch_agents_dir"] == Layout.launchAgentsDir)
   #expect(layout["alert_label"] == Layout.alertLabel)
   #expect(layout["devicepull_label"] == Layout.devicepullLabel)
+  #expect(layout["crashkeep_label"] == Layout.crashkeepLabel)
 }
 
 @Test func theVersionIsCrashwardensOwn() throws {
@@ -55,8 +57,9 @@ private func projectVersion(_ toml: String) -> String? {
   let paths = MenubarPaths(home: home)
   let data = "/home-for-test/Library/Application Support/crashwarden/menubar"
   #expect(paths.dataDir.path == "\(data)")
+  #expect(paths.appDir.path == "/home-for-test/Applications")
   #expect(paths.settingsFile.path == "\(data)/settings.json")
-  #expect(paths.appBundle.path == "\(data)/Crashwarden.app")
+  #expect(paths.appBundle.path == "/home-for-test/Applications/Crashwarden.app")
   #expect(paths.signingConfig.path == "/home-for-test/.config/swift_gate/signing.toml")
   #expect(paths.launchAgentsDir.path == "/home-for-test/Library/LaunchAgents")
   #expect(

@@ -194,6 +194,7 @@ def entry(
         "hardwareProperties": {
             "udid": udid,
             "deviceType": "iPhone",
+            "platform": "iOS",
             "reality": "physical",
         },
         "deviceProperties": {"developerModeStatus": mode, "osVersionNumber": "0.0"},
@@ -210,7 +211,11 @@ class ParseDeviceListTest(unittest.TestCase):
             listing,
             (
                 dp_devicectl.ListedDevice(
-                    frozenset({"<udid-one>", "<core-one>"}), "disabled", "iPhone"
+                    frozenset({"<udid-one>", "<core-one>"}),
+                    "disabled",
+                    "iPhone",
+                    platform="iOS",
+                    reality="physical",
                 ),
             ),
         )
@@ -263,6 +268,26 @@ class ParseDeviceListTest(unittest.TestCase):
         listing = dp_devicectl.parse_device_list(data)
         if listing is not None:
             self.assertIsInstance(listing, tuple)
+
+    @given(
+        st.dictionaries(
+            st.sampled_from(["udid", "deviceType", "platform", "reality"]),
+            st.none() | st.integers() | st.text(max_size=20) | st.lists(st.text()),
+        )
+    )
+    def test_fuzz_parse_device_list_hardware(self, hardware: dict[str, object]) -> None:
+        """Each hardware field is the text devicectl gave, or None; never another type."""
+        listing = dp_devicectl.parse_device_list(
+            listing_json({"hardwareProperties": hardware})
+        )
+        assert listing is not None
+        for key, kept in (
+            ("platform", listing[0].platform),
+            ("reality", listing[0].reality),
+        ):
+            given_value = hardware.get(key)
+            text = given_value if isinstance(given_value, str) else None
+            self.assertEqual(kept, text or None)
 
 
 class ListingRunner:

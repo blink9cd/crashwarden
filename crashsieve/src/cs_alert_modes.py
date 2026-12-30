@@ -4,13 +4,15 @@
 rewrites the sweep page in the state folder after its notification step, whether or not
 it notified; it exits 0 when it announced or had nothing new, 1 when alerting is not
 working or the page was not written. `session-check` prints one line naming every
-unrecorded signature and every open lead grown past its mark in the alert record, or
-nothing, and always exits 0. It reads the alert record every time, for the lead marks; a
-missing or refused record has no marks, so no lead is named until an alert run sets them.
+unrecorded signature, every open lead in the store, and every open lead grown past its
+mark in the alert record, or nothing, and always exits 0. It reads the alert record every
+time, for the lead marks; a missing or refused record has no marks, so no lead is named
+as grown until an alert run sets them.
 It is silent where crashkeep is not configured and no `--path` is given, and where no
 store is known (no `--store`, no config `store`, and no alert run has recorded the one it
 read). It runs before crashsieve's config is loaded, so a refused config is its one
-`could not run` line rather than crashsieve's exit 2.
+`could not run` line rather than crashsieve's exit 2. On Windows it adds one line when
+crashkeep's hourly task has stopped keeping crashes (`cs_awake`).
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from typing import TextIO
 import cs_alert
 import cs_alert_record
 import cs_alert_run
+import cs_awake
 import cs_bucketing
 import cs_buckets
 import cs_config
@@ -75,7 +78,7 @@ def archive_paths(args: argparse.Namespace, host: Host) -> tuple[Path, ...] | No
     """`--path`, else crashkeep's archive, else None when crashkeep names none."""
     if args.path:
         return tuple(path.absolute() for path in args.path)
-    archive = cs_config.crashkeep_archive(host.env, host.home)
+    archive = cs_config.crashkeep_archive(host.env, host.home, host.platform)
     return None if archive is None else (archive,)
 
 
@@ -127,9 +130,17 @@ def _do_alert(
         config,
         store,
     )
-    outcome = cs_alert_run.run_alert(
-        request, now=host.now, notify=host.notify, page=page
-    )
+    notify_state = host.notify_state
+    notify_fn: cs_alert_run.Notify
+    if notify_state is not None:
+
+        def _notify_with_state(title: str, message: str) -> bool:
+            return notify_state(title, message, state)
+
+        notify_fn = _notify_with_state
+    else:
+        notify_fn = host.notify
+    outcome = cs_alert_run.run_alert(request, now=host.now, notify=notify_fn, page=page)
     if outcome.busy:
         say(
             "another alert run is in progress, so this one did nothing; the agent's "
@@ -200,14 +211,28 @@ def _session_line(args: argparse.Namespace, host: Host) -> str | None:
 
 
 def session_check(args: argparse.Namespace, host: Host) -> int:
-    """Print the session line, or nothing, or one `could not run` line; always exit 0."""
+    """Print the session line, or nothing, or one `could not run` line; always exit 0.
+
+    A stopped crashkeep has its own line after it, whatever became of the first: it is why
+    there may be nothing new to name. That check failing in any way is a line too.
+    """
     try:
         line = _session_line(args, host)
     except _SESSION_ERRORS as exc:
         say(f"session check could not run: {exc}", host.out)
-        return EXIT_OK
-    if line is not None:
-        stdio_utf8.print_escaped(line, host.out)
+    else:
+        if line is not None:
+            stdio_utf8.print_escaped(line, host.out)
+    try:
+        stopped = cs_awake.stopped_line(host)
+    # Every error stops here: this check must never stop a session from opening. Only its
+    # type is shown, since its message can hold a path.
+    except Exception as exc:
+        stopped = (
+            f"could not check whether crashkeep has stopped ({type(exc).__name__})"
+        )
+    if stopped is not None:
+        say(stopped, host.out)
     return EXIT_OK
 
 

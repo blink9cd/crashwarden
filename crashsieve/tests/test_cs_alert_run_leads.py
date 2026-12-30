@@ -32,7 +32,7 @@ from cs_page_build import PageWriter  # noqa: E402 - as above
 
 NOW = datetime(2021, 3, 6, 7, 8, 9, tzinfo=timezone.utc)
 LEAD_ID = "0123456789abcdef"
-PHRASE = "may match sourcewarden lead sample_unref"
+PHRASE = 'may match sourcewarden lead "sample_unref"'
 PAGE_PROBLEM = "page not written: invented"
 #: The burst's notification as crashsieve showed it before sourcewarden leads existed.
 MESSAGE_BEFORE_LEADS = (

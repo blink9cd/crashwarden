@@ -28,7 +28,7 @@ private func devices(_ rows: [[String]], settings: MenubarSettings = Sample.sett
   #expect(
     BarState.make(
       waiting: .ready(.init(built: Sample.built, waitingTotal: 0, rows: [])),
-      lights: board.lights
+      lights: board.rows.filter(\.isSetUp).map(\.light)
     ).dot == nil)
 }
 
@@ -43,10 +43,6 @@ func anOffVerdictAtAnotherExitCannotBeJudged(code: Int32) {
   #expect(row.detail == "cannot judge")
   #expect(row.problem == "the answer says off but the command exited \(code)")
   #expect(row.lightsDot)
-}
-
-@Test func theOffLightHasASpokenName() {
-  #expect(MenuText.lightName(.off) == "switched off")
 }
 
 // MARK: Agent switches
@@ -189,6 +185,13 @@ func aMalformedDeviceValueDropsTheDevice(value: String) {
   #expect(section.agents.isEmpty)
 }
 
+@Test func devicepullHasNoSwitchUntilADeviceIsSetUp() {
+  let nothingSetUp = SettingsSection.build(
+    board: Sample.board(devicepullRows: [["setup", "none"]]), settings: Sample.settings())
+  #expect(nothingSetUp.devices.isEmpty)
+  #expect(nothingSetUp.agents.map(\.id) == [.agent(.crashkeep), .agent(.crashsieve)])
+}
+
 // MARK: Toggle commands
 
 @Test func togglesBuildTheToolCommands() throws {
@@ -210,7 +213,7 @@ func aMalformedDeviceValueDropsTheDevice(value: String) {
   #expect(command.executable == settings.python)
   #expect(command.arguments == ["/opt/sample/crashsieve.py", "--mode", "enable"])
   #expect(command.timeoutSeconds == SettingsCommands.timeoutSeconds)
-  #expect(SettingsCommands.timeoutSeconds == 150)
+  #expect(SettingsCommands.timeoutSeconds == agentSwitchLimitSeconds)
 }
 
 @Test func theMenubarAndDeviceTogglesUseTheirOwnScripts() {
@@ -276,10 +279,14 @@ func aFailedToggleWithoutAnOutputLineSaysItsExitCode(output: Data) {
 // MARK: The menu
 
 @Test func theSettingsActionSitsBeforeQuit() {
-  #expect(MenuAction.allCases == [.openSweepPage, .check, .settings, .quit])
+  #expect(
+    MenuAction.allCases == [
+      .openTriage, .openSweepPage, .check, .settings, .addDevice, .quit,
+    ])
   #expect(MenuAction.settings.title == "Settings")
   #expect(MenuText.agentsHeader == "AGENTS")
   #expect(MenuText.devicesHeader == "DEVICES")
+  #expect(MenuAction.addDevice.title == "Add device…")
   #expect(MenuText.crashwardenHeader == "CRASHWARDEN")
 }
 

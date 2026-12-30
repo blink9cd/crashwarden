@@ -48,6 +48,6 @@ func theCheckFailureIgnoresTheTail(code: Int32) {
 
 @Test func theRunningCheckIgnoresTheTail() {
   let outcomes = bothTails(code: 0, output: Data("\tstate = running\n".utf8))
-  #expect(CheckCommands.isRunning(outcomes.quiet))
-  #expect(CheckCommands.isRunning(outcomes.loud))
+  #expect(CheckCommands.isRunning(outcomes.quiet) == true)
+  #expect(CheckCommands.isRunning(outcomes.loud) == true)
 }

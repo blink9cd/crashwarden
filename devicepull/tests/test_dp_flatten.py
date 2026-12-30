@@ -135,6 +135,38 @@ class FlattenTest(unittest.TestCase):
         self.assertEqual(result, dp_flatten.FlattenResult(1, 0, 3, ()))
         self.assertEqual(_contents(self.dest), {"real.ips": b"r"})
 
+    def test_stat_errors_during_walk_are_recorded_without_stopping(self) -> None:
+        _write(self.copy / "bad_dir" / "nested.ips", b"hidden")
+        _write(self.copy / "bad.ips", b"x")
+        _write(self.copy / "good.ips", b"ok")
+        real_is_symlink = Path.is_symlink
+        real_is_regular = dp_flatten._is_regular
+
+        def flaky_is_symlink(path: Path) -> bool:
+            if path.name == "bad_dir":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_is_symlink(path)
+
+        def flaky_is_regular(path: Path) -> bool:
+            if path.name == "bad.ips":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_is_regular(path)
+
+        with (
+            mock.patch.object(
+                Path, "is_symlink", autospec=True, side_effect=flaky_is_symlink
+            ),
+            mock.patch.object(dp_flatten, "_is_regular", side_effect=flaky_is_regular),
+        ):
+            result = self.flatten()
+        self.assertEqual((result.added, result.present, result.skipped), (1, 0, 0))
+        self.assertEqual(len(result.failures), 2)
+        joined = "\n".join(result.failures)
+        self.assertIn("bad_dir", joined)
+        self.assertIn("bad.ips", joined)
+        self.assertTrue(all("Permission denied" in msg for msg in result.failures))
+        self.assertEqual(_contents(self.dest), {"good.ips": b"ok"})
+
     def test_an_oversized_file_fails_alone(self) -> None:
         _write(self.copy / "big.ips", b"12345")
         _write(self.copy / "small.ips", b"1")

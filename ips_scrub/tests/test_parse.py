@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import _ips_fixture as fx
 import ips_parse
@@ -45,3 +50,19 @@ class SplitTest(unittest.TestCase):
     def test_a_parsed_fixture_round_trips_through_both_names(self) -> None:
         data = fx.ips_text().encode()
         self.assertEqual(ips_parse.parse_report(data), ips_report.parse_report(data))
+
+    def test_read_report_refuses_symlinks_and_non_regular_files(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.ips"
+            path.write_bytes(fx.ips_text().encode("utf-8"))
+            with (
+                mock.patch.object(Path, "is_symlink", return_value=True),
+                self.assertRaises(ips_parse.ReadError),
+            ):
+                ips_parse.read_report(path)
+            fake_stat = mock.Mock(st_mode=stat.S_IFIFO | 0o600)
+            with (
+                mock.patch.object(os, "fstat", return_value=fake_stat),
+                self.assertRaises(ips_parse.ReadError),
+            ):
+                ips_parse.read_report(path)

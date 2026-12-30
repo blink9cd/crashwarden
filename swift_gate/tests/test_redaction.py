@@ -23,7 +23,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 import _redact_baseline
-from _fixtures import write
+from _fixtures import unrouted, write
 
 # The base cases are reached through the module, so discovery does not collect them here a
 # second time; the fakes' names are shared, not restated.
@@ -326,6 +326,7 @@ class InjectedHomeCliTests(test_signing._CliCase):
             mock.patch.object(swift_gate, "_run_codesign", self.codesign),
             mock.patch.object(swift_gate, "_run_git", self.git),
             mock.patch.object(swift_gate, "locate_swift", return_value="swift"),
+            unrouted(),
             redirect_stdout(out),
             redirect_stderr(err),
         ):

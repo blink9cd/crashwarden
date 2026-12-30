@@ -1,8 +1,11 @@
 """Presence snapshot of live source reports matched into crashkeep's archive.
 
 Each `--mode run` writes `<state>/presence.json` alongside `last.json` so downstream readers
-such as `crashsieve` can classify archived `.ips`, `.hang`, and `.dmp` reports as active,
-retired, or deleted without touching macOS source folders or Crashpad discovery.
+such as `crashsieve` can classify archived `.ips`, `.hang`, `.panic`, and `.dmp` reports as
+active, retired, or deleted without touching the system's crash folders or searching for
+others. On
+Windows only `.dmp` files are kept, and none is ever retired: its crash folders have no
+`Retired` folder, so an archived dump there is active or deleted.
 
 Importing this module puts the shared `atomic_write` library on `sys.path` through `ck_libs`,
 so it imports alone as well as from the entry point.
@@ -30,8 +33,8 @@ PRESENCE_FORMAT = 1
 MAX_PRESENCE_BYTES = 4 * 1024 * 1024
 STATE_FILE_MODE = 0o600
 STATE_DIR_MODE = 0o700
-#: Watched source report extensions tracked for macOS pruning; inbox files are excluded.
-SOURCE_SUFFIXES = (".ips", ".hang", ".dmp")
+#: Source report extensions tracked for the system's pruning; inbox files are excluded.
+SOURCE_SUFFIXES = (".ips", ".hang", ".panic", ".dmp")
 
 
 @dataclass(frozen=True)
@@ -50,12 +53,12 @@ class PresenceTooLarge(OSError):
 
 
 def is_source_report_name(name: str) -> bool:
-    """True when `name` is a watched source report (`.ips`, `.hang`, or `.dmp`)."""
-    return name.endswith(SOURCE_SUFFIXES)
+    """True when `name` is a watched source report (`.ips`, `.hang`, `.panic`, or `.dmp`)."""
+    return name.lower().endswith(SOURCE_SUFFIXES)
 
 
 def archived_source_reports(archive: Path) -> set[str]:
-    """Relative POSIX paths of every regular `.ips`, `.hang`, or `.dmp` file under `archive`.
+    """Relative POSIX paths of every regular `.ips`, `.hang`, `.panic`, or `.dmp` file under `archive`.
 
     Symlinks are never followed, and files vanishing mid-walk are silently skipped.
     """

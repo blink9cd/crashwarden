@@ -118,7 +118,7 @@ def _bare_entry(row: EntryView) -> EntryView:
     """*row* without its newest signature's stack or its signature list, which it counts."""
     return replace(
         row,
-        newest=_bare(row.newest),
+        newest=None if row.newest is None else _bare(row.newest),
         signatures=(),
         signatures_hidden=row.signature_count,
     )

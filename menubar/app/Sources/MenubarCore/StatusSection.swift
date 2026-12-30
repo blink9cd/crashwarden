@@ -34,7 +34,8 @@ public struct WallTime: Sendable {
 
 /// The STATUS section's rows: when crashsieve last built the waiting list, when
 /// devicepull last copied from a device, and crashkeep's saved-from-pruning summary.
-/// A row whose answer is unknown is left out.
+/// A row whose answer is unknown is left out, and one from an answer its tool has been slow
+/// since shows when that answer came.
 public enum StatusSection {
   /// The label of devicepull's status row giving its newest copy.
   static let lastPullLabel = "last pull"
@@ -55,13 +56,14 @@ public enum StatusSection {
           value: text(checked, now: time.now, calendar: time.calendar)))
     }
     if let pulled = lastPull(board) {
+      let value = text(pulled, now: time.now, calendar: time.calendar)
       result.append(
         StatusLine(
-          label: MenuText.devicesPulled,
-          value: text(pulled, now: time.now, calendar: time.calendar)))
+          label: MenuText.devicesPulled, value: dated(value, row: board.row(for: .devicepull))))
     }
     if let summary = saved(board) {
-      result.append(StatusLine(label: MenuText.saved, value: summary))
+      result.append(
+        StatusLine(label: MenuText.saved, value: dated(summary, row: board.row(for: .crashkeep))))
     }
     return result
   }
@@ -99,6 +101,11 @@ public enum StatusSection {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     return Display.shown(trimmed)
+  }
+
+  /// `value` with when `row`'s answer came, when its tool has been slow since.
+  private static func dated(_ value: String, row: HealthRow) -> String {
+    row.asOf.map { MenuText.held(value, time: $0) } ?? value
   }
 
   /// `time` as its row shows it.

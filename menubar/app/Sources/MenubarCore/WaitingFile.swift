@@ -12,6 +12,33 @@ public struct WaitingRow: Equatable, Sendable {
   public let grewFrom: Int?
   /// The signature's last report, when known.
   public let last: Date?
+  /// The signature's triage tier (`large`, `medium`, `small`), when written.
+  public let size: String?
+  /// The signature's CVSS-style severity (`Critical`, `High`, `Medium`, `Low`), when written.
+  public let severity: String?
+  /// The signature's party identifier (`first-party-apple`, `third-party`, etc.), when written.
+  public let party: String?
+  /// The signature's human-readable party label, when written.
+  public let partyLabel: String?
+  /// The short error label (exception / signal), when written.
+  public let error: String?
+
+  public init(
+    signature: String, process: String, reports: Int, grewFrom: Int?, last: Date?,
+    size: String? = nil, severity: String? = nil, party: String? = nil,
+    partyLabel: String? = nil, error: String? = nil
+  ) {
+    self.signature = signature
+    self.process = process
+    self.reports = reports
+    self.grewFrom = grewFrom
+    self.last = last
+    self.size = size
+    self.severity = severity
+    self.party = party
+    self.partyLabel = partyLabel
+    self.error = error
+  }
 }
 
 /// What `waiting.json` held: when it was built, how many signatures wait, and the newest.
@@ -22,6 +49,27 @@ public struct WaitingSnapshot: Equatable, Sendable {
   public let waitingTotal: Int
   /// The newest waiting signatures, newest first, as the file lists them.
   public let rows: [WaitingRow]
+  /// Every waiting signature the file names, listed or not, with its report count.
+  public let reports: [String: Int]
+  /// When the newest report of each came, for those the file gives a time.
+  public let newest: [String: Date]
+  /// Every waiting burst the file names, by id.
+  public let bursts: [String]
+
+  /// A snapshot whose `reports` name the listed `rows` too, as an older file, which names
+  /// nothing else, leaves them.
+  public init(
+    built: Date, waitingTotal: Int, rows: [WaitingRow], reports: [String: Int] = [:],
+    newest: [String: Date] = [:], bursts: [String] = []
+  ) {
+    self.built = built
+    self.waitingTotal = waitingTotal
+    self.rows = rows
+    let listed = rows.map { ($0.signature, $0.reports) }
+    self.reports = reports.merging(listed) { _, listed in listed }
+    self.newest = newest
+    self.bursts = bursts
+  }
 }
 
 /// What reading `waiting.json` gave: a snapshot, or why it cannot be judged.
@@ -91,15 +139,50 @@ public enum WaitingFile {
     guard built.timeIntervalSince(now) <= futureSlack else { throw .future }
     let total = try object.object("groups").integer("waiting")
     let rows = try object.objects("waiting").map(row(of:))
-    // A count below the rows the file lists (zero beside a non-empty list, or a negative
-    // count, among them) is a writer at odds with itself: refused, so the menu never shows
-    // rows under "None" or counts a negative number more.
-    guard total >= rows.count else { throw .badKey("groups.waiting") }
+    let reports = named(top["signatures"])
+    let bursts = namedBursts(top["bursts"])
+    // A count below the rows or named findings the file lists (zero beside a non-empty list,
+    // or a negative count, among them) is a writer at odds with itself: refused, so the menu
+    // never shows rows under "None" or counts a negative number more.
+    guard total >= rows.count, total >= reports.count + bursts.count else {
+      throw .badKey("groups.waiting")
+    }
     // Checked last, so a stale file is one that fails for nothing else: the only kind of
     // file a switched-off alert agent excuses.
     guard now.timeIntervalSince(built) <= staleAfter else { throw .stale(built: built) }
     return WaitingSnapshot(
-      built: built, waitingTotal: total, rows: firstOfEach(rows.filter(isListable)))
+      built: built, waitingTotal: total, rows: firstOfEach(rows.filter(isListable)),
+      reports: reports, newest: times(top["newest"]),
+      bursts: bursts)
+  }
+
+  /// The well-formed names of `value`, the file's signatures with their report counts. The
+  /// key was added within format 1, so one missing or malformed names nothing: what it would
+  /// have named is still counted, and only cannot be acknowledged.
+  private static func named(_ value: Any?) -> [String: Int] {
+    guard let raw = value as? [String: Any] else { return [:] }
+    var out: [String: Int] = [:]
+    for (key, item) in raw where isSignature(key) {
+      guard let number = item as? NSNumber,
+        CFGetTypeID(number) != CFBooleanGetTypeID()
+      else { continue }
+      let count = number.intValue
+      if Double(count) == number.doubleValue, count >= 1 {
+        out[key] = count
+      }
+    }
+    return out
+  }
+
+  /// The newest report of each signature in `value`, by the same rule.
+  private static func times(_ value: Any?) -> [String: Date] {
+    (value as? [String: String] ?? [:]).filter { isSignature($0.key) }
+      .compactMapValues(ISOInstant.instant)
+  }
+
+  /// The well-formed burst ids of `value`, each once, by the same rule.
+  private static func namedBursts(_ value: Any?) -> [String] {
+    Set((value as? [String] ?? []).filter(isSignature)).sorted()
   }
 
   /// `rows` with each signature's later rows dropped, so a repeated one is listed once,
@@ -117,7 +200,12 @@ public enum WaitingFile {
       process: Display.shown(try object.string("process")),
       reports: try object.integer("reports"),
       grewFrom: try object.isNull("grew_from") ? nil : object.integer("grew_from"),
-      last: try object.isNull("last") ? nil : object.instant("last"))
+      last: try object.isNull("last") ? nil : object.instant("last"),
+      size: try object.optionalString("size").map(Display.shown),
+      severity: try object.optionalString("severity").map(Display.shown),
+      party: try object.optionalString("party").map(Display.shown),
+      partyLabel: try object.optionalString("party_label").map(Display.shown),
+      error: try object.optionalString("error").map(Display.shown))
   }
 
   /// Whether `row` may be shown: a well-formed signature and at least one report. Any other
@@ -191,6 +279,13 @@ private struct JSONObject {
   func string(_ key: String) throws(WaitingProblem) -> String {
     guard let value = values[key] as? String else { throw .badKey(named(key)) }
     return value
+  }
+
+  /// The string under `key`, or nil when `key` is absent or JSON null; any other type fails.
+  func optionalString(_ key: String) throws(WaitingProblem) -> String? {
+    guard let value = values[key], !(value is NSNull) else { return nil }
+    guard let text = value as? String else { throw .badKey(named(key)) }
+    return text
   }
 
   /// The ISO 8601 instant, with its offset, under `key`.

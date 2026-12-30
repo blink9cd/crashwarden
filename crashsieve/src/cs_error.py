@@ -18,7 +18,7 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
-from cs_row import Row
+from cs_row import Row, SanitizerRow
 
 #: The OS families, in the order the page lists them; anything unrecognized is "Other".
 OS_FAMILIES: Final = ("macOS", "iOS", "tvOS", "watchOS", "visionOS", "Other")
@@ -141,6 +141,8 @@ def error_detail(row: Row) -> str:
 
 def sample_stack(row: Row) -> tuple[str, ...]:
     """*row*'s first ``STACK_FRAMES`` frames whose symbol is known, top first."""
+    if isinstance(row, SanitizerRow) and row.display_frames:
+        return row.display_frames[:STACK_FRAMES]
     known = (frame for frame, symbol in zip(row.frames, row.symbols) if symbol)
     return tuple(known)[:STACK_FRAMES]
 

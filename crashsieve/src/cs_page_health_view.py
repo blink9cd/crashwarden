@@ -2,7 +2,7 @@
 
 A healthy row is a dot, the agent's name, its verdict word and its status line clipped to
 ``STATUS_CAP``; so is a row switched off, whose word is Off and whose class is its own, so
-a choice never reads as Healthy. Any other row is a disclosure: its summary is the dot, name and word, and it
+a choice never reads as Healthy, and so is one too slow to answer, whose word is Waiting. Any other row is a disclosure: its summary is the dot, name and word, and it
 opens to the whole status line (clipped only at ``FULL_STATUS_CAP``, a safety bound) and the
 command that asks the agent again. The verdict is a word, so it never rests on the dot's
 color alone.
@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final
 
-from cs_page_health import ATTENTION, HEALTHY, UNJUDGED, Health
+from cs_page_health import ATTENTION, HEALTHY, UNJUDGED, WAITING, Health
 from cs_page_text import STATUS_CAP, Markup, element, join, plain, text
 
 #: The most characters an opened row shows of its status line.
@@ -29,6 +29,9 @@ HEALTH_WORDS: Final = {
 #: The word and class suffix of an agent switched off: neither healthy nor a problem.
 OFF_WORD: Final = "Off"
 _OFF_CLASS: Final = "off"
+#: The word and class suffix of an agent too slow to answer, which is no problem either.
+WAITING_WORD: Final = "Waiting"
+_WAITING_CLASS: Final = "wait"
 _NL: Final = Markup("\n")
 
 
@@ -81,6 +84,8 @@ def _row(row: Health) -> Markup:
     """One agent's sidebar row."""
     if row.off:
         return element("li", _closed(row, OFF_WORD), cls=f"h h{_OFF_CLASS}")
+    if row.code == WAITING:
+        return element("li", _closed(row, WAITING_WORD), cls=f"h h{_WAITING_CLASS}")
     code = row.code if row.code in HEALTH_WORDS else UNJUDGED
     if code == HEALTHY:
         body = _closed(row, HEALTH_WORDS[code])

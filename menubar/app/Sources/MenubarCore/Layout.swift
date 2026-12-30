@@ -6,7 +6,7 @@ import Foundation
 /// `LayoutTests` fails when the two disagree, so the file stays the one source.
 public enum Layout {
   /// The app's version, the `version` key, which is crashwarden's own.
-  public static let version = "0.5.0"
+  public static let version = "0.5.1"
   /// The app's bundle identifier and log subsystem, the `bundle_id` key.
   public static let bundleID = "local.crashwarden.menubar"
   /// The launch agent's label, the `launchd_label` key.
@@ -19,6 +19,8 @@ public enum Layout {
   public static let executable = "crashwarden-menubar"
   /// The data folder, relative to the home folder, the `data_dir` key.
   public static let dataDir = "Library/Application Support/crashwarden/menubar"
+  /// The Applications folder, relative to the home folder, the `app_dir` key.
+  public static let appDir = "Applications"
   /// The settings install writes, relative to the home folder, the `settings_file` key.
   public static let settingsFile = "Library/Application Support/crashwarden/menubar/settings.json"
   /// The signing setting, relative to the home folder, the `signing_config` key.
@@ -30,6 +32,9 @@ public enum Layout {
   /// devicepull's agent label, which the Check action starts before crashsieve's alert
   /// agent, the `devicepull_label` key.
   public static let devicepullLabel = "local.devicepull"
+  /// crashkeep's agent label, which the Check action starts after the pull, the
+  /// `crashkeep_label` key.
+  public static let crashkeepLabel = "local.crashkeep"
 }
 
 /// Every file and folder the app reads, derived under one home folder.
@@ -37,8 +42,10 @@ public enum Layout {
 /// The home is always given, never looked up here, so a test passes a folder of its own
 /// and nothing reaches the real one.
 public struct MenubarPaths: Equatable, Sendable {
-  /// The data folder: the settings and the installed app.
+  /// The data folder: the settings and logs.
   public let dataDir: URL
+  /// The folder holding the installed app bundle.
+  public let appDir: URL
   /// The settings file the app reads at start.
   public let settingsFile: URL
   /// The installed app bundle.
@@ -53,8 +60,9 @@ public struct MenubarPaths: Equatable, Sendable {
   /// Every path, each under `home`.
   public init(home: URL) {
     dataDir = home.appendingPathComponent(Layout.dataDir, isDirectory: true)
+    appDir = home.appendingPathComponent(Layout.appDir, isDirectory: true)
     settingsFile = home.appendingPathComponent(Layout.settingsFile)
-    appBundle = dataDir.appendingPathComponent(Layout.appName, isDirectory: true)
+    appBundle = appDir.appendingPathComponent(Layout.appName, isDirectory: true)
     signingConfig = home.appendingPathComponent(Layout.signingConfig)
     launchAgentsDir = home.appendingPathComponent(Layout.launchAgentsDir, isDirectory: true)
     launchAgentPlist = launchAgentsDir.appendingPathComponent("\(Layout.launchdLabel).plist")

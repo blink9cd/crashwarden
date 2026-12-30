@@ -5,7 +5,7 @@ import Testing
 @testable import MenubarCore
 
 @Test func theCheckKickstartsTheAlertAgentWithoutKilling() {
-  let command = CheckCommands.alertCommand(uid: 501)
+  let command = CheckCommands.startCommand(.alertAgent, uid: 501)
   #expect(command.executable == "/bin/launchctl")
   #expect(command.arguments == ["kickstart", "gui/501/local.crashsieve.alert"])
   #expect(!command.arguments.contains("-k"))
@@ -13,9 +13,13 @@ import Testing
 }
 
 @Test func aSuccessfulKickstartHasNoFailureLine() {
-  for step in [CheckStep.devicePull, .alertAgent] {
+  for step in [CheckStep.devicePull, .crashkeep, .alertAgent] {
     #expect(CheckCommands.failure(for: .exited(code: 0, output: Data("x".utf8)), step: step) == nil)
   }
+}
+
+@Test func aKickstartThatTimedOutIsNoFailure() {
+  #expect(CheckCommands.failure(for: .timedOut, step: .devicePull) == nil)
 }
 
 @Test(arguments: [
@@ -23,7 +27,6 @@ import Testing
     CommandOutcome.exited(code: 113, output: Data()), CheckStep.alertAgent,
     "Check for new crashes failed: the alert agent: launchctl exited 113"
   ),
-  (.timedOut, .devicePull, "Check for new crashes failed: the device pull: launchctl timed out"),
   (
     .couldNotStart("posix_spawn: denied"), .alertAgent,
     "Check for new crashes failed: the alert agent: launchctl could not start: posix_spawn: denied"

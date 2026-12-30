@@ -17,10 +17,14 @@ from unittest import mock
 
 import _dp_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import dp_config
+import dp_edit
+import dp_lock
 import dp_switch
 from _dp_cli_case import CliCase
 from hypothesis import given
 from hypothesis import strategies as st
+
+import run_lock  # findable only once dp_lock is imported
 
 BEFORE = """# my devices
 stale_days = 7
@@ -273,6 +277,23 @@ class WriteConfigTest(unittest.TestCase):
             sorted(p.name for p in self.folder.iterdir()), [self.path.name]
         )
 
+    def test_the_text_is_on_disk_before_it_is_renamed_into_place(self) -> None:
+        order = mock.Mock()
+        with (
+            mock.patch.object(os, "fsync", order.fsync),
+            mock.patch.object(os, "replace", order.replace),
+        ):
+            dp_switch.write_config(self.path, "new\n")
+        self.assertEqual([call[0] for call in order.mock_calls], ["fsync", "replace"])
+
+    def test_a_link_in_the_configs_place_is_refused(self) -> None:
+        link = self.folder / "link.toml"
+        link.symlink_to(self.path)
+        with self.assertRaisesRegex(OSError, "is a link"):
+            dp_switch.write_config(link, "new\n")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), BEFORE)
+
     def test_a_write_failing_before_the_replace_leaves_the_old_file_whole(self) -> None:
         with (
             mock.patch.object(os, "replace", side_effect=OSError("disk full")),
@@ -329,11 +350,16 @@ class SetDeviceCliTest(CliCase):
         self.assertEqual(self.config_text(), before)
 
     def test_a_missing_config_is_refused(self) -> None:
+        self.config.parent.mkdir()
         code = self.main(
             "--mode", "set-device", "--id", "device-one", "--enabled", "true"
         )
         self.assertEqual(code, 2)
-        self.assertTrue(self.out.getvalue().startswith("set-device: cannot read "))
+        self.assertEqual(
+            self.out.getvalue(),
+            f"set-device: cannot read {self.config}: [Errno 2] No such file or "
+            f"directory: '{self.config}'\n",
+        )
         self.assertFalse(self.config.exists())
 
     def test_an_invalid_config_is_refused_and_kept(self) -> None:
@@ -368,6 +394,22 @@ class SetDeviceCliTest(CliCase):
         self.assertEqual(code, 2)
         self.assertEqual(self.out.getvalue(), "set-device: cannot write: disk full\n")
 
+    def test_a_config_another_edit_holds_is_refused(self) -> None:
+        self.write_config()
+        before = self.config_text()
+        held = run_lock.acquire(self.state / dp_edit.CONFIG_LOCK_NAME, private=True)
+        assert held is not None
+        with held, mock.patch.object(dp_lock, "LOCK_WAITS", ()):
+            code = self.main(
+                "--mode", "set-device", "--id", "device-one", "--enabled", "false"
+            )
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            self.out.getvalue(),
+            "set-device: another devicepull is changing the config; try again\n",
+        )
+        self.assertEqual(self.config_text(), before)
+
     def test_set_device_needs_both_its_options(self) -> None:
         for argv in (("--id", "device-one"), ("--enabled", "true")):
             with self.subTest(argv=argv):
@@ -381,8 +423,16 @@ class SetDeviceCliTest(CliCase):
         code = self.main("--mode", "run", "--id", "device-one")
         self.assertEqual(code, 2)
         self.assertIn(
-            "--id and --enabled are for --mode set-device only", self.err.getvalue()
+            "--id is for --mode set-device, snooze, unsnooze, add-device",
+            self.err.getvalue(),
         )
+        self.assertFalse(self.state.exists())
+
+    def test_enabled_is_refused_outside_set_device(self) -> None:
+        self.write_config()
+        code = self.main("--mode", "snooze", "--id", "device-one", "--enabled", "true")
+        self.assertEqual(code, 2)
+        self.assertIn("--enabled is for --mode set-device only", self.err.getvalue())
         self.assertFalse(self.state.exists())
 
     def test_an_enabled_word_other_than_true_or_false_is_refused(self) -> None:

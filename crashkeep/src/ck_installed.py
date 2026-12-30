@@ -17,6 +17,9 @@ It names the sanitizer `inbox` install watched, as resolved from the config, or 
 none. A record written before this key existed reads it as None, which is right: no earlier
 install watched an inbox, so a config naming one since is an edit to report.
 
+`devices` says install watched the shared folder added devices use. A record written before
+this key existed reads it as false, so status asks for the one reinstall that agent needs.
+
 The record is read back from disk, so its parser treats the file as untrusted: anything
 malformed or oversized raises `RecordError`, which status shows as one attention line.
 
@@ -62,6 +65,9 @@ class InstallRecord:
     discovered: tuple[str, ...] | None = None
     #: The inbox install watched, as the config resolved it; None for none.
     inbox: str | None = None
+    #: Whether install watched the shared devices folder; False for a record written before
+    #: it did, which parsing reads as False.
+    devices: bool = True
 
 
 def record_for(
@@ -96,6 +102,7 @@ def record_bytes(record: InstallRecord) -> bytes:
         "sources": list(record.sources),
         "daily_at": dict(record.daily_at),
         "inbox": record.inbox,
+        "devices": record.devices,
     }
     if record.discovered is not None:
         made["discovered"] = list(record.discovered)
@@ -136,12 +143,19 @@ def parse_install_record(data: bytes) -> InstallRecord:
     inbox = obj.get("inbox")
     if inbox is not None and not isinstance(inbox, str):
         raise RecordError("its `inbox` is neither a path nor null")
+    devices = obj.get("devices", False)
+    if not isinstance(devices, bool):
+        raise RecordError("its `devices` is not true or false")
     if "discovered" not in obj:
-        return InstallRecord(tuple(sources), dict(daily_at), inbox=inbox)
+        return InstallRecord(
+            tuple(sources), dict(daily_at), inbox=inbox, devices=devices
+        )
     discovered = obj["discovered"]
     if not ck_state.is_names(discovered, report_folders=True):
         raise RecordError("its `discovered` is not a list of crash folder names")
-    return InstallRecord(tuple(sources), dict(daily_at), tuple(discovered), inbox)
+    return InstallRecord(
+        tuple(sources), dict(daily_at), tuple(discovered), inbox, devices
+    )
 
 
 def write_install_record(state: Path, record: InstallRecord) -> None:
@@ -159,7 +173,9 @@ def read_install_record(state: Path) -> InstallRecord | None:
     :raises OSError: the file is there but cannot be read.
     """
     try:
-        data = record_path(state).read_bytes()
+        data = atomic_write.read_bytes_nofollow(
+            record_path(state), max_bytes=MAX_RECORD_BYTES
+        ).data
     except FileNotFoundError:
         return None
     return parse_install_record(data)

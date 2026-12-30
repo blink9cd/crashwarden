@@ -12,6 +12,8 @@ Builds go to a scratch dir under the system temp dir, never into the checkout, a
 base is made the user's alone; a ``--scratch-path`` base is judged as found instead,
 never chmodded, and a link there is refused rather than followed. Either base's parent must
 be the user's or root's, and the package's dir is made through the judged base's descriptor.
+Each package's dir records its package's path, and a run prunes the sibling dirs whose
+recorded package is gone (``src/swgate_prune.py``), so deleted worktrees leave no build.
 
 Findings are reported as ``CODE path:line: message`` (``CODE path: message`` for a
 file- or package-level finding):
@@ -37,6 +39,7 @@ Needs Python 3.12+, the floor pyproject.toml names.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import shutil
 import subprocess
@@ -48,10 +51,12 @@ from pathlib import Path
 # directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bounded_run"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "help_formatter"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scratch_layout"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stdio_utf8"))
 
 import bounded_run  # noqa: E402 - import follows the sys.path bootstrap above
 import help_formatter  # noqa: E402 - import follows the sys.path bootstrap above
+import scratch_layout  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
 
 # This tool's own private modules, one level down. `_run_swift` stays HERE, and `main`
@@ -127,6 +132,8 @@ def _run_git(  # pragma: no cover - real subprocess seam, faked in tests
 
 def _expanded_path(text: str) -> Path:
     """*text* as a path with a leading ``~`` expanded, for a symbolic --help default."""
+    if "\x00" in text:
+        raise argparse.ArgumentTypeError("path must not contain NUL bytes")
     return Path(text).expanduser()
 
 
@@ -160,6 +167,19 @@ def locate_swift(explicit: str | None, platform_name: str) -> str | None:
     return explicit if Path(explicit).is_file() else None
 
 
+def _positive_finite_float(raw: str) -> float:
+    """Argparse type: finite positive float (> 0)."""
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float value: {raw!r}") from exc
+    if not math.isfinite(value) or value <= 0.0:
+        raise argparse.ArgumentTypeError(
+            f"must be a finite positive number, got {raw!r}"
+        )
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (named options only; defaults shown in --help)."""
     parser = argparse.ArgumentParser(
@@ -186,15 +206,20 @@ def build_parser() -> argparse.ArgumentParser:
             "or malformed macos_floor or config, an untrusted dump or export, a scratch "
             "dir that cannot be created, secured or cleared, any other OS error, or with "
             "--sign a malformed signing setting, one inside a checkout, a git that cannot "
-            "answer, or no codesign)."
+            "answer, or no codesign). Trust boundary: swift package dump-package, swift "
+            "build, and swift test compile and execute Package.swift manifests, build-tool "
+            "plugins, and package tests; run swift_gate only on trusted packages."
         ),
     )
     parser.add_argument(
-        "--path", required=True, type=Path, help="A directory holding SwiftPM packages."
+        "--path",
+        required=True,
+        type=help_formatter.cli_path,
+        help="A directory holding SwiftPM packages.",
     )
     parser.add_argument(
         "--exclude",
-        type=Path,
+        type=help_formatter.cli_path,
         action="append",
         default=[],
         metavar="PATH",
@@ -214,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scratch-path",
-        type=Path,
+        type=help_formatter.cli_path,
         default=None,
         help="Base dir for build scratch, one hashed subdir per package; when omitted, "
         "swift_gate under the system temp dir, created or tightened to mode 0700. A "
@@ -226,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout-seconds",
-        type=float,
+        type=_positive_finite_float,
         default=DEFAULT_TIMEOUT_SECONDS,
         help="Per-call timeout in seconds; a timeout fails the gate rather than hanging it.",
     )
@@ -289,9 +314,17 @@ def main(argv: Sequence[str] | None = None, *, home: Path | None = None) -> int:
     signing setting's, and those in codesign's output. It defaults to the running user's,
     read at run time.
     """
+    # First, before any child or the default scratch base reads it: the harness's shell
+    # overrides TMPDIR (swift_gate.md).
+    scratch_layout.adopt_routed_tmpdir()
     stdio_utf8.force_utf8_streams(sys.stdout, sys.stderr)
     parser = build_parser()
     args = parser.parse_args(argv)
+    if not math.isfinite(args.min_percent) or not (0.0 <= args.min_percent <= 100.0):
+        parser.error(
+            "--min-percent must be a finite number between 0 and 100, "
+            f"got {args.min_percent}"
+        )
     if not args.path.is_dir():
         parser.error(f"--path {args.path} is not a directory")
     home_dir = home_or_default(home)
@@ -300,8 +333,11 @@ def main(argv: Sequence[str] | None = None, *, home: Path | None = None) -> int:
         excludes = (*config.excludes, *(item.resolve() for item in args.exclude))
         discovery = discover(args.path, excludes)
         if discovery.status == SUBJECT_NOTHING:
-            shown = render_path(discovery.root, home_dir)
-            print(f"{shown}: no Swift found; nothing to gate (skipped).")
+            if args.json:
+                print(format_results((), args.min_percent, as_json=True, home=home_dir))
+            else:
+                shown = render_path(discovery.root, home_dir)
+                print(f"{shown}: no Swift found; nothing to gate (skipped).")
             return 0
         refusal = _refusal(discovery, home_dir)
         if refusal is not None:

@@ -1,7 +1,7 @@
 """Read crashkeep's presence.json snapshot and classify archived reports.
 
 `presence.json` sits beside crashkeep's `last.json` in its state folder and lists which
-archived source reports (`.ips`, `.hang`, `.dmp`) are still live in an active source folder
+archived source reports (`.ips`, `.hang`, `.panic`, `.dmp`) are still live in an active source folder
 or in a `Retired` folder. Any archived source report absent from both sets is treated as
 deleted from macOS's source folders when the snapshot is marked `complete`.
 
@@ -28,7 +28,7 @@ PRESENCE_NAME: Final = "presence.json"
 PRESENCE_FORMAT: Final = 1
 MAX_PRESENCE_BYTES: Final = 4 * 1024 * 1024
 #: Source report suffixes tracked by crashkeep (sanitizer inbox files are excluded).
-SOURCE_SUFFIXES: Final = (".ips", ".hang", ".dmp")
+SOURCE_SUFFIXES: Final = (".ips", ".hang", ".panic", ".dmp")
 #: Report source states shown on the sweep page.
 RETIRED: Final = "retired"
 DELETED: Final = "deleted"
@@ -171,7 +171,7 @@ def _classify_relative(rel: str, presence: Presence) -> str:
 
 def classify_file(path: Path, presence: Presence | None) -> str:
     """Return ``""``, ``"retired"``, or ``"deleted"`` for *path* under *presence*."""
-    if presence is None or not path.name.endswith(SOURCE_SUFFIXES):
+    if presence is None or not path.name.lower().endswith(SOURCE_SUFFIXES):
         return ""
     archive_resolved = _resolve_path(presence.archive)
     if archive_resolved is None:
@@ -200,7 +200,7 @@ def archive_counts(
     deleted = 0
     for row in rows:
         path = Path(row.file)
-        if not path.name.endswith(SOURCE_SUFFIXES):
+        if not path.name.lower().endswith(SOURCE_SUFFIXES):
             continue
         rel = _relative_to_archive(path, archive_resolved)
         if rel is None:

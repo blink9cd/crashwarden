@@ -37,6 +37,7 @@ _TEXT_PAIRS = (
     ("warn-fg", "warn-bg"),
     ("warn-fg", "card"),
     ("bad-fg", "bad-bg"),
+    ("on-accent", "bad-fg"),
 )
 #: A six-digit hex color.
 _HEX = re.compile(r"#[0-9a-f]{6}\b")
@@ -176,19 +177,27 @@ class RuleTests(unittest.TestCase):
         self.assertNotIn("text-transform", _rule("h3.os"))
 
     def test_each_size_is_a_labeled_pill_on_a_readable_pair(self) -> None:
-        """Large, Medium and Small draw on pairs the contrast test already holds."""
+        """Critical, High, Medium, Low, and party pills draw on held contrast pairs."""
         for size, pair in (
-            ("large", "var(--bad-bg); color: var(--bad-fg)"),
+            ("critical", "var(--bad-fg); color: var(--on-accent)"),
+            ("high", "var(--bad-bg); color: var(--bad-fg)"),
             ("medium", "var(--warn-bg); color: var(--warn-fg)"),
-            ("small", "var(--pill-bg); color: var(--muted)"),
+            ("low", "var(--pill-bg); color: var(--muted)"),
         ):
             with self.subTest(size=size):
                 self.assertIn(pair, _rule(f".size-{size}"))
+        self.assertIn(
+            "var(--accent-bg); color: var(--accent-fg)", _rule(".party-first")
+        )
+        self.assertIn("var(--pill-bg); color: var(--muted)", _rule(".party-third"))
 
-    def test_an_off_row_draws_muted_on_held_pairs(self) -> None:
-        """Off is neutral: a muted dot, and a pill on the muted pair already held."""
-        self.assertIn("background: var(--muted)", _rule(".hoff .dot"))
-        self.assertIn("var(--pill-bg); color: var(--muted)", _rule(".hoff .state"))
+    def test_an_off_or_waiting_row_draws_muted_on_held_pairs(self) -> None:
+        """Both are neutral: a muted dot, and a pill on the muted pair already held."""
+        for row in (".hoff", ".hwait"):
+            with self.subTest(row):
+                self.assertIn("background: var(--muted)", _rule(f"{row} .dot"))
+                pill = "var(--pill-bg); color: var(--muted)"
+                self.assertIn(pill, _rule(f"{row} .state"))
 
     def test_the_disclosure_chevron_replaces_the_marker(self) -> None:
         """The default marker is gone; the chevron points right, and down when open."""

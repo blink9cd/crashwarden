@@ -43,9 +43,10 @@ public final class LocalFileReader: FileReader {
     return Self.readAll(descriptor, limit: limit)
   }
 
-  /// Whether anything is at `path`, by the file system's own answer.
+  /// Whether a non-directory file exists at `path`, by the file system's own answer.
   public func exists(_ path: String) -> Bool {
-    FileManager.default.fileExists(atPath: path)
+    var isDir: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
   }
 
   /// What an open that failed with `code` reads as: missing, a link refused when the file

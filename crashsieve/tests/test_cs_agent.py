@@ -24,11 +24,14 @@ cs_libs.install(Path(cs_libs.__file__))
 import cs_agent  # noqa: E402 - needs the library path installed above
 import cs_config  # noqa: E402 - as above
 import launchd_agent  # noqa: E402 - as above
+import scratch_layout  # noqa: E402 - as above
 
 _ABS = Path("/").resolve()
 HOME = _ABS / "nonexistent-home"
 # The tray this agent belongs to, found from this file and read as text, never imported.
 APP_LAYOUT = Path(__file__).resolve().parents[2] / "menubar" / "layout.json"
+#: The plist an ordinary install writes, its machine's paths left as named fields.
+PINNED_PLIST = Path(__file__).resolve().parent / "golden" / "alert-agent.plist.txt"
 _BASE = cs_agent.AgentSpec(
     home=HOME,
     python=str(_ABS / "opt" / "py" / "bin" / "python3"),
@@ -111,6 +114,19 @@ class PlistTest(unittest.TestCase):
         }
         rendered = cs_agent.render_plist(_spec(state_home=state_home))
         self.assertEqual(rendered, plistlib.dumps(expected))
+
+    def test_the_plist_bytes_are_pinned(self) -> None:
+        # Literal, so no change to the Windows task, or to plistlib's input, moves a byte.
+        paths = {
+            "python": _BASE.python,
+            "script": _BASE.script,
+            "state": _BASE.state_dir,
+            "store": _BASE.store,
+            "watch": _BASE.watch,
+            "log": _BASE.state_dir / "alert-agent.log",
+        }
+        pinned = PINNED_PLIST.read_bytes().decode("utf-8").format(**paths)
+        self.assertEqual(cs_agent.render_plist(_BASE), pinned.encode())
 
     def test_the_script_args_run_alert_on_the_store_and_state(self) -> None:
         store = _ABS / "s.toml"
@@ -220,6 +236,26 @@ class ScratchEnvironmentTest(unittest.TestCase):
         self.home = Path(tmp.name) / "home"
         self.fstab = Path(tmp.name) / "fstab"
 
+    def test_a_configured_scratch_volume_routes_tmpdir(self) -> None:
+        root = self.home / "workspace_files" / "scratch"
+        self.fstab.write_text(
+            f"UUID=0000-1111 {root} apfs rw\n", encoding="utf-8", newline="\n"
+        )
+        self.assertEqual(
+            cs_agent.scratch_environment(self.home, self.fstab),
+            {"TMPDIR": str(root / "tmp")},
+        )
+
+    def test_no_fstab_named_reads_nothing_and_routes_nothing(self) -> None:
+        # The library's reader fails if touched, so None must never reach it.
+        with mock.patch.object(
+            scratch_layout, "launchd_environment", side_effect=AssertionError("read")
+        ):
+            self.assertEqual(cs_agent.scratch_environment(self.home, None), {})
+
+    def test_the_live_fstab_is_the_systems(self) -> None:
+        self.assertEqual(cs_agent.LIVE_FSTAB, scratch_layout.DEFAULT_FSTAB)
+
     def test_no_scratch_volume_routes_nothing(self) -> None:
         self.assertEqual(cs_agent.scratch_environment(self.home, self.fstab), {})
         self.fstab.write_text(
@@ -279,6 +315,29 @@ class DriftTest(unittest.TestCase):
 class InstallTest(unittest.TestCase):
     """install, uninstall and state hand the library the right arguments."""
 
+    def test_a_homebrew_install_stores_the_paths_an_upgrade_keeps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp).resolve()
+            keg = prefix / "Cellar" / "crashwarden" / "1.0.0"
+            keg.mkdir(parents=True)
+            opt = prefix / "opt" / "crashwarden"
+            opt.parent.mkdir()
+            opt.symlink_to(keg, target_is_directory=True)
+            spec = _spec(
+                python=str(keg / "libexec" / "venv" / "bin" / "python"),
+                script=keg / "libexec" / "crashsieve.py",
+            )
+            with mock.patch.object(launchd_agent, "install_agent") as install:
+                cs_agent.install(spec, mock.sentinel.ctl)
+        program = plistlib.loads(install.call_args.kwargs["plist"])["ProgramArguments"]
+        self.assertEqual(
+            program[:2],
+            [
+                str(opt / "libexec" / "venv" / "bin" / "python"),
+                str(opt / "libexec" / "crashsieve.py"),
+            ],
+        )
+
     def test_install_hands_the_rendered_plist_to_the_library(self) -> None:
         ctl = mock.sentinel.ctl
         with mock.patch.object(launchd_agent, "install_agent") as install:
@@ -313,14 +372,6 @@ class InstallTest(unittest.TestCase):
             label=cs_agent.LABEL,
             plist_path=cs_agent.plist_path(HOME),
         )
-
-    def test_state_asks_the_library_about_the_label(self) -> None:
-        loaded = launchd_agent.AgentState.LOADED
-        with mock.patch.object(
-            launchd_agent, "agent_state", return_value=loaded
-        ) as ask:
-            self.assertIs(cs_agent.state(mock.sentinel.ctl), loaded)
-        ask.assert_called_once_with(mock.sentinel.ctl, cs_agent.LABEL)
 
 
 if __name__ == "__main__":

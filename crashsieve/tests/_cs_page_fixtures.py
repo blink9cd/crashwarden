@@ -125,7 +125,7 @@ def signature(
         earlier=earlier,
         grown_from=grown_from,
         os="macOS",
-        size="Large",
+        size="High",
         detail=DETAIL,
         stack=STACK,
     )
@@ -140,7 +140,7 @@ def entry_row(
     return EntryView(
         entry=known,
         os="macOS",
-        size="Large",
+        size="High",
         count=sum(v.count for v in views),
         newest=views[0],
         signatures=views,

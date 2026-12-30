@@ -23,11 +23,14 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
     version: "0.1.0", waiting: ready(0, []), board: HealthBoard(), settings: Sample.settings())
   #expect(menu.title == "Crashwarden")
   #expect(menu.version == "0.1.0")
-  #expect(menu.actions == [.openSweepPage, .check, .settings, .quit])
+  #expect(menu.actions == [.openTriage, .openSweepPage, .check, .settings, .addDevice, .quit])
   #expect(
     menu.actions.map(\.title) == [
-      "Open crash report page", "Check for new crashes now", "Settings", "Quit",
+      "Open triage…", "Open status page", "Check for new crashes now", "Settings",
+      "Add device…", "Quit",
     ])
+  #expect(menu.actions.map(\.shortcut) == ["o", nil, "r", ",", nil, "q"])
+  #expect(menu.actions.map(\.symbol).allSatisfy { !$0.isEmpty })
   #expect(menu.healthHeader == "HEALTH")
 }
 
@@ -39,9 +42,15 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
 }
 
 @Test func aFewRowsShowEachWithItsCountAndGrowth() {
+  let severe = WaitingRow(
+    signature: "0123456789ab", process: "SampleApp", reports: 4, grewFrom: 2, last: nil,
+    size: "Large", severity: "Critical", error: "EXC_BAD_ACCESS")
+  let legacy = WaitingRow(
+    signature: "fedcba987654", process: "sampletool", reports: 1, grewFrom: nil, last: nil,
+    size: "Small")
   let menu = MenuModel.build(
     version: "0.1.0",
-    waiting: ready(2, [row("SampleApp", reports: 4, grewFrom: 2), row("sampletool", reports: 1)]),
+    waiting: ready(2, [severe, legacy]),
     board: HealthBoard(), settings: Sample.settings())
   #expect(menu.waitingHeader == "FINDINGS  (2)")
   #expect(
@@ -49,25 +58,26 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
       == .rows(
         [
           WaitingLine(
-            signature: "0123456789ab", process: "SampleApp", reports: "4 crashes", grew: true),
+            signature: "0123456789ab", process: "SampleApp",
+            reports: "Critical \u{00B7} EXC_BAD_ACCESS \u{00B7} 4 crashes", grew: true),
           WaitingLine(
-            signature: "0123456789ab", process: "sampletool", reports: "1 crash", grew: false),
+            signature: "fedcba987654", process: "sampletool",
+            reports: "Small \u{00B7} 1 crash", grew: false),
         ], cut: 0))
 }
 
-@Test func atMostFiveRowsShowThenTheRestAreCounted() {
-  let rows = (1...20).map { row("SampleApp\($0)") }
+@Test func everyListedRowIsThereAndTheRestAreCounted() {
+  let rows = (1...7).map { row("SampleApp\($0)") }
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(18, rows), board: HealthBoard(), settings: Sample.settings())
   guard case .rows(let lines, let cut) = menu.waiting else {
     Issue.record("no rows")
     return
   }
-  #expect(MenuModel.waitingRowLimit == 5)
-  #expect(lines.map(\.process) == (1...5).map { "SampleApp\($0)" })
+  #expect(lines.map(\.process) == (1...7).map { "SampleApp\($0)" })
   // The kit's note words the rest, the rows only the crash report page shows.
-  #expect(cut == 13)
-  #expect(MenuWords.moreOnPage(cut) == "13 more on the page")
+  #expect(cut == 11)
+  #expect(MenuWords.moreOnPage(cut) == "11 more on the page")
 }
 
 @Test func waitingCountedButNoneListedShowsOnlyTheMoreLine() {
@@ -104,10 +114,13 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
 @Test func theActionsFallIntoThreeGroupsSplitAboveSettingsAndQuit() {
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(0, []), board: Sample.board(), settings: Sample.settings())
-  #expect(menu.actionGroups == [[.openSweepPage, .check], [.settings], [.quit]])
+  #expect(
+    menu.actionGroups == [
+      [.openTriage, .openSweepPage, .check], [.settings, .addDevice], [.quit],
+    ])
   #expect(
     MenuModel.unconfigured(.missing, version: "0.1.0").actionGroups == [
-      [.openSweepPage], [.settings], [.quit],
+      [.openTriage, .openSweepPage], [.settings], [.quit],
     ])
 }
 
@@ -161,9 +174,23 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
 @Test func eachActionHasItsSymbolAndShortcut() {
   #expect(
     MenuAction.allCases.map(\.symbol) == [
-      "doc.text.magnifyingglass", "arrow.clockwise", "gearshape", "power",
+      "doc.text.magnifyingglass", "doc.text", "arrow.clockwise", "gearshape", "plus",
+      "power",
     ])
-  #expect(MenuAction.allCases.map(\.shortcut) == ["o", "r", ",", "q"])
+  #expect(MenuAction.allCases.map(\.shortcut) == ["o", nil, "r", ",", nil, "q"])
+}
+
+@Test func addDeviceShowsBelowSettingsWheneverDevicepullIsNamed() {
+  // With no device set up, and before devicepull answers, too.
+  for board in [Sample.board(devicepullRows: [["setup", "none"]]), HealthBoard()] {
+    let menu = MenuModel.build(
+      version: "0.1.0", waiting: ready(0, []), board: board, settings: Sample.settings())
+    #expect(menu.actions.suffix(3) == [.settings, .addDevice, .quit])
+  }
+  let without = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: Sample.board(),
+    settings: Sample.settingsWithoutDevicepull)
+  #expect(without.actions == [.openTriage, .openSweepPage, .check, .settings, .quit])
 }
 
 @Test func aDividerSitsAboveSettingsAndQuit() {
@@ -178,37 +205,50 @@ private func ready(_ total: Int, _ rows: [WaitingRow]) -> WaitingRead {
 }
 
 @Test func aSwitchedOffRowShowsItsNameOnly() {
-  // Its hollow ring says off; VoiceOver reads the ring as MenuText.lightName(.off).
+  // Its hollow ring says off; VoiceOver reads the ring as the kit says it.
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(0, []), board: Sample.board(off: [.crashkeep]),
     settings: Sample.settings())
-  #expect(menu.health[0] == HealthLine(name: "crashkeep", light: .off, detail: "", problem: nil))
+  #expect(menu.health[0] == HealthLine(name: "crashkeep", light: .off, detail: "", help: nil))
   #expect(menu.health[1].detail == "healthy")
 }
 
 @Test func healthRowsFollowTheBoard() {
   var board = HealthBoard(tools: [.crashkeep, .crashsieve])
-  board.record(HealthJudge.row(for: .crashsieve, outcome: .timedOut))
+  board.record(HealthJudge.row(for: .crashsieve, outcome: .couldNotStart("gone")))
   let menu = MenuModel.build(
     version: "0.1.0", waiting: ready(0, []), board: board, settings: Sample.settings())
   #expect(
     menu.health == [
-      HealthLine(name: "crashkeep", light: .pending, detail: "checking", problem: nil),
+      HealthLine(name: "crashkeep", light: .waiting, detail: "checking", help: nil),
       HealthLine(
-        name: "crashsieve", light: .unknown, detail: "cannot judge",
-        problem: "the status command timed out"),
+        name: "crashsieve", light: .unknown,
+        detail: "the status command could not start: gone",
+        help: "the status command could not start: gone", control: .acknowledge),
     ])
+}
+
+@Test func aDevicepullWithNothingSetUpHasNoHealthRow() {
+  let quiet = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []),
+    board: Sample.board(devicepullRows: [["setup", "none"]]), settings: Sample.settings())
+  #expect(quiet.health.map(\.name) == ["crashkeep", "crashsieve"])
+  var board = Sample.board()
+  board.record(HealthJudge.row(for: .devicepull, outcome: .timedOut))
+  let failing = MenuModel.build(
+    version: "0.1.0", waiting: ready(0, []), board: board, settings: Sample.settings())
+  #expect(failing.health.map(\.name) == ["crashkeep", "crashsieve", "devicepull"])
 }
 
 @Test(arguments: [
   (
     SettingsProblem.missing,
-    "Not set up yet: from crashwarden's folder, run python menubar/menubar.py --mode install"
+    "Crashwarden is not set up yet. Open triage… to run Setup."
   ),
   (
     .invalid("not the settings JSON"),
-    "The settings could not be read: not the settings JSON. From crashwarden's folder, "
-      + "run python menubar/menubar.py --mode install again."
+    "The settings could not be read: not the settings JSON. "
+      + "Open triage… to run Setup or reinstall Crashwarden."
   ),
 ])
 func withoutSettingsTheMenuExplainsAndOffersSettingsAndQuit(
@@ -221,7 +261,7 @@ func withoutSettingsTheMenuExplainsAndOffersSettingsAndQuit(
   #expect(menu.health.isEmpty)
   // The page action stays, shown disabled with "no page yet", never hidden, and
   // Settings stays visible with its switches disabled.
-  #expect(menu.actions == [.openSweepPage, .settings, .quit])
+  #expect(menu.actions == [.openTriage, .openSweepPage, .settings, .quit])
   #expect(menu.page == nil)
   #expect(
     menu.settings.login == SwitchRow(id: .agent(.menubar), title: "Start at login", isOn: true))

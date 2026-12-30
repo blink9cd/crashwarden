@@ -8,6 +8,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _dp_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import dp_config
@@ -34,10 +35,11 @@ class DefaultPathsTest(unittest.TestCase):
         )
 
     def test_the_config_follows_xdg_config_home(self) -> None:
-        env = {"XDG_CONFIG_HOME": "/xdg"}
+        xdg = Path("/xdg").resolve()
+        env = {"XDG_CONFIG_HOME": str(xdg)}
         self.assertEqual(
             dp_config.default_config_path(env, HOME),
-            Path("/xdg/crashwarden/devicepull.toml"),
+            xdg / "crashwarden" / "devicepull.toml",
         )
 
     def test_the_state_is_under_local_state(self) -> None:
@@ -47,9 +49,18 @@ class DefaultPathsTest(unittest.TestCase):
         )
 
     def test_the_state_follows_xdg_state_home(self) -> None:
-        env = {"XDG_STATE_HOME": "/xdgs"}
+        xdg = Path("/xdgs").resolve()
+        env = {"XDG_STATE_HOME": str(xdg)}
+        self.assertEqual(dp_config.default_state_dir(env, HOME), xdg / "devicepull")
+
+    def test_relative_xdg_is_ignored(self) -> None:
         self.assertEqual(
-            dp_config.default_state_dir(env, HOME), Path("/xdgs/devicepull")
+            dp_config.default_config_path({"XDG_CONFIG_HOME": "relative/cfg"}, HOME),
+            HOME / ".config" / "crashwarden" / "devicepull.toml",
+        )
+        self.assertEqual(
+            dp_config.default_state_dir({"XDG_STATE_HOME": "relative/state"}, HOME),
+            HOME / ".local" / "state" / "devicepull",
         )
 
 
@@ -80,6 +91,11 @@ class ParseConfigTest(unittest.TestCase):
             ),
         )
 
+    def test_no_device_yet_is_a_config(self) -> None:
+        for text in ("stale_days = 7\n", "devices = []\n", ""):
+            with self.subTest(text):
+                self.assertEqual(_parse(text).devices, ())
+
     def test_a_bare_tilde_is_the_home_folder(self) -> None:
         config = _parse('[[devices]]\nid = "a"\ndestination = "~"\n')
         self.assertEqual(config.devices[0].destination, HOME)
@@ -89,8 +105,7 @@ class ParseConfigTest(unittest.TestCase):
             "not toml": ("= nope", "not valid TOML"),
             "deep": ("a = " + "[" * 5000 + "]" * 5000, "not valid TOML"),
             "unknown key": ("color = 1\n" + ONE_DEVICE, "unknown key"),
-            "no devices": ("stale_days = 7\n", "`devices`"),
-            "empty devices": ("devices = []\n", "`devices`"),
+            "devices not a list": ("devices = 3\n", "`devices`"),
             "devices not tables": ("devices = [1]\n", "`devices`"),
             "bad stale": ("stale_days = 0\n" + ONE_DEVICE, "`stale_days`"),
             "bool stale": ("stale_days = true\n" + ONE_DEVICE, "`stale_days`"),
@@ -224,7 +239,6 @@ class ParseConfigTest(unittest.TestCase):
             config = _parse(text)
         except dp_config.ConfigError:
             return
-        self.assertTrue(config.devices)
         for device in config.devices:
             self.assertTrue(device.destination.is_absolute())
 
@@ -243,10 +257,46 @@ class LoadConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(dp_config.ConfigError, "no config at"):
             dp_config.load_config(self.path, home=HOME)
 
+    def test_a_dangling_symlink_config_is_a_config_error(self) -> None:
+        with (
+            mock.patch.object(
+                Path,
+                "is_symlink",
+                autospec=True,
+                side_effect=lambda p: p == self.path,
+            ),
+            self.assertRaisesRegex(dp_config.ConfigError, "broken symbolic link"),
+        ):
+            dp_config.load_config(self.path, home=HOME)
+
+    def test_a_symlink_loop_is_a_config_error(self) -> None:
+        with (
+            mock.patch.object(
+                Path, "resolve", side_effect=RuntimeError("Symlink loop")
+            ),
+            self.assertRaisesRegex(dp_config.ConfigError, "cannot read.*Symlink loop"),
+        ):
+            dp_config.load_config(self.path, home=HOME)
+
     def test_an_unreadable_config_is_a_config_error(self) -> None:
         self.path.write_bytes(b"\xff\xfe")
         with self.assertRaisesRegex(dp_config.ConfigError, "cannot read"):
             dp_config.load_config(self.path, home=HOME)
+
+    def test_an_oversized_config_is_refused(self) -> None:
+        self.path.write_text(ONE_DEVICE, encoding="utf-8", newline="\n")
+        with (
+            mock.patch.object(dp_config, "MAX_CONFIG_BYTES", 8),
+            self.assertRaisesRegex(dp_config.ConfigError, "cannot read"),
+        ):
+            dp_config.load_config(self.path, home=HOME)
+
+    def test_a_symlink_config_is_followed_when_loading(self) -> None:
+        real = self.root / "real.toml"
+        real.write_text(ONE_DEVICE, encoding="utf-8", newline="\n")
+        self.path.symlink_to(real)
+        config = dp_config.load_config(self.path, home=HOME)
+        self.assertEqual(config.devices[0].id, "device-one")
 
     def test_relative_destinations_resolve_against_the_config_folder(self) -> None:
         self.path.write_text(

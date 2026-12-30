@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,13 +14,12 @@ from hypothesis import strategies as st
 
 import _ck_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import ck_presence
+from _ck_fixtures import NEEDS_SYMLINKS, NO_SYMLINKS, assert_mode, at
 from ck_presence import PresenceSnapshot
-
-_NO_SYMLINKS = sys.platform == "win32"
 
 SAMPLE = PresenceSnapshot(
     finished="2026-12-04T22:00:00-05:00",
-    archive="/tmp/archive",
+    archive=at("/tmp/archive"),
     complete=True,
     active=("2026-12/App-2026-12-04.ips", "2026-12/Crash.dmp"),
     retired=("2026-11/OldApp-2026-11-10.ips",),
@@ -39,8 +36,16 @@ def _temp_folder(case: unittest.TestCase) -> Path:
 class SourceReportNameTest(unittest.TestCase):
     """is_source_report_name matches only watched source report extensions."""
 
-    def test_matches_ips_hang_and_dmp_only(self) -> None:
-        for name in ("App.ips", "Spin.hang", "Crash.dmp", "nested.1.ips"):
+    def test_matches_ips_hang_panic_and_dmp_only(self) -> None:
+        for name in (
+            "App.ips",
+            "Spin.hang",
+            "Kernel.panic",
+            "Crash.dmp",
+            "Crash.DMP",
+            "App.IPS",
+            "nested.1.ips",
+        ):
             with self.subTest(name=name):
                 self.assertTrue(ck_presence.is_source_report_name(name))
         for name in (
@@ -66,6 +71,7 @@ class ArchivedSourceReportsTest(unittest.TestCase):
         (self.archive / "2026-12" / "a.ips").write_bytes(b"ips")
         (self.archive / "2026-12" / "b.hang").write_bytes(b"hang")
         (self.archive / "2026-12" / "c.dmp").write_bytes(b"dmp")
+        (self.archive / "2026-12" / "e.panic").write_bytes(b"panic")
         (self.archive / "2026-12" / "d.sanitizer").write_bytes(b"san")
         (self.archive / "2026-12" / "d.json").write_bytes(b"{}")
         (self.archive / "2026-12" / "d.claim.json").write_bytes(b"{}")
@@ -73,7 +79,7 @@ class ArchivedSourceReportsTest(unittest.TestCase):
     def test_collects_only_source_reports_as_relative_posix_paths(self) -> None:
         self.assertEqual(
             ck_presence.archived_source_reports(self.archive),
-            {"2026-12/a.ips", "2026-12/b.hang", "2026-12/c.dmp"},
+            {"2026-12/a.ips", "2026-12/b.hang", "2026-12/c.dmp", "2026-12/e.panic"},
         )
 
     def test_missing_archive_returns_empty_set(self) -> None:
@@ -81,7 +87,7 @@ class ArchivedSourceReportsTest(unittest.TestCase):
             ck_presence.archived_source_reports(self.root / "missing"), set()
         )
 
-    @unittest.skipIf(_NO_SYMLINKS, "symlinks need a privilege on Windows")
+    @unittest.skipIf(NO_SYMLINKS, NEEDS_SYMLINKS)
     def test_ignores_symlinks_to_files_and_folders(self) -> None:
         outside = self.root / "outside"
         outside.mkdir()
@@ -90,7 +96,7 @@ class ArchivedSourceReportsTest(unittest.TestCase):
         (self.archive / "linked-dir").symlink_to(outside, target_is_directory=True)
         self.assertEqual(
             ck_presence.archived_source_reports(self.archive),
-            {"2026-12/a.ips", "2026-12/b.hang", "2026-12/c.dmp"},
+            {"2026-12/a.ips", "2026-12/b.hang", "2026-12/c.dmp", "2026-12/e.panic"},
         )
 
     def test_ignores_vanishing_file_during_walk(self) -> None:
@@ -103,7 +109,7 @@ class ArchivedSourceReportsTest(unittest.TestCase):
 
         with mock.patch.object(os, "lstat", side_effect=lstat_vanish):
             found = ck_presence.archived_source_reports(self.archive)
-        self.assertEqual(found, {"2026-12/a.ips", "2026-12/c.dmp"})
+        self.assertEqual(found, {"2026-12/a.ips", "2026-12/c.dmp", "2026-12/e.panic"})
 
 
 class ParsePresenceTest(unittest.TestCase):
@@ -156,7 +162,7 @@ class ParsePresenceTest(unittest.TestCase):
             self._mutated(archive=123),
             self._mutated(archive=""),
             self._mutated(archive="relative/archive"),
-            self._mutated(archive="/bad\x1b/path"),
+            self._mutated(archive=at("/bad\x1b/path")),
             ck_presence.presence_bytes(SAMPLE).decode("utf-8").encode("utf-16"),
             self._mutated(complete="yes"),
             self._mutated(complete=1),
@@ -194,8 +200,8 @@ class WritePresenceTest(unittest.TestCase):
         state = _temp_folder(self) / "state"
         ck_presence.write_presence(state, SAMPLE)
         target = state / ck_presence.PRESENCE_NAME
-        self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        assert_mode(self, state, 0o700)
+        assert_mode(self, target, 0o600)
         self.assertEqual(ck_presence.parse_presence(target.read_bytes()), SAMPLE)
 
     def test_oversized_payload_removes_stale_file_and_raises(self) -> None:

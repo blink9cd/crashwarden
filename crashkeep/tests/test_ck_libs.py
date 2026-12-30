@@ -71,6 +71,15 @@ class LibraryDirsTest(unittest.TestCase):
         )
         self.assertEqual(found[1], found[0].parent / "cw_status")
 
+    def test_cw_devices_is_found_beside_cw_status(self) -> None:
+        """The shared devices folder's module is a sibling of the status module."""
+        names = list(ck_libs.LIBRARIES)
+        self.assertEqual(names[names.index("cw_status") + 1], "cw_devices")
+        found = ck_libs.library_dirs(
+            Path(ck_libs.__file__).resolve(), ("cw_status", "cw_devices")
+        )
+        self.assertEqual(found[1], found[0].parent / "cw_devices")
+
     def test_the_real_bound_is_exact(self) -> None:
         """One ancestor fewer misses the libraries: the bound has no margin to search."""
         with self.assertRaises(ImportError):

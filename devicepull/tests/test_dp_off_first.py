@@ -12,11 +12,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import unittest
-from unittest import mock
 
 import dp_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import dp_state
-from _dp_cli_case import LOADED, NOW, CliCase
+from _dp_cli_case import LOADED, NOW, CliCase, answers
 
 import cw_status  # this and the one below are findable only once dp_agent is imported
 import launchd_agent
@@ -36,7 +35,7 @@ class OffFirstTest(CliCase):
 
     def status_json(self) -> tuple[int, dict[str, object]]:
         """Run status as JSON: its exit code and the object it printed."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             code = self.main("--mode", "status", "--format", "json")
         return code, json.loads(self.out.getvalue())
 
@@ -61,8 +60,8 @@ class OffFirstTest(CliCase):
         (self.state / dp_state.INSTALLED_NAME).mkdir(parents=True)
         self.assert_off([*ROWS, ["last pull", "never"]])
 
-    def test_off_with_no_config_carries_no_rows(self) -> None:
-        self.assert_off([])
+    def test_off_with_no_config_says_only_that_nothing_is_set_up(self) -> None:
+        self.assert_off([["setup", "none"]])
 
     def test_off_with_an_invalid_config_carries_no_rows(self) -> None:
         self.write_config(extra="surprise = 1\n")
@@ -96,15 +95,9 @@ class NoLaunchctlTest(CliCase):
         made = json.loads(self.out.getvalue())
         self.assertEqual(made["rows"], [*ROWS, COPIED_NOW])
         # One line names the cause; no second "answer was unknown" line repeats it.
+        line = "launchd's switch for the agent cannot be read: no launchctl here"
         self.assertEqual(
-            made["reasons"],
-            [
-                {
-                    "kind": "needs attention",
-                    "text": "launchd's switch for the agent cannot be read: "
-                    "no launchctl here",
-                }
-            ],
+            made["reasons"], [{"kind": "needs attention", "text": line, "cause": line}]
         )
 
 

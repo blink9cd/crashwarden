@@ -24,12 +24,13 @@ from pathlib import Path
 from typing import Final
 
 #: The libraries the entry script imports, in the order they are put on ``sys.path``:
-#: UTF-8 streams, the `--help` formatter, the atomic settings write, the LaunchAgent
-#: install, the signed-app steps, and the kit last.
+#: UTF-8 streams, the `--help` formatter, the atomic settings write, the scratch TMPDIR
+#: routing, the LaunchAgent install, the signed-app steps, and the kit last.
 LIBRARIES: Final = (
     "stdio_utf8",
     "help_formatter",
     "atomic_write",
+    "scratch_layout",
     "launchd_agent",
     "signed_app",
     "menubar_kit",

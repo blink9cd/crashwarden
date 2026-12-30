@@ -2,6 +2,134 @@
 
 Notable changes to crashwarden, newest first.
 
+## 0.5.1 - 2026-12-29
+
+### Security and hardening
+
+- `crashsieve`: clip and sanitize waiting process names in `tray.json` and enforce `TRAY_MAX_BYTES`;
+  quote and ASCII-escape `sourcewarden_lead` in notifications; require an Apple-owned system path
+  before trusting `com.apple.*` bundle IDs when `proc_path` is present; opt in to `dbgeng.dll`
+  enrichment with `GetSystemWindowsDirectoryW` and `LOAD_LIBRARY_SEARCH_SYSTEM32`; exclude
+  `WindowsKernelDumpRow` from false OS-build bursts; lock store updates in `record`; read config
+  no-follow with size bounds in `set-config`; pass `recheck=True` to `write_tray`.
+- `crashkeep`: emit valid UTF-8 TOML strings for non-BMP paths; enforce no-follow regular-file
+  checks in `ck_stream._find_target`; reject control characters in `archive` and `sources`; bound
+  `ck_edit` config reads with no-follow and handle TOML triple-quote trailing quotes; roll back
+  unloaded modules cleanly when they exceed `MAX_EXCERPT_BYTES`.
+- `cw_launcher`, `cw_windows`, `cw_devices`, `ips_scrub`, `whatran`: harden file opens with
+  `O_NOFOLLOW | O_NONBLOCK`, `S_ISREG`, ancestor symlink checks, fd cleanup on error, `fsync` on
+  atomic writes, and bounded no-follow JSONL reads.
+- `menubar` and `tray`: enforce owner and mode checks on `settings.json` in `mb_triage` and
+  surface refused or malformed settings as `TriageError`; require absolute `.ips` paths and
+  bounded no-follow excerpt reads in `scrub-excerpt`; resolve `--out` once before notarization and
+  skip notarization on failed builds; guard `json.loads` and `tomllib.loads` against
+  `RecursionError`; add re-entrancy guards around confirm dialogs in the triage and setup panels;
+  harden `WaitingFile.swift`, `Display.swift`, and `FileReading.swift`.
+- `devicepull`: continue walking on `OSError` in `dp_flatten`, check `malformed` under lock in
+  `dp_snooze.clear`, harden `read_install_time`, escape CLI output with `dp_state.shown`, and
+  validate clock ranges, Python 3.12 floor, and non-blank device names.
+
+### Added
+
+- Every problem in the app's menu can be cleared there. **Acknowledge** quiets a waiting
+  signature until another report comes, and an agent's problem until a new one appears;
+  **Undo** brings it back. **Reset snoozes** moves a snooze file that cannot be read aside.
+- `devicepull` gains `--mode reset-snoozes`, and `waiting.json` names every waiting signature
+  and burst.
+- `crashkeep` and `crashsieve` run on Windows, under Task Scheduler. `crashkeep` collects
+  minidumps every hour from Windows' own crash folders, from folders other programs have Windows
+  save their dumps in, and from apps with their own crash reporter. `crashsieve` groups them,
+  announces new ones in a desktop notification, and names them in the session line.
+- `crashkeep --mode windows-setup` writes a script, and one that undoes it, that has Windows keep
+  a small dump of every program that crashes, and full dumps of programs you name in the new
+  `lab_programs` setting. It changes nothing itself.
+- On Windows, a dump over the size limit is kept as an excerpt: the exception, the modules, and
+  the crashing thread with its stack.
+- A Windows crash whose location cannot tell one bug from another, such as a deliberate stop
+  inside a system library, is grouped by more than its location, and says so. Two dumps one crash
+  left count once.
+- `cw_windows`, a small shared library for what both commands need of Windows.
+- Devices can be added, renamed, removed, switched, and pulled in `Crashwarden.app`, in the
+  triage window's new Devices panel. **Add device…** in the menu opens the panel already
+  looking for a device, and is there before the first one is set up.
+- `devicepull` gains `--mode add-device`, `rename-device`, `remove-device`, `pull-now`, and
+  `devices`. `add-device` finds a connected or paired device, adds it to the config, creating
+  the config if needed, installs the agent if needed, and starts the first pull. `add-device`,
+  `pull-now`, and `devices` answer in JSON with `--format json`.
+- `devicepull --mode init` writes a config from the devices it finds, giving an iPhone or iPad
+  the new `auto` route, which works with Developer Mode on or off, and an Apple TV `devicectl`.
+- A failed copy is explained in plain words where the cause is known, with the tool's own line
+  kept beside it.
+- `cw_devices`, a small shared library naming the folder added devices' reports land in.
+  `crashkeep` watches that folder and reads each device's subfolder, so adding a device needs
+  no `crashkeep` setting and no reinstall.
+
+### Changed
+
+- "Check for new crashes now" also runs `crashkeep`, between the pull and the sweep, and lasts
+  until each has ended.
+- A status's text puts reads that ran out of time under `Ran out of time:`, launchd reads that
+  failed under `Could not read:`, and information under `Notes:`.
+- A run that failed is named in a note, not in the failure's own line, so one lasting failure
+  reads the same after every run, and a stale device's last error is in a note too. The status
+  text of `crashkeep` and `devicepull` has a line for each report not kept, at most 20 and one for
+  the rest, and their JSON lists each in `causes`.
+- `devicepull`'s record keeps each file that failed, not only the first, and its JSON names the
+  devices out of reach in `unreachable`. `waiting.json` gives each signature's newest report in
+  `newest`.
+- "Check for new crashes now" says when an agent's run failed or never launched, and says that a
+  run past five minutes is still going rather than that it failed.
+- A name in a notification or on the session line is cut at 64 characters, and quoted when it was
+  cut, is more than two words, or holds unusual characters, so text from a crash report does not
+  read as crashsieve's own. An exception crashsieve does not know is always quoted, and inside the
+  quotes any character but ASCII is spelled out. The session line is bounded as a whole, and says
+  what its quotes hold.
+- A notification counts a finding it has no room to name.
+- A Windows dump's signature changed, so one recorded before is announced once as new.
+- A full alert record no longer stops new signatures from being announced.
+- A slow Mac no longer reads as a broken one. A status whose only trouble is that launchd (or
+  codesign, for the app) did not answer in time exits `75`, a new code; any real problem beside
+  it still decides the exit and the summary. In the app such a row keeps its last answer, with
+  the time it was given, and turns orange only after an hour awake without one. The sweep page
+  shows it as Waiting.
+- The triage window says what a slow action (a reinstall, a recording, a scrub, or adding or
+  pulling a device) is doing, and that it can take several minutes on a busy Mac.
+- The app waits up to 120 seconds for a status, was 30, and each launchd call may take up to 30
+  seconds in a status and 60 elsewhere, was 10. The app and its triage actions need one
+  reinstall of the app for their new limits.
+- An agent `crashkeep` installed before this version needs one reinstall to watch the shared
+  devices folder; `--mode status` asks for it.
+- `devicepull` offers only physical iPhones, iPads, and Apple TVs, leaving out the simulators,
+  watches, and headsets `devicectl` also lists.
+- A `devicepull` config with no devices is valid. Its status, like that of no config at all,
+  carries a `setup` row reading `none`, for which the app shows no health row and lights no dot.
+- A `devicepull` run takes devices never copied first, and records each device's result as it
+  ends.
+- `crashkeep`'s and `devicepull`'s agents run at normal priority, so a busy Mac no longer holds
+  back a pull or the archiving after it. Agents already installed need one reinstall for this.
+- The app's settings name `devicepull` whenever its script is present, so a first device added
+  later needs no reinstall of the app.
+- A missing or unusable destination folder fails only its own device in a `devicepull` run,
+  which now exits `1` rather than `2` and still copies the others. A missing folder in the
+  shared devices folder is made again; any other is not, since its disk may be disconnected.
+
+### Fixed
+
+- A `devicepull` status no longer calls a device overdue on the day it is added because the
+  agent was installed long before.
+- `devicepull` replaces its config only once the new text is safely on disk, and refuses to
+  replace a symbolic link.
+- "Check for new crashes now" no longer takes a device pull that launchd is still
+  starting for one that has ended, or gives up on one because `launchctl` was slow to answer
+  once.
+
+The next two were in development copies made after 0.5.0, never in a dated version.
+
+- The triage window's Setup panel could replace the whole device list through its overwrite
+  checkbox. Setup no longer writes `devicepull`'s config.
+- Reports from devices `init` set up never reached the archive, because `crashkeep` did not
+  read the folder `init` put them in.
+
 ## 0.5.0 - 2026-12-07
 
 ### Added

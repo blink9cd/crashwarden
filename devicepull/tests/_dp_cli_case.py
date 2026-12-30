@@ -38,6 +38,14 @@ _SPEC.loader.exec_module(devicepull)
 NOW = datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
 PYTHON = "/opt/py/bin/python3"
 LOADED = launchd_agent.AgentState.LOADED
+#: The library's own cap, kept before any case replaces it.
+REAL_CAPPED = launchd_agent.capped
+
+
+def answers(state: launchd_agent.AgentState) -> mock._patch[mock.MagicMock]:
+    """A patch that has launchd answer `state` about the agent."""
+    reading = launchd_agent.ServicePrint(state, "", "")
+    return mock.patch.object(launchd_agent, "print_service", return_value=reading)
 
 
 class FakeDevicectl:
@@ -100,6 +108,10 @@ class CliCase(unittest.TestCase):
         )
         self.disabled = self.switched_on.start()
         self.addCleanup(self.switched_on.stop)
+        # The fake Host's launchctl is a sentinel, which has no calls to put a cap on.
+        uncapped = mock.patch.object(launchd_agent, "capped", lambda ctl, _limit: ctl)
+        uncapped.start()
+        self.addCleanup(uncapped.stop)
 
     def install_agent_plist(self, data: bytes = b"an installed plist") -> None:
         """Write `data` where the agent's plist is installed under the test's home."""

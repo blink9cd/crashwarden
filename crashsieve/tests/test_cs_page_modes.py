@@ -27,6 +27,7 @@ import launchd_agent  # noqa: E402 - as above
 from _cs_cli_harness import CliCase  # noqa: E402 - as above
 from cs_page_build import BuiltPage  # noqa: E402 - as above
 from cs_page_render import PAGE_OPENING  # noqa: E402 - as above
+from cs_tray import TRAY_OPENING  # noqa: E402 - as above
 from cs_waiting import WAITING_OPENING  # noqa: E402 - as above
 
 _FOREIGN = "<!doctype html>\n<p>an invented page someone else wrote</p>\n"
@@ -50,8 +51,10 @@ class PageModeTest(CliCase):
             (cs_page_build, "real_run", _no_run),
             (
                 launchd_agent,
-                "agent_state",
-                lambda ctl, label: launchd_agent.AgentState.ABSENT,
+                "print_service",
+                lambda ctl, label: launchd_agent.ServicePrint(
+                    launchd_agent.AgentState.ABSENT, "", ""
+                ),
             ),
         ):
             patcher = mock.patch.object(target, name, value)
@@ -109,10 +112,14 @@ class PageModeTest(CliCase):
         waiting = self.state / "waiting.json"
         self.assertTrue(waiting.read_text("ascii").startswith(WAITING_OPENING))
         self.assertIn(f"waiting list written: {waiting}", self.out.getvalue())
+        tray_file = self.state / "tray.json"
+        self.assertTrue(tray_file.read_text("ascii").startswith(TRAY_OPENING))
+        self.assertIn(f"tray file written: {tray_file}", self.out.getvalue())
         if sys.platform != "win32":
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(tray_file.stat().st_mode), 0o600)
 
     def test_page_reads_a_named_store(self) -> None:
         self.write_store((self.first,))
@@ -150,6 +157,8 @@ class PageModeTest(CliCase):
             self.assertEqual(stat.S_IMODE(waiting.stat().st_mode), 0o600)
         self.assertFalse((self.state / "sweep.html").exists())
         self.assertFalse((self.state / "waiting.json").exists())
+        self.assertFalse((self.state / "tray.json").exists())
+        self.assertFalse((target.parent / "tray.json").exists())
 
     def test_to_beside_a_foreign_waiting_file_exits_2_and_writes_nothing(self) -> None:
         target = self.root / "out" / "page.html"

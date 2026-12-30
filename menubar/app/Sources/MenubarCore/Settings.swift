@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 
 /// Why a settings file was refused.
 public enum SettingsError: Error, Equatable, CustomStringConvertible {
@@ -128,6 +129,64 @@ public struct MenubarSettings: Equatable, Sendable {
     if requirement.isEmpty { return .emptyText("requirement") }
     return requirement.contains("\u{0}") ? .nulCharacter("requirement") : nil
   }
+
+  /// Injectable filesystem and environment lookup used when resolving Homebrew metadata.
+  public struct HomebrewLookup: Sendable {
+    /// The user's home directory path.
+    public let home: String
+    /// Optional `XDG_STATE_HOME` override; defaults to `<home>/.local/state`.
+    public let stateHome: String?
+    /// Homebrew roots searched in order.
+    public let roots: [String]
+    /// Inherited `PATH` environment value, if any.
+    public let inheritedPath: String?
+    /// Injectable directory, regular-file, and executable probes.
+    public let probes: HomebrewProbes
+
+    /// Construct a lookup configuration.
+    public init(
+      home: String,
+      stateHome: String? = nil,
+      roots: [String] = HomebrewRuntime.defaultRoots,
+      inheritedPath: String? = nil,
+      probes: HomebrewProbes
+    ) {
+      self.home = home
+      self.stateHome = stateHome
+      self.roots = roots
+      self.inheritedPath = inheritedPath
+      self.probes = probes
+    }
+  }
+
+  /// Build `MenubarSettings` from a resolved portable Homebrew runtime and user paths.
+  public static func fromHomebrewRuntime(
+    _ runtime: ResolvedHomebrewRuntime,
+    home: String,
+    stateHome: String? = nil
+  ) -> SettingsLoad {
+    guard let crashkeep = runtime.scripts["crashkeep"],
+      let crashsieve = runtime.scripts["crashsieve"]
+    else {
+      return .failed(.invalid("bundled homebrew runtime missing crashkeep or crashsieve script"))
+    }
+    var tools: [Tool: String] = [.crashkeep: crashkeep, .crashsieve: crashsieve]
+    tools[.devicepull] = runtime.scripts["devicepull"]
+    let validStateHome =
+      stateHome.flatMap { value in
+        value.hasPrefix("/") && !value.contains("\u{0}") ? value : nil
+      }
+    let stateRoot = validStateHome ?? "\(home)/.local/state"
+    let stateDir = "\(stateRoot)/crashwarden"
+    return .loaded(
+      MenubarSettings(
+        python: runtime.python,
+        tools: tools,
+        waitingFile: "\(stateDir)/waiting.json",
+        pageFile: "\(stateDir)/sweep.html",
+        menubar: runtime.script
+      ))
+  }
 }
 
 /// The settings file's shape, before it is checked.
@@ -167,18 +226,97 @@ public enum SettingsLoad: Equatable, Sendable {
   /// The settings at `path`, read once through `files` under the size cap.
   @MainActor
   public static func read(path: String, files: any FileReader) -> SettingsLoad {
-    switch files.read(path, limit: MenubarSettings.maxBytes) {
+    decodeRead(files.read(path, limit: MenubarSettings.maxBytes))
+  }
+
+  /// Result of loading `settings.json` with a portable Homebrew runtime fallback.
+  public struct FallbackResult: Equatable, Sendable {
+    /// The resolved `SettingsLoad`.
+    public let load: SettingsLoad
+    /// Synthesized child `PATH` when loaded from bundled Homebrew metadata, else `nil`.
+    public let path: String?
+
+    /// Construct a fallback load result.
+    public init(load: SettingsLoad, path: String?) {
+      self.load = load
+      self.path = path
+    }
+  }
+
+  /// Read local `settings.json` when present; otherwise fall back to bundled
+  /// `homebrew-runtime.json` and resolve the backing Homebrew formula at runtime.
+  @MainActor
+  public static func readWithFallback(
+    path: String,
+    files: any FileReader,
+    readBundledRuntime: () -> FileRead,
+    lookup: MenubarSettings.HomebrewLookup
+  ) -> FallbackResult {
+    let localRead = files.read(path, limit: MenubarSettings.maxBytes)
+    let settingsExists = localRead != .missing
+    let resolved: Result<FallbackResult, Never> = HomebrewRuntime.loadWithFallback(
+      settingsExists: settingsExists,
+      loadSettings: {
+        .success(FallbackResult(load: decodeRead(localRead), path: nil))
+      },
+      loadBundledRuntime: {
+        .success(loadFromBundledRuntime(readBundledRuntime(), lookup: lookup))
+      }
+    )
+    switch resolved {
+    case .success(let result): return result
+    }
+  }
+
+  private static func decodeRead(_ read: FileRead) -> SettingsLoad {
+    switch read {
     case .missing:
       return .failed(.missing)
     case .tooLarge:
       return .failed(.invalid(SettingsError.tooLarge.description))
     case .failed(let reason):
-      // The menu's line already says the settings could not be read: the reason alone.
       return .failed(.invalid(reason))
     case .data(let data):
       switch MenubarSettings.parse(data) {
       case .success(let settings): return .loaded(settings)
       case .failure(let error): return .failed(.invalid(error.description))
+      }
+    }
+  }
+
+  private static func loadFromBundledRuntime(
+    _ read: FileRead,
+    lookup: MenubarSettings.HomebrewLookup
+  ) -> FallbackResult {
+    switch read {
+    case .missing:
+      return FallbackResult(load: .failed(.missing), path: nil)
+    case .tooLarge:
+      return FallbackResult(load: .failed(.invalid(SettingsError.tooLarge.description)), path: nil)
+    case .failed(let reason):
+      return FallbackResult(load: .failed(.invalid(reason)), path: nil)
+    case .data(let data):
+      switch HomebrewRuntimeSpec.decode(data) {
+      case .failure(let error):
+        return FallbackResult(load: .failed(.invalid(error.description)), path: nil)
+      case .success(let runtimeConfig):
+        switch HomebrewRuntime.resolve(
+          runtimeConfig,
+          roots: lookup.roots,
+          inheritedPath: lookup.inheritedPath,
+          probes: lookup.probes
+        ) {
+        case .failure(let error):
+          return FallbackResult(load: .failed(.invalid(error.description)), path: nil)
+        case .success(let resolved):
+          let load = MenubarSettings.fromHomebrewRuntime(
+            resolved, home: lookup.home, stateHome: lookup.stateHome
+          )
+          if case .loaded = load {
+            return FallbackResult(load: load, path: resolved.path)
+          }
+          return FallbackResult(load: load, path: nil)
+        }
       }
     }
   }

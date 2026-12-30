@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 import _ck_fuzz_profile  # noqa: F401 - loads the deterministic profile before any @given
 import ck_config
+from _ck_fixtures import toml_path
 from ck_config import ConfigError
 
 #: Paths that exist nowhere. The parser joins them and resolves the results, which reads
@@ -31,20 +32,32 @@ class LocationsTest(unittest.TestCase):
     """Where the config file and the state folder live by default."""
 
     def test_config_path_uses_xdg_when_set(self) -> None:
-        got = ck_config.default_config_path({"XDG_CONFIG_HOME": "/x"}, HOME)
-        self.assertEqual(got, Path("/x/crashkeep/config.toml"))
+        xdg = Path("/x").resolve()
+        got = ck_config.default_config_path({"XDG_CONFIG_HOME": str(xdg)}, HOME)
+        self.assertEqual(got, xdg / "crashkeep" / "config.toml")
 
     def test_config_path_falls_back_to_dot_config(self) -> None:
         got = ck_config.default_config_path({}, HOME)
         self.assertEqual(got, HOME / ".config" / "crashkeep" / "config.toml")
 
     def test_state_dir_uses_xdg_when_set_else_local_state(self) -> None:
+        xdg = Path("/s").resolve()
         self.assertEqual(
-            ck_config.default_state_dir({"XDG_STATE_HOME": "/s"}, HOME),
-            Path("/s/crashkeep"),
+            ck_config.default_state_dir({"XDG_STATE_HOME": str(xdg)}, HOME),
+            xdg / "crashkeep",
         )
         self.assertEqual(
             ck_config.default_state_dir({}, HOME),
+            HOME / ".local" / "state" / "crashkeep",
+        )
+
+    def test_relative_xdg_is_ignored(self) -> None:
+        self.assertEqual(
+            ck_config.default_config_path({"XDG_CONFIG_HOME": "relative/cfg"}, HOME),
+            HOME / ".config" / "crashkeep" / "config.toml",
+        )
+        self.assertEqual(
+            ck_config.default_state_dir({"XDG_STATE_HOME": "relative/state"}, HOME),
             HOME / ".local" / "state" / "crashkeep",
         )
 
@@ -89,11 +102,53 @@ class ParseTest(unittest.TestCase):
             'archive = "/r/archive"\nsources = ["/r"]',  # archive inside a source
             'archive = "/r"\nsources = ["/r"]',  # archive is a source
             'archive = "/a\\u0000"',  # a NUL, which resolve() refuses with ValueError
+            'archive = "/a\\n"',  # control char in archive
             'archive = "/a"\nsources = ["/s\\u0000"]',
+            'archive = "/a"\nsources = ["/s\\n"]',
+            'archive = "/a"\nextra_sources = "str"',
+            'archive = "/a"\nextra_sources = [1]',
+            'archive = "/a"\nextra_sources = [""]',
+            'archive = "/a"\nextra_sources = ["/e\\u0000"]',
+            'archive = "/a"\nextra_sources = ["/e\\u007f"]',
+            'archive = "/e/archive"\nextra_sources = ["/e"]',  # archive inside extra source
+            'archive = "/e"\nextra_sources = ["/e"]',  # archive is an extra source
+            'archive = "/a"\ninbox = "/e"\nextra_sources = ["/e"]',  # inbox is an extra source
             "a=" + "[" * 1000,  # nests past tomllib's recursion limit: RecursionError
         ):
             with self.subTest(text=text), self.assertRaises(ConfigError):
                 self.parse(text)
+
+    def test_extra_sources_appends_to_default_sources(self) -> None:
+        defaults = self.parse('archive = "/a"\n').sources
+        config = self.parse(
+            'archive = "/a"\nextra_sources = ["~/extra", "rel", "/abs"]\n'
+        )
+        self.assertEqual(
+            config.sources,
+            (*defaults, HOME / "extra", BASE / "rel", Path("/abs")),
+        )
+
+    def test_extra_sources_combines_with_explicit_sources(self) -> None:
+        config = self.parse(
+            'archive = "/a"\nsources = ["/s1"]\nextra_sources = ["/s2", "~/s3"]\n'
+        )
+        self.assertEqual(
+            config.sources,
+            (Path("/s1"), Path("/s2"), HOME / "s3"),
+        )
+
+    def test_extra_sources_deduplicates_resolved_paths_preserving_order(self) -> None:
+        config = self.parse(
+            'archive = "/a"\n'
+            'sources = ["~/r", "/abs"]\n'
+            f"extra_sources = [{toml_path(HOME / 'r')}, "
+            '"/new", "/abs", "/new"]\n'
+        )
+        self.assertEqual(config.sources, (HOME / "r", Path("/abs"), Path("/new")))
+
+    def test_extra_sources_allows_empty_list(self) -> None:
+        config = self.parse('archive = "/a"\nextra_sources = []\n')
+        self.assertEqual(len(config.sources), len(ck_config.DEFAULT_SOURCES))
 
     def test_discover_crashpad_defaults_on(self) -> None:
         self.assertTrue(self.parse('archive = "a"').discover_crashpad)
@@ -157,6 +212,11 @@ def _toml_configs(draw: st.DrawFn) -> str:
     sources = draw(st.none() | st.lists(_STRINGS, max_size=3))
     if sources is not None:
         lines.append(f"sources = [{', '.join(_toml_string(s) for s in sources)}]")
+    extra_sources = draw(st.none() | st.lists(_STRINGS, max_size=3))
+    if extra_sources is not None:
+        lines.append(
+            f"extra_sources = [{', '.join(_toml_string(s) for s in extra_sources)}]"
+        )
     warn = draw(st.none() | st.integers(min_value=-2, max_value=2**70))
     if warn is not None:
         lines.append(f"warn_size_mb = {warn}")
@@ -181,7 +241,7 @@ class RenderAndLoadTest(unittest.TestCase):
     def test_render_then_load_round_trips_the_archive(self) -> None:
         folder = _temp_folder(self)
         path = folder / "config.toml"
-        archive = folder / "my archive é"
+        archive = folder / "my archive é \U0001f680"
         path.write_text(
             ck_config.render_config(archive), encoding="utf-8", newline="\n"
         )
@@ -204,5 +264,11 @@ class RenderAndLoadTest(unittest.TestCase):
     def test_load_reports_a_file_that_is_not_utf8(self) -> None:
         path = _temp_folder(self) / "config.toml"
         path.write_bytes(b'archive = "\xff"\n')
+        with self.assertRaisesRegex(ConfigError, "cannot read"):
+            ck_config.load_config(path, home=HOME)
+
+    def test_load_refuses_an_oversized_file(self) -> None:
+        path = _temp_folder(self) / "big.toml"
+        path.write_bytes(b"#" * (ck_config.MAX_CONFIG_BYTES + 1))
         with self.assertRaisesRegex(ConfigError, "cannot read"):
             ck_config.load_config(path, home=HOME)

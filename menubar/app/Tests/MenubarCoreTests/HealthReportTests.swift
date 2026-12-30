@@ -28,7 +28,12 @@ private let example = Data(
       StatusRow(label: "waiting", value: "3"),
       StatusRow(label: "last sweep", value: "2021-03-06 07:08"),
     ])
-  #expect(report.reasons == [StatusReason(kind: "needs attention", text: "3 signatures waiting")])
+  #expect(report.reasons.map(\.kind) == ["needs attention"])
+  #expect(report.reasons.map(\.text) == ["3 signatures waiting"])
+  // An older tool names no cause: its text is one, and nothing says the answer is partial.
+  #expect(report.reasons.map(\.causes) == [["3 signatures waiting"]])
+  #expect(!report.reasons.contains { $0.isLate || $0.isSnoozable })
+  #expect(!report.isPartial)
 }
 
 @Test(arguments: [("crashkeep", 0), ("crashsieve", 1), ("devicepull", 2)])

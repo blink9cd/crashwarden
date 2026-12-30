@@ -15,7 +15,7 @@ from unittest import mock
 
 import dp_agent  # noqa: F401 - puts the shared libraries on sys.path, so it comes first
 import dp_state
-from _dp_cli_case import LOADED, NOW, CliCase
+from _dp_cli_case import LOADED, NOW, CliCase, answers
 
 import cw_status  # this and the one below are findable only once dp_agent is imported
 import launchd_agent
@@ -25,7 +25,7 @@ class StatusFormatTest(CliCase):
     """`--format table` prints as before; `--format json` prints one object, status only."""
 
     def test_the_text_form_is_unchanged_line_for_line(self) -> None:
-        with mock.patch.object(launchd_agent, "agent_state", return_value=LOADED):
+        with answers(LOADED):
             code = self.main("--mode", "status", "--format", "table")
         self.assertEqual(code, 2)
         self.assertEqual(
@@ -36,7 +36,7 @@ class StatusFormatTest(CliCase):
         self, agent: launchd_agent.AgentState = LOADED
     ) -> tuple[int, dict[str, object]]:
         """Run status as JSON: its exit code and the one object it printed."""
-        with mock.patch.object(launchd_agent, "agent_state", return_value=agent):
+        with answers(agent):
             code = self.main("--mode", "status", "--format", "json")
         text = self.out.getvalue()
         self.assertTrue(text.endswith("\n"), text)
@@ -66,6 +66,15 @@ class StatusFormatTest(CliCase):
         code, made = self.status_json()
         self.assertEqual(code, 1)
         self.assert_reasons(made, cw_status.NEEDS_ATTENTION, "unknown key")
+
+    def test_json_with_a_broken_config_symlink_needs_attention(self) -> None:
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.symlink_to(self.root / "nonexistent-target.toml")
+        code, made = self.status_json()
+        self.assertEqual(code, 1)
+        self.assert_reasons(
+            made, cw_status.NEEDS_ATTENTION, "the config needs attention"
+        )
 
     def test_json_with_an_unreadable_record_needs_attention(self) -> None:
         # A record devicepull writes itself, unreadable, is a fault to fix, as crashkeep's is.

@@ -12,8 +12,8 @@ import Testing
 @Test func aFailureArrivingWhileClosedShowsAtTheNextOpeningAndClearsAtTheOneAfter() {
   var notice = ShownUntilSeen()
   #expect(notice.line == nil)
-  notice.record(CheckCommands.failure(for: .timedOut, step: .alertAgent))
-  #expect(notice.line == "Check for new crashes failed: the alert agent: launchctl timed out")
+  notice.record(CheckCommands.failure(for: .exited(code: 5, output: Data()), step: .alertAgent))
+  #expect(notice.line == "Check for new crashes failed: the alert agent: launchctl exited 5")
   notice.menuOpened()
   #expect(notice.line != nil)
   notice.menuClosed(drawn: true)
@@ -25,7 +25,7 @@ import Testing
 @Test func aFailureArrivingWhileOpenClearsAtTheNextOpening() {
   var notice = ShownUntilSeen()
   notice.menuOpened()
-  notice.record(CheckCommands.failure(for: .timedOut, step: .alertAgent))
+  notice.record(CheckCommands.failure(for: .exited(code: 5, output: Data()), step: .alertAgent))
   #expect(notice.line != nil)
   notice.menuClosed(drawn: true)
   notice.menuOpened()
@@ -34,7 +34,7 @@ import Testing
 
 @Test func aSuccessClearsAnEarlierFailure() {
   var notice = ShownUntilSeen()
-  notice.record(CheckCommands.failure(for: .timedOut, step: .alertAgent))
+  notice.record(CheckCommands.failure(for: .exited(code: 5, output: Data()), step: .alertAgent))
   notice.record(CheckCommands.failure(for: .exited(code: 0, output: Data()), step: .alertAgent))
   #expect(notice.line == nil)
   notice.menuClosed(drawn: true)
@@ -44,7 +44,7 @@ import Testing
 
 @Test func aNewFailureAfterOneWasSeenShowsAgain() {
   var notice = ShownUntilSeen()
-  notice.record(CheckCommands.failure(for: .timedOut, step: .alertAgent))
+  notice.record(CheckCommands.failure(for: .exited(code: 5, output: Data()), step: .alertAgent))
   notice.menuOpened()
   notice.menuClosed(drawn: true)
   notice.record(CheckCommands.failure(for: .exited(code: 3, output: Data()), step: .alertAgent))
@@ -56,7 +56,7 @@ import Testing
 /// that draws it.
 @Test func aLineNotDrawnIsNotSeen() {
   var notice = ShownUntilSeen()
-  notice.record("Check for new crashes failed: the alert agent: launchctl timed out")
+  notice.record("Check for new crashes failed: the alert agent: launchctl exited 5")
   notice.menuOpened()
   notice.menuClosed(drawn: false)
   notice.menuOpened()

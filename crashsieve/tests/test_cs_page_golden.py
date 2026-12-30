@@ -3,10 +3,10 @@
 Every case is built from the invented samples in ``samples/page`` (a sweep of its
 ``reports``, its store and its alert record) with a fixed build time, a relative archive
 path and fixed health rows, so a render is the same on every macOS or other POSIX machine.
-crashwarden is macOS-only and the goldens hold POSIX paths, so the suite is skipped on
-Windows. The HTML goldens in ``samples/page/expected`` are the pages html-validate, the
-browser pass and Lighthouse are run on, never a real sweep page; ``waiting.json`` there is
-the all-groups case's waiting list, built from the same model.
+The goldens hold POSIX paths, so the suite is skipped on Windows. The HTML goldens in
+``samples/page/expected`` are the pages html-validate, the browser pass and Lighthouse are
+run on, never a real sweep page; ``waiting.json`` there is the all-groups case's waiting
+list, built from the same model.
 
 To regenerate them after a deliberate change to the page, run this suite with
 ``CRASHSIEVE_REGOLD=1`` set, then read each golden by eye before committing it.
@@ -76,15 +76,16 @@ _HEALTH_MISSING: Final = (
     *_HEALTH[:2],
     Health("devicepull", 2, "not installed", ""),
 )
-#: The capped case's reports per signature, and a byte cap that the full page passes,
-#: so Simulated's dumps, then Ignored's and Ours' details are dropped, while it fits once
+#: The capped case's reports per signature, and a byte cap that the full page passes, so
+#: Simulated's dumps, then Ignored's and Ours' details are dropped, while it fits once
 #: those three are gone. The cap moves by exactly the page's growth whenever the page's
-#: fixed parts change (the burst mark and its favicon added 356 bytes; the family's small
-#: app icon replacing the tile as the favicon added 623 bytes; the pruned-report presence
-#: styles added 211 bytes), so the capped golden keeps
-#: dropping the same three and differs from the others only where they do.
+#: fixed parts change (the burst mark and its favicon added 356 bytes; the family's
+#: small app icon replacing the tile as the favicon added 623 bytes; the pruned-report
+#: presence styles added 211 bytes; the access pill, its styles, and the sample's write
+#: added 293 bytes; a waiting health row's styles added 109 bytes), so the capped golden
+#: keeps dropping the same three and differs from the others only where they do.
 _CAPPED_REPORTS: Final = 2
-_CAPPED_BYTES: Final = 39849
+_CAPPED_BYTES: Final = 40251
 
 
 def _model(
@@ -111,7 +112,7 @@ def _empty_model() -> PageModel:
 
 @unittest.skipIf(
     sys.platform == "win32",
-    "crashwarden is macOS-only and the goldens hold POSIX paths",
+    "the goldens hold the POSIX paths a macOS or Linux sweep shows",
 )
 class GoldenTests(unittest.TestCase):
     """Each sample case renders to exactly its golden."""

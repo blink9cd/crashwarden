@@ -6,7 +6,8 @@ through `atomic_write.read_bytes_nofollow`, up to a cap; `read_head` reads only 
 bytes of a file of any size, for a sniff or a header. Both open without following the
 path's last component and without blocking, so a link is refused (an `OSError`, which each
 reader reports as unreadable) and a pipe with no writer is refused by its type rather than
-waited on forever.
+waited on forever. Windows cannot refuse a link at the open, so both compare what the path
+itself named before the open with what was opened, on every system.
 
 The shared `atomic_write` library must already be importable: the caller installs it
 through `cs_libs.install` first.
@@ -21,12 +22,16 @@ from typing import Final
 
 import atomic_write
 
-#: How `read_head` opens a file: read-only, never through a link, never blocking on a
-#: FIFO, and not inherited by a child. A flag this platform lacks is 0.
+#: 0 where an open cannot refuse a link, as on Windows.
+_NOFOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
+#: How `read_head` opens a file: read-only, as bytes (Windows would otherwise translate line
+#: ends and stop at 0x1A), never through a link, never blocking on a FIFO, and not inherited
+#: by a child. A flag this platform lacks is 0.
 _HEAD_FLAGS: Final = (
     os.O_RDONLY
+    | getattr(os, "O_BINARY", 0)
     | getattr(os, "O_NONBLOCK", 0)
-    | getattr(os, "O_NOFOLLOW", 0)
+    | _NOFOLLOW
     | getattr(os, "O_CLOEXEC", 0)
 )
 
@@ -59,14 +64,36 @@ def read_capped(path: Path, cap: int) -> atomic_write.NofollowRead:
         raise
 
 
+def _refuse_link(path: Path, named: os.stat_result) -> None:
+    """Refuse a link the open would follow; elsewhere the open itself refuses one."""
+    attributes = getattr(named, "st_file_attributes", 0)
+    if not _NOFOLLOW and atomic_write.is_link_like(named.st_mode, attributes):
+        raise atomic_write.ReadRefused(f"{path.name} is a link")
+
+
+def _refuse_swapped(path: Path, named: os.stat_result, opened: os.stat_result) -> None:
+    """Refuse an open file that is not the one `path` named, or that cannot be compared.
+
+    Some volumes give every file the number 0; there only an open that refuses a link
+    says which file it is.
+    """
+    if not _NOFOLLOW and not (named.st_ino and opened.st_ino):
+        raise atomic_write.ReadRefused(f"{path.name} cannot be checked for a link")
+    if not os.path.samestat(named, opened):
+        raise atomic_write.ReadRefused(f"{path.name} was replaced as it was opened")
+
+
 def read_head(path: Path, limit: int) -> bytes | None:
     """The first `limit` bytes of `path`, or None when it is not a regular file.
 
     Opened without following a link, and non-blocking, so a FIFO with no writer is
     refused by its type rather than waited on.
 
-    :raises OSError: `path` is a link, is missing, or cannot be opened or read.
+    :raises OSError: `path` is a link, is missing, was replaced as it was opened, or
+        cannot be opened or read.
     """
+    named = path.lstat()
+    _refuse_link(path, named)
     try:
         fd = os.open(path, _HEAD_FLAGS)
     except PermissionError:
@@ -75,8 +102,10 @@ def read_head(path: Path, limit: int) -> bytes | None:
             return None
         raise
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
             return None
+        _refuse_swapped(path, named, opened)
         chunks: list[bytes] = []
         left = limit
         while left:

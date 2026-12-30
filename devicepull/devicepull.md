@@ -29,6 +29,26 @@ Each device is copied by its **route**, the config's `route` key (below):
   will not mount and `devicectl` cannot copy anything; devicepull then records a hint
   naming both fixes.
 
+- **Either, whichever works: `route = "auto"`.** devicepull tries the devicectl route
+  first and, when it does not copy for any reason (Developer Mode off, not reached, a
+  timeout, a copy error), falls back to the idevicecrashreport route, in its own
+  USB-then-network order. Success on either is the device's success. This suits an iPhone
+  whose Developer Mode is switched on and off: with it on, devicectl copies over Wi-Fi,
+  where idevicecrashreport's network try can fail; with it off, idevicecrashreport copies
+  over USB, and the config never needs editing. The run's line says which route copied,
+  `<id>: copied via devicectl, ...` or `<id>: copied via idevicecrashreport (devicectl:
+  <devicectl's reason>), ...`. When both fail, the recorded reason names all three tries,
+  `devicectl: <line>; idevicecrashreport: over USB: <line>; over the network: <line>`,
+  each line clipped to an equal share of the 500-character reason (`dp_auto.HALF_CHARS`,
+  ending `...` when cut) so none is lost; with no idevicecrashreport executable, its half
+  is the not-found reason. An auto device whose devicectl route cannot copy (Developer
+  Mode off, say) still tries devicectl first on every run, so one run can spend up to
+  about three process timeouts on it (devicectl, then USB, then the network). A run with
+  an auto device reads devicectl's device list and
+  locates idevicecrashreport, as one with a device on each route does. `--mode doctor`
+  adds an `auto_route` check while a switched-on device uses it: `ok` with both tools,
+  `warn` with only one (no fallback), `fail` with neither.
+
 **`idevicecrashreport` never removes anything from the device.** Without its `-k` it
 *moves* each report off the device, deleting it there, and its `--remove-all` deletes every
 one. Every command devicepull builds carries `-k` and never `--remove-all`, and a test pins
@@ -38,6 +58,112 @@ The tool already strips the `.synced` suffix (below) from what it writes.
 **Finder sync stays an alternative.** Syncing an iPhone or iPad with Finder copies its
 reports, already flat, into `~/Library/Logs/CrashReporter/MobileDevice/<device name>/`,
 which can be a crashkeep source directly, with no devicepull involved.
+
+## Adding a device
+
+Connect the iPhone or iPad with a cable, unlock it and tap Trust (pair an Apple TV in Xcode
+instead), then:
+
+```bash
+python devicepull.py --mode add-device
+```
+
+It looks for devices with `xcrun devicectl` and `idevice_id -l`. Only physical iPhones, iPads
+and Apple TVs are offered, here and by `--mode init` and `doctor`: devicectl also lists
+Simulators, watches and headsets, and those are left out. An entry that does not say what it is
+is kept, since an older devicectl may not. A device is offered only by an id shaped as a UDID or
+a CoreDevice identifier, which names its folder unchanged. It then leaves out every device the
+config already names by any of its identifiers, compared without case, and:
+
+- **One new device** is added. In this order, it creates the device's private folder in the
+  shared devices folder ("Waking crashkeep", below), named from the id alone; appends its
+  `[[devices]]` table to the config, creating the config when there is none; installs the
+  agent when it is not installed, which also runs it; and otherwise starts the agent. When it was
+  added is recorded in the state folder, for status to count from ("Exit codes", below). A pull
+  that cannot be started leaves the device added, and the answer says why. The route is
+  `devicectl` for an Apple TV and `auto` for anything else, so switching Developer Mode on or
+  off later needs no edit.
+- **Several new devices** change nothing: each is listed with its model and id, and the exit
+  is `3`, a code used for nothing else. Run it again with `--id "<device id>"`.
+- **None** exits `1`, saying whether nothing was found or everything found is already added.
+
+When devicectl gives no list and the config names a device by its CoreDevice identifier (a
+UUID, which only devicectl can match to a UDID), a device found over USB may be that same one,
+so it is refused with exit `2` and nothing changes. Try again once devicectl answers, or put
+the device's UDID in the config.
+
+`--name "<label>"` sets the label; otherwise it is the model, when devicectl gave one. An
+agent you switched off stays off: the device is added, and the answer says pulls are off and
+where to turn them on. A device whose folder another configured device already uses is refused.
+
+As text, it then waits up to 5 minutes for the device's first result and prints it. A pull
+that was already running read the config before the device was in it, so when that one ends
+one more is started, once. A launchd answer that does not say whether the pull is running
+never counts as ended. With `--format json` it answers as soon as the pull is asked for, for a
+program that follows it with `--mode devices`:
+
+```json
+{"ok": true, "outcome": "added", "message": "iPhone 12 mini was added. Copying its crash reports now.", "device": {"id": "<device id>", "model": "iPhone 12 mini"}, "choices": [], "pull": "started", "since": "2021-03-04T05:06:07+00:00"}
+```
+
+`outcome` is `added`, `none`, `refused` or `choose`, whose `choices` are objects like
+`device`; `pull` is `started`, `running`, `off` or `failed`. Every field is always there.
+
+### Renaming, removing, pulling and listing
+
+```bash
+python devicepull.py --mode rename-device --id "<device id>" --name "Old phone"
+python devicepull.py --mode remove-device --id "<device id>"
+python devicepull.py --mode pull-now
+python devicepull.py --mode devices
+```
+
+- **`rename-device`** sets the device's `name`; `--name ""` removes it, so the recorded type
+  shows again. Write a name that starts with a dash as `--name=-x`.
+- **`remove-device`** takes out the device's table with the comment block directly above it, its
+  history in `last.json`, when it was added, and its snooze. **Every copied file stays**, and
+  nothing on the device changes. History a run in progress is holding is dropped by the next
+  run. The last device can be removed ("The config file", below).
+- **`pull-now`** starts the agent's run, installing the agent when it is not installed. The
+  pull is always the agent's own, since its launcher holds the Local Network permission a
+  terminal or an app may lack. One already running, or being started by launchd, is left
+  alone, and an agent switched off stays off. As JSON: `ok`, `pull`, `message` and `since`.
+- **`devices`** only reads. It lists each device's label, id, switch, and last copy or
+  problem. As JSON it is one object: `ok`; `running` (null when launchd does not say);
+  `agent` (`on`, `off`, `absent` or `unknown`); and `devices`, each with `id`, `label`,
+  `enabled`, `route`, `destination`, `last_attempt`, `last_success`, `files_added`,
+  `problem` and `detail`. A device never tried has nulls. A switched-on device whose folder is
+  missing, or is no folder, has that as its `problem`, whatever its last try did.
+
+A known failure is said as something to do, with the tool's own line kept in `detail`. An
+unknown one is never guessed at: it reads `The copy did not work. The tool said: <its line>`, so
+a line a device chose never reads as the app's own advice. A failure on this Mac keeps
+devicepull's own words.
+
+| Cause | What it says |
+| --- | --- |
+| Not trusted | Unlock the device, tap Trust, then try again. |
+| Locked | Unlock the device, then try again. |
+| Not reached, or this connection cannot pair | Connect the device with a cable, or put it on the same Wi-Fi network, then try again. |
+| Developer Mode off, as the copy itself showed (never the cached list alone) | Turn on Developer Mode on the device (Settings, Privacy & Security), then try again. |
+| Timed out | The copy took too long. Keep the device connected and unlocked, then try again. |
+| `idevicecrashreport` missing | Crashwarden needs the libimobiledevice package. Reinstall Crashwarden to add it. |
+
+On the `auto` route, devicectl's timeout, lost tunnel, or missing Developer Mode gives way to
+`idevicecrashreport`'s reason, since that tool needs none of them: an unplugged iPhone is asked
+for its cable.
+
+### Setting up every device at once, and checking the tools
+
+`--mode init` writes a starter config naming every device found, each with a folder and a route
+as `add-device` gives it. The folders are made first, private, then the config. It keeps a
+config that is already there, and does not install the agent. `--force` replaces that config,
+**its whole device list included**, so prefer `add-device` once one exists. It refuses to write
+through a symbolic link.
+
+`--mode doctor` changes nothing. It checks Python, `xcrun devicectl`, `idevicecrashreport`,
+`idevice_id`, the config with its folders, and the devices found, one line each: `ok`, `warn`
+or `fail`. Both take `--format json`.
 
 ## What a run does
 
@@ -60,8 +186,12 @@ which can be a crashkeep source directly, with no devicepull involved.
    lacks. The config is never written to. Not found is that device's reason, "idevicecrashreport
    not found; install libimobiledevice (Homebrew: libimobiledevice)", and the run goes on as
    for an unreachable device.
-5. Copies each device's crash logs into a fresh temporary folder under the state folder, by
-   its route. The devicectl route:
+5. Takes the devices one at a time, any with no successful copy yet first, so a device just
+   added shows a result soonest, and otherwise in the config's order. It first checks the
+   `destination`: a missing folder directly in the shared devices folder is made again, private
+   and never through a link, and one missing anywhere else is not, since its disk may only be
+   disconnected. That device then fails alone, as a failure on this Mac. It copies each device's
+   crash logs into a fresh temporary folder under the state folder, by its route. The devicectl route:
 
    ```text
    /usr/bin/xcrun devicectl device copy from --device <id> --domain-type systemCrashLogs --source . --destination <temporary folder> --timeout <timeout_seconds> --json-output <file> --quiet
@@ -87,9 +217,15 @@ which can be a crashkeep source directly, with no devicepull involved.
    When a copy succeeds, the device's type is read (below, "The device's label").
 6. Flattens the copy into the device's `destination` (below), then removes the temporary
    folder, whatever happened.
-7. Checks each `destination` for a staging leftover (below) and reports any it finds.
-8. Records each device's attempt in `last.json`, prints one line per device, then one
-   `devicepull: warning:` line on stderr per warning.
+7. Records that device's attempt in `last.json` at once, carrying the others' entries over,
+   so a program following the run sees each result while the rest are still copying. A
+   failure of this write is a warning and the next device is still tried.
+8. When the pull added files and the `destination` sits directly in the shared devices folder,
+   replaces `.last-pull` there, which wakes crashkeep ("Waking crashkeep", below).
+9. After the last device, checks each `destination` that is there for a staging leftover (below)
+   and reports any it finds, then writes `last.json` once more. That write failing is a failure
+   on this Mac (exit `1`).
+10. Prints one line per device, then one `devicepull: warning:` line on stderr per warning.
 
 **Removing a temporary folder never changes a device's outcome.** A device can send a
 read-only folder, so when a removal is refused, devicepull makes the refused entry's folder
@@ -117,6 +253,17 @@ characters of the original line, so an escaped control character is kept whole o
 whole. A record that would still be larger than the 1 MiB its reader accepts is never
 written: the run prints why, exits `1`, and the previous `last.json` stays, so no device's
 history is lost to a record the next run could not read.
+
+### Waking crashkeep
+
+crashkeep watches one shared folder for added devices, `$HOME/Library/Application
+Support/crashwarden/devices` ([cw_devices.md](../cw_devices/cw_devices.md)), where each has a
+subfolder. launchd reports a change to a watched folder's own entries, never one inside a
+subfolder, so after a pull that added files to a subfolder devicepull atomically replaces
+`.last-pull` at the shared folder's top (one ISO time, mode `0600`). A pull that added
+nothing leaves it alone, and so does a device whose `destination` is anywhere else: crashkeep
+watches that folder itself, through its `sources`. A marker that cannot be written is a
+warning, since crashkeep's daily run takes the files anyway.
 
 ### The device's label
 
@@ -191,19 +338,35 @@ are dropped and it is cut to 40 characters.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--mode` | required | `run`, `status`, `install`, `uninstall`, `enable`, `disable`, or `set-device` |
+| `--mode` | required | `run`, `status`, `install`, `uninstall`, `enable`, `disable`, `set-device`, `snooze`, `unsnooze`, `reset-snoozes`, `init`, `doctor`, `add-device`, `rename-device`, `remove-device`, `pull-now`, `devices`, `show-config`, or `set-config` |
 | `--config` | `$XDG_CONFIG_HOME/crashwarden/devicepull.toml`, else `$HOME/.config/crashwarden/devicepull.toml` | the config file |
 | `--state` | `$XDG_STATE_HOME/devicepull`, else `$HOME/.local/state/devicepull` | the state folder: the record, the lock, the agent's log, and each run's temporary folders |
-| `--format` | `table` | how `--mode status` answers: `table`, one line per finding, each starting `devicepull:`, or `json`, one JSON object; any other mode refuses `json` with exit `2` |
-| `--id` | unset | for `--mode set-device`: the id of the device to switch, as its `[[devices]]` table names it; any other mode refuses it with exit `2` |
+| `--format` | `table` | how `--mode status`, `init`, `doctor`, `add-device`, `pull-now`, `devices`, `show-config`, and `set-config` answer: `table` (or `text` for `show-config` and `set-config`), one line per finding, each starting `devicepull:`, or `json`, one JSON object; any other mode refuses `json` or `text` with exit `2` |
+| `--id` | unset | for `--mode set-device`, `snooze`, `unsnooze`, `rename-device` and `remove-device`: the id of the device, as its `[[devices]]` table names it; for `add-device`: which found device to add; any other mode refuses it with exit `2` |
+| `--name` | unset | for `--mode add-device` and `rename-device`: the device's label, 1 to 40 characters; empty clears it (`rename-device`) or means the model (`add-device`); any other mode refuses it with exit `2` |
 | `--enabled` | unset | for `--mode set-device`: `true` switches the device on, `false` off; any other mode refuses it with exit `2` |
+| `--days` | unset, meaning 14 | for `--mode snooze`: how many days the snooze lasts, 1 to 90; any other mode refuses it with exit `2` |
+| `--daily-at` | unset | for `--mode set-config`: the daily run time, `"HH:MM"` on a 24-hour clock; any other mode refuses it with exit `2` |
+| `--force` | `false` | for `--mode init`: replace an existing `devicepull.toml`, its whole device list included; any other mode refuses it with exit `2` |
 
 ## The config file
 
 TOML. A path starting `~/` is under your home folder; any other relative path is relative to
-the config file's own folder. You write the config by hand, private (`chmod 600`), before
-installing; the only thing that edits it afterward is `--mode set-device`, which switches one
-device's `enabled` key and leaves every other line, `name` included, as it was.
+the config file's own folder. `--mode add-device` creates it, private (mode `0600`), and
+`add-device`, `rename-device`, `remove-device` and `set-device` each change one device's lines
+and leave every other line as it was. You can also write it by hand (`chmod 600`), then install.
+
+**A config with no device is valid.** A run then copies nothing, and status is healthy and
+says no devices are set up. An empty list written out, `devices = []`, is valid too;
+`add-device` takes that line out, keeping its comment, since TOML allows no `[[devices]]` table
+after it. Written over several lines or with the key in quotes, it is refused, asking you to
+delete it. Devices written inline, `devices = [{...}]`, are valid and are pulled, but
+`add-device`, `rename-device` and `remove-device` refuse that config, asking you to write each
+device as its own `[[devices]]` table.
+
+**One edit at a time.** Every edit, `init`'s included, holds `config.lock` in the state folder
+from its read to its read-back, waiting a few seconds for another holder before refusing, so
+two edits at once never lose each other's change.
 
 ```toml
 stale_days = 7
@@ -219,6 +382,11 @@ id = "<iPhone UDID>"
 destination = "~/<iPhone crash logs folder>"
 route = "idevicecrashreport"
 name = "<a label of your choosing>"
+
+[[devices]]
+id = "<iPad UDID>"
+destination = "~/<iPad crash logs folder>"
+route = "auto"
 ```
 
 | Key | Required | Meaning |
@@ -227,17 +395,18 @@ name = "<a label of your choosing>"
 | `timeout_seconds` | no | the `--timeout` each `devicectl` call gets, and 30 seconds less than each call's process bound; default 90, at most 3600 |
 | `idevicecrashreport` | no | the `idevicecrashreport` executable's absolute (or `~/`) path; unset means a search at each run (above) |
 | `daily_at` | no | the agent's daily run, `"HH:MM"` on a 24-hour clock with two digits each; default `"12:40"`; anything else is a config error |
-| `[[devices]]` | yes, at least one | one table per device |
-| `id` | yes | the device's identifier; prefer the UDID, which `xcrun devicectl list devices` and `idevice_id -l` print |
-| `destination` | yes | an existing folder the device's files land in, flat; never created for you |
-| `route` | no | `devicectl` (the default) or `idevicecrashreport`; any other value is a config error |
+| `[[devices]]` | no | one table per device; with none, a run copies nothing and status says no devices are set up |
+| `id` | yes | the device's UDID or CoreDevice identifier, never its name; prefer the UDID, which `xcrun devicectl list devices` and `idevice_id -l` print |
+| `destination` | yes | an existing folder the device's files land in, flat; never created for you, except directly in the shared devices folder |
+| `route` | no | `devicectl` (the default), `idevicecrashreport`, or `auto` (devicectl, then idevicecrashreport when devicectl does not copy; "Supported devices and routes", above); any other value is a config error |
 | `enabled` | no | `true` (the default) or `false`, which switches the device off: a run skips it, printing `<id>: switched off, not copied`, and keeps its last record as it was; status neither judges it nor names it among reasons, and its destination is not checked anywhere; any other value is a config error |
 | `name` | no | the device's label in status and in its JSON, in place of its recorded type ("The device's label", above): a string of 1 to 40 characters with no control character; anything else is a config error naming the device |
 
 An `id` may not start with `-`, which either tool would read as an option, and may not name a
-device twice. A switched-on device's destination that is not an existing folder stops `run`
-and `install` with exit `2`, and makes status need attention; a switched-off device's is not
-checked, so switching a device off is how to stop pulling into a folder that is gone.
+device twice. A switched-on device's destination that is not an existing folder stops `install`
+with exit `2`, fails that device alone in a `run`, and makes status need attention; a
+switched-off device's is not checked, so switching a device off is how to stop pulling into a
+folder that is gone.
 
 **Switching a device without opening the file.** `--mode set-device` edits one device's
 `enabled` line in place, so a client program (a menu-bar app, say) can switch a device:
@@ -261,13 +430,72 @@ other than `true` or `false` prints `set-device: --enabled takes true or false`.
 Destinations are not checked, so a device whose folder is gone can still be switched off. A
 changed `enabled` needs no reinstall: each run reads the config.
 
-To have crashkeep take the files in, name each `destination` in crashkeep's `sources`
-(crashkeep.md, "Reports from an iPhone or an Apple TV").
+## Snoozing a device you know is out of reach
+
+A device away from this Mac (the Apple TV while you travel with the Mac, an iPhone left
+uncabled) has no successful copy for a while, and after `stale_days` status needs
+attention. A snooze acknowledges that for one device, for a length you pick each time,
+without hiding a real breakage for good:
+
+```bash
+python devicepull.py --mode snooze --id "<device id>" --days 14
+python devicepull.py --mode unsnooze --id "<device id>"
+python devicepull.py --mode reset-snoozes
+```
+
+- `--days` runs 1 to 90 and defaults to 14. The snooze is kept in the state folder
+  (`snoozes.json`, mode `0600`, replaced atomically), never in the config.
+- **While it holds**, that device's staleness does not make status need attention, and
+  status still says it, one line naming the device and its label: `<id> (<label>): snoozed
+  until <end>; last success <time>` (or `never copied`). It is said after the verdict's
+  lines whatever the verdict, and in JSON as a `["note", ...]` row.
+- **It lifts on whichever comes first**: the device's next successful copy (the run drops
+  it, and status treats any copy after the snooze started as lifting it), or its end.
+- **After its end**, a device still not copied and still stale needs attention again,
+  worded `<id> (<label>): snoozed since <start>, the snooze ended <end>, and it is still
+  not copied; ...`, so a device that never came back is not missed.
+- **A snooze only covers staleness.** A failure on this Mac, a time that cannot be read,
+  and a device never attempted since install (the agent, not the device, is at fault)
+  still need attention while snoozed.
+- Snoozing a device already snoozed (or lapsed) sets a new end and keeps the first start,
+  so the lapsed wording names when the stretch began; `--mode unsnooze` lifts it early.
+- Each prints one line on stdout: `<id>: snoozed until <end>`, `<id>: unsnoozed`,
+  `<id>: not snoozed`, or `<id>: not snoozed; the malformed snooze file was replaced`,
+  exit `0`. A refusal (no `--id`, `--days` out of range, a config
+  that cannot be read, or an id no device has) prints `snooze: <reason>` (or
+  `unsnooze: <reason>`) on stdout and stderr and exits `2`, writing nothing. An unknown
+  id is refused naming each configured device by its label (its `name`, else its recorded
+  type, else its route) and the last four characters of its id, never an id in full.
+- **A snooze file that does not parse** honors no snooze, and status needs attention
+  saying so; the next snooze or unsnooze of any configured device rewrites it, keeping
+  nothing of it. **One that cannot be read at all** (its permissions, or a folder in its
+  place) honors no snooze either, and status names the error; snooze and unsnooze refuse
+  with that error as their reason.
+- **`--mode reset-snoozes` clears either.** It moves the file aside in the state folder, as
+  `snoozes.json.bad-<time>`, never deleting it, and prints `snoozes: reset; the old file is kept
+  as <name>`. Every device is then unsnoozed. A file that reads is left alone (`snoozes: nothing
+  to reset`). While the file cannot be used, status has the row `["snoozes", "unusable"]`, for
+  which the menu-bar app shows **Reset snoozes**.
+- **A snooze ending more than 90 days from now** (a hand-edited end; no snooze writes one)
+  is void, so it can never hide staleness for good. The end is measured from now, not from
+  the start, since snoozing again keeps the start.
+- Every change holds `snooze.lock` in the state folder for its read and rewrite, waiting a
+  few seconds for another holder before refusing, so a run dropping a snooze and a snooze
+  being set never lose each other's change. A run that cannot drop one prints a warning
+  and keeps its exit code, since status already ignores a snooze a copy has voided.
+
+The Crashwarden menu-bar app offers the same snooze from its HEALTH section
+([menubar.md](../menubar/menubar.md)).
+
+To have crashkeep take the files in from a folder of your own, name each `destination` in
+crashkeep's `sources` (crashkeep.md, "Reports from an iPhone or an Apple TV").
 
 ## Install, check and remove
 
 `python` in the commands below is Python 3.12 or later, such as the virtual environment the
-suite's README sets up; run them from this folder. With the config written, install once:
+suite's README sets up; run them from this folder. `--mode add-device` installs the agent
+itself, checking the config but not the other devices' destinations. With a config written by
+hand, or by `init`, install once:
 
 ```bash
 python devicepull.py --mode install
@@ -277,16 +505,23 @@ This checks the config and every destination, creates the state folder (mode `07
 records the install time in it, and loads the user LaunchAgent `local.devicepull`, which
 runs `--mode run` daily at the config's `daily_at` (12:40 unless set) and at each load (at
 install, so it runs at once, and at each login). The agent's output goes to `agent.log` in
-the state folder. An install also switches the agent back on.
+the state folder. An install also switches the agent back on. The agent runs at normal
+priority (`ProcessType` `Standard`): the app starts it with someone waiting, and a busy Mac
+holds a `Background` job back for many minutes.
 
 **`daily_at` takes effect only on a reinstall.** Install bakes the time into the agent's
 plist, so a changed `daily_at` changes nothing until `--mode install` runs again, from the
 copy the agent should run from. Until then status needs attention with one line naming both
 times, so an edit never installed does not go unnoticed.
 
+Where `/etc/fstab` mounts a scratch volume at `<scratch-volume>`,
+install bakes `TMPDIR`, that volume's `tmp` folder, into the agent's environment, as
+crashkeep's install does.
+
 **Install from a copy that stays where it is.** Install bakes the script's resolved path and
 the interpreter into the agent, so an agent installed from a copy that is later moved or
-removed (a temporary checkout, say) breaks. Running install again replaces the loaded
+removed (a temporary checkout, say) breaks. Run from a Homebrew formula, install names both
+through the formula's `opt` link, which an upgrade keeps. Running install again replaces the loaded
 agent, which is how to pick up a moved interpreter. A published copy always installs this
 direct form; when the tree also holds the stable launcher (the author's source tree does),
 the agent starts through it instead, and a launcher present but not healthy refuses the
@@ -313,10 +548,17 @@ After the device rows comes one `["last pull", "<value>"]` row, `off` included: 
 device when none is on), in the record's own form, local time with its offset, or `never`
 when none of them has been copied. It names no device. It is left out when no device is
 configured, and when the record cannot be read or is malformed, since an unknown time is
-not `never`. A healthy status then shows each finding as a `status` row; one needing
-attention or that cannot judge shows each as a reason of that kind. Only `--mode status`
-takes `--format json`: with any other mode it is refused with exit `2` before the mode does
-anything.
+not `never`. Next comes one `["snooze <id>", "<value>"]` row per device a client may
+snooze or unsnooze: `stale` for a device needing attention for staleness with no snooze,
+`until <end>` for one snoozed, and `lapsed <start>` for one whose snooze ended with the
+device still not copied and stale. Each reason also has a `cause`
+([cw_status.md](../cw_status/cw_status.md)): a stale device's holds the time it was last copied
+and its snooze's end, and names the device as `snooze`; a failure on this Mac's holds the error and
+the last copy that worked (*Exit codes*). A `["note", "<text>"]` row says what is not judged: a
+snoozed device, when a failed run was, and why a stale device was not reached. A healthy status then shows each finding as a `status` row; one needing
+attention or that cannot judge shows each as a reason of that kind. With no config, or a config
+naming no device, there is one `["setup", "none"]` row, `off` included, so a client can tell
+nothing set up from something wrong.
 
 ```bash
 python devicepull.py --mode status --format json
@@ -362,43 +604,69 @@ not installed, not off.
 - `0`: every device was copied, or could not be reached (a failed `devicectl` or
   `idevicecrashreport` call, Developer Mode off, or `idevicecrashreport` not found), or
   another run held the lock.
-- `1`: a failure on this Mac: a file could not be flattened, a temporary folder could not
-  be made, or the state could not be written. Each failed device is a line on stderr.
-- `2`: no config, an invalid one, or a destination that is not a folder.
+- `1`: a failure on this Mac: a destination that is not a folder, a file that could not be
+  flattened, a temporary folder that could not be made, or a state that could not be written.
+  Each failed device is a line on stderr, and the other devices are still copied.
+- `2`: no config, or an invalid one.
 
 A warning (a temporary folder that could not be removed, a staging leftover in a
-destination, or no temporary folder for devicectl's device list, when each device is tried
-without the list) is a line on stderr and changes no exit code; the run is still recorded.
+destination, a record that could not be written part way through the run, a `.last-pull` that
+could not be replaced, or no temporary folder for devicectl's device list, when each device is
+tried without the list) is a line on stderr and changes no exit code; the run is still recorded.
 
 `--mode status`, one line per device or per reason:
 
 - `0`: healthy. Each device copied within `stale_days`, or, never copied, is still within
   `stale_days` of the time it counts from (below); one not attempted yet is reported as
-  pending. With every device switched off there is no device to list, so the text form
+  pending; a snoozed stale device is said, not judged (above, "Snoozing a device").
+  With no device in the config it says no devices are set up.
+  With every device switched off there is no device to list, so the text form
   prints the one line `devicepull: healthy`. Or off: the installed agent is switched off
   (`--mode disable`), which is decided first, whatever the record or the install time
   say; the JSON carries the device rows when the config reads, and none when it does not.
 - `1`: needs attention: a device has had no successful copy for more than `stale_days`,
-  with the recorded reason; the last attempt failed on this Mac; a destination is not a
+  with its last attempt's error in a note; the last attempt failed on this Mac; a destination is not a
   folder; launchd's answer was unknown; a recorded time, the install time included, cannot
   be read as a time; the config is invalid; the installed plist runs at another time
   than `daily_at`, or cannot be read (reinstall it); launchd's switch for the agent
   cannot be read, which is taken as on so every other check is still judged; or the record
-  cannot be read or is malformed (the next run replaces it). devicepull writes that record
+  cannot be read or is malformed (the next run replaces it); a snooze ended with the
+  device still stale; or the snooze file is malformed or cannot be read. devicepull writes that record
   itself, so one it cannot read is a fault to fix, as crashkeep's is, not a state with
   nothing to judge yet.
 - `2`: cannot judge: no config, an install time that cannot be read, or the agent is not
   installed. With the agent not
-  installed, any problem found with the agent as well (an unread switch, a plist that no
-  longer matches the config) is printed ahead of that line.
+  installed, a plist that no longer matches the config is printed ahead of that line.
+- `75`: launchd was too slow to answer, and nothing else is wrong. Each call gets 30 seconds, and
+  every other check still runs, so any real problem is found and decides the code (`1` or `2`)
+  and the summary, with the slow line after it. While the switch is slow, an agent may be off
+  unless launchd says it is loaded, so its absence and a device not copied are not held against
+  it. A copy that failed on this Mac still is.
+
+A device whose last run failed on this Mac reads `<id>: the last run failed on this Mac:
+<error>`, with the run's time in a note, so a failure that only happened again reads the same. A
+stale device's last error is in a note too, since it may change at every attempt while the device
+is out of reach.
+The `cause` of a failure in JSON is the device, its last copy that worked, and the error without the random
+part of a temporary file's name: a failure that a copy ended is a new one when it returns. When
+several files failed, the text has a line for each, at most the 20 the record keeps, and one more
+with the count of the rest; in JSON one reason names the first and counts the others, with `causes` for
+each line of the text. Watchpost knows a failure by its line and leaves counts out, so past 20 it is
+silent when the rest grow; the app is not.
+JSON also names, as `unreachable`, each device the last attempt did not reach: that attempt tried
+nothing on this Mac, so a failure there before it may still stand. In the
+text, launchd reads that failed are under `Could not read:`, those that ran out of time under
+`Ran out of time:`, and notes under `Notes:`.
 
 **What a never-copied device counts from.** Install writes the time it ran into the state
-folder (`installed`). A device that has been attempted but never copied counts from the
-later of that time and its first attempt, so installing again restarts its clock. A device
-never attempted at all counts from the install time: pending within `stale_days` of it,
+folder (`installed`), and `add-device` writes the time it added each device (`added.json`),
+which no run touches and `remove-device` drops. A device never attempted counts from the later
+of the two, so an agent installed long ago raises no alarm about a device added today. One
+attempted but never copied counts from its first attempt when that is later still, so installing
+again restarts its clock. A device never attempted is pending within `stale_days` of its start,
 needing attention after, so an agent that never runs, or whose every run dies before the
 record is written (its interpreter gone, say), stops reading healthy once `stale_days` have
-passed. The agent's log shows why. A device never attempted with no install time recorded
+passed. The agent's log shows why. A device never attempted with neither time recorded
 needs attention at once (install again to start the clock); with the agent not installed,
 status cannot judge.
 
@@ -407,15 +675,51 @@ status cannot judge.
 - `0`: done, confirmed by launchd.
 - `2`: launchd refused or did not settle, or there is no installed plist to switch.
 
+`--mode add-device`:
+
+- `0`: the device was added, whether or not its first copy worked; the output says which.
+- `1`: nothing new was found.
+- `2`: refused: an `--id` not found or already added, a device that may already be added, a
+  folder another device already uses, a name the config does not take, a config that cannot be
+  read, locked or edited, or a folder that cannot be made. The config is as it was, unless the
+  message says it did not read back.
+- `3`: several new devices were found and none was named; nothing was changed.
+
+`--mode rename-device`, `remove-device`, `pull-now` and `devices`:
+
+- `0`: done. For `pull-now`, a pull was started, one was already running, or pulls are off.
+  Something of a removed device that could not be cleared is a warning on stderr.
+- `2`: refused, with the config unchanged as for `set-device`; or `pull-now` could not start a
+  pull; or `devices` could not read the config or the record. `rename-device` and
+  `remove-device` print `<mode>: <reason>` on stdout as well as a line on stderr.
+
 `--mode set-device`:
 
 - `0`: written and read back as asked.
 - `2`: refused before any write, with the file unchanged: `--id` or `--enabled` missing, an
-  `--enabled` word other than `true` or `false`, a config that cannot be read, an id no
-  device has, or an edit that would not parse or read back; or the write failed, which
-  leaves the old file whole.
+  `--enabled` word other than `true` or `false`, the config's lock still held after its
+  waits or not to be had, a config that cannot be read, an id no device has, or an edit
+  that would not parse or read back; or the write failed, which leaves the old file whole.
 - `2` after the write: the file was replaced, but did not read back as asked with the
   normal loader. The new text is on disk; run `--mode status` or read the file to see it.
+
+`--mode snooze` and `--mode unsnooze`:
+
+- `0`: snoozed, unsnoozed, or not snoozed to begin with (a malformed snooze file is
+  replaced either way).
+- `2`: refused, with nothing written: no `--id`, `--days` outside 1 to 90, a config that
+  cannot be read, an id no device has, a snooze file that cannot be read, the snooze lock
+  still held after its waits, or a write that failed.
+
+`--mode reset-snoozes`:
+
+- `0`: the file was moved aside, or there was nothing to reset.
+- `2`: refused, with nothing moved: the lock still held after its waits, or a move that failed.
+
+`--mode show-config` and `--mode set-config`:
+
+- `show-config` reads the config without writing anything: when `devicepull.toml` exists, `--format json` prints `{"configured": true, "config_path": "<path>", "daily_at": "HH:MM", "device_count": N}`; when it does not exist, `{"configured": false, "config_path": "<path>", "defaults": {"daily_at": "12:40"}, "device_count": 0}`. Exit `0` when read or absent; exit `2` when the existing file cannot be parsed.
+- `set-config --daily-at HH:MM` validates `HH:MM` on a 24-hour clock, updates top-level `daily_at` (or inserts it before any `[[devices]]` table, creating the file at mode `0600` when absent) under `config.lock`, verifies the edited text parses and reads back as asked, and replaces the file atomically. Comments and all `[[devices]]` entries stay untouched. Exit `0` when written and read back; exit `2` when refused.
 
 `--mode install` and `--mode uninstall`:
 
@@ -428,11 +732,18 @@ status cannot judge.
 | Path | What |
 | --- | --- |
 | `$HOME/Library/LaunchAgents/local.devicepull.plist` | the agent, written by install, removed by uninstall |
-| `<state folder>/last.json` | each device's first and last attempt, last success, files added, last error, and recorded type |
+| `<state folder>/last.json` | each device's first and last attempt, last success, files added, last error, recorded type, and each failure on this Mac in the last attempt (`failures`, at most 20 and 16 KiB, with `failed` counting them all) |
 | `<state folder>/installed` | the time `--mode install` last ran, one line |
+| `<state folder>/added.json` | when `add-device` added each device; a missing or malformed one counts devices from the install time |
+| `<state folder>/added.lock` | held while those times are read and rewritten |
 | `<state folder>/run.lock` | the run lock |
+| `<state folder>/snoozes.json` | each snoozed device's start and end |
+| `<state folder>/snoozes.json.bad-<time>` | a snooze file nobody could use, moved aside by `reset-snoozes` |
+| `<state folder>/snooze.lock` | held while the snoozes are read and rewritten |
+| `<state folder>/config.lock` | held while any mode reads and rewrites the config |
 | `<state folder>/agent.log` | the agent's output |
 | `<state folder>/work-*` | a run's temporary folders, removed when it ends |
+| `$HOME/Library/Application Support/crashwarden/devices/.last-pull` | the time of the last pull that added files under that shared folder; replacing it wakes crashkeep |
 | `<destination>/.*.*.partial` | only after a killed run: a staging leftover, reported by each run and never deleted |
 
 ## Personal data

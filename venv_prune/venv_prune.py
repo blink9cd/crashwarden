@@ -42,12 +42,15 @@ A path that cannot be examined (missing, permission-denied, or not a directory a
 all) reads as *not* a virtualenv, which is the safe direction for a gate: the cost
 of a wrong ``False`` is scanning a tree that turns out to be third-party, while the
 cost of a wrong ``True`` is silently skipping real source and reporting a clean run
-for code nobody checked. ``Path.is_file`` already collapses those OSError cases to
-``False``, so the safe default is the default.
+for code nobody checked. ``is_virtualenv`` uses ``os.lstat`` (with
+``except OSError: return False``) and ``stat.S_ISREG``, rejecting symlinks and
+unreadable paths so the safe default is enforced directly.
 """
 
 from __future__ import annotations
 
+import os
+import stat
 from itertools import takewhile
 from pathlib import Path
 
@@ -59,12 +62,16 @@ _MARKER_NAME = "pyvenv.cfg"
 def is_virtualenv(path: Path) -> bool:
     """True when *path* is the root directory of a Python virtual environment.
 
-    Judged solely by the presence of a ``pyvenv.cfg`` *file* directly inside *path*
-    (PEP 405), so the verdict does not depend on the directory's name. Returns
-    ``False``, and never raises, for a file, a missing path, or a directory that
-    cannot be read.
+    Judged solely by the presence of a regular ``pyvenv.cfg`` file (not a symlink)
+    directly inside *path* (PEP 405), so the verdict does not depend on the directory's
+    name and a symlinked marker cannot silently prune a directory. Returns ``False``,
+    and never raises, for a file, a missing path, or a directory that cannot be read.
     """
-    return (path / _MARKER_NAME).is_file()
+    try:
+        st = os.lstat(path / _MARKER_NAME)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
 
 
 def is_under_virtualenv(path: Path, root: Path) -> bool:

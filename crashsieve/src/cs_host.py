@@ -2,7 +2,7 @@
 
 Kept apart from crashsieve.py so the alert and agent modes' modules take the same Host
 without importing the entry point. Every field is injected, so tests never touch the real
-host: an invented home and environment, a fake notifier, a fake launchctl.
+host: an invented home and environment, a fake notifier, a fake launchctl or scheduler.
 """
 
 from __future__ import annotations
@@ -11,11 +11,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
 if TYPE_CHECKING:
-    # Only a type here; the library is importable at run time once cs_libs has run.
+    # Only types here; the libraries are importable at run time once cs_libs has run.
+    from cw_windows import SchedulerSource
     from launchd_agent import Launchctl
+
+#: `Host.platform` where the alert agent is a Task Scheduler task, not a LaunchAgent.
+WINDOWS: Final = "win32"
 
 
 class UsageError(Exception):
@@ -44,3 +48,12 @@ class Host:
     #: one they give the launcher form its `<venv>/bin/python`.
     prefix: str
     base_prefix: str
+    #: Which system this is, as `sys.platform` names it; `WINDOWS` chooses the task.
+    platform: str
+    #: Task Scheduler's handle, built only by the modes that reach it, on Windows.
+    scheduler: SchedulerSource
+    #: The seconds this boot has been awake, sleep excluded; None where it is not known.
+    awake_s: Callable[[], int | None]
+    #: Optional state-aware notifier (title, message, state); when set, alert mode uses it
+    #: so notifications can hand off to Crashwarden.app when allowed.
+    notify_state: Callable[[str, str, Path], bool] | None = None

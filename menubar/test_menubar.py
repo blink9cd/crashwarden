@@ -34,20 +34,30 @@ import menubar  # noqa: E402 - the subject
 import _mb_fixtures as fx  # noqa: E402 - the fake host, after the subject
 import atomic_write  # noqa: E402 - on sys.path once menubar is imported
 import launchd_agent  # noqa: E402 - on sys.path once menubar is imported
+import mb_agent  # noqa: E402 - on sys.path once menubar is imported
 import mk_agent  # noqa: E402 - on sys.path once menubar is imported
 
 #: The number of test methods each grouped file under tests/ must yield. Restated rather
 #: than derived: raise an entry whenever a test is added.
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
-    "test_mb_agent.py": 16,
-    "test_mb_agent_env.py": 4,
-    "test_mb_bundle.py": 9,
+    "test_mb_agent.py": 17,
+    "test_mb_agent_env.py": 5,
+    "test_mb_bundle.py": 17,
+    "test_mb_devices_real.py": 6,
     "test_mb_layout.py": 26,
     "test_mb_libs.py": 7,
     "test_mb_named_files.py": 5,
-    "test_mb_settings.py": 16,
+    "test_mb_portable.py": 13,
+    "test_mb_settings.py": 15,
     "test_mb_siblings.py": 6,
+    "test_mb_slow.py": 8,
     "test_mb_status.py": 31,
+    "test_mb_triage.py": 25,
+    "test_mb_triage_agents.py": 12,
+    "test_mb_triage_devices.py": 9,
+    "test_mb_triage_ops.py": 8,
+    "test_mb_triage_setup.py": 4,
+    "test_mb_triage_win32.py": 8,
 }
 
 
@@ -123,11 +133,11 @@ class EntryPointTest(MainCase):
         self.assertEqual(menubar.INTERPRETER, sys.executable)
 
     @unittest.skipIf(sys.platform == "win32", "signed_app real_host needs macOS")
-    def test_the_real_host_hands_the_seam_no_fstab(self) -> None:
+    def test_the_real_host_hands_the_seam_the_live_fstab(self) -> None:
         # Construction only, with launchctl's handle faked: nothing is installed or read.
         with mock.patch.object(launchd_agent, "real_launchctl"):
             host = menubar.real_host()
-        self.assertIsNone(host.fstab)
+        self.assertEqual(host.fstab, mb_agent.LIVE_FSTAB)
 
 
 class OptionPairingTest(MainCase):
@@ -380,6 +390,24 @@ class SwitchTest(MainCase):
         self.assertEqual(self.run_main("--mode", "enable", "--format", "json"), 2)
         self.assertEqual(self.kit.switch_calls, [])
 
+    def test_triage_action_requires_request_and_runs_bridge(self) -> None:
+        self.assertEqual(self.run_main("--mode", "triage-action"), 2)
+        self.assertIn("--mode triage-action needs --request", self.kit.err.getvalue())
+        req = self.kit.home.parent / "triage-req.json"
+        req.write_bytes(json.dumps({"action": "load"}).encode("utf-8"))
+        self.assertEqual(self.run_main("--mode", "status", "--request", str(req)), 2)
+        self.assertIn(
+            "--request is for --mode triage-action only", self.kit.err.getvalue()
+        )
+        self.kit.out.seek(0)
+        self.kit.out.truncate(0)
+        self.assertEqual(
+            self.run_main("--mode", "triage-action", "--request", str(req)), 0
+        )
+        reply = json.loads(self.kit.out.getvalue())
+        self.assertEqual(reply["schema"], 1)
+        self.assertTrue(reply["ok"])
+
 
 class SamplesTest(MainCase):
     """The hand-check samples say what the tool prints and what the app reads."""
@@ -404,7 +432,7 @@ class SamplesTest(MainCase):
         data = (self._SAMPLES / "settings.json").read_bytes()
         named = menubar.mb_layout.parse_settings(data)
         self.assertEqual(json.loads(data), menubar.mb_layout.settings_document(named))
-        # Every key install writes on a Mac with devicepull set up is shown.
+        # Every key install writes beside devicepull is shown.
         self.assertIsNotNone(named.devicepull)
         self.assertIsNotNone(named.menubar)
         self.assertIsNotNone(named.requirement)
